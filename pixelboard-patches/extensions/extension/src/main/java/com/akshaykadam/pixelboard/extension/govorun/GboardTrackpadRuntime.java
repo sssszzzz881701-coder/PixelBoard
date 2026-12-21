@@ -41,7 +41,7 @@ import java.util.List;
 import java.util.WeakHashMap;
 
 /**
- * Reiko v2.0.0-alpha.1 Trackpad Runtime:
+ * Reiko v2.0.0-alpha.3 (Variant 3) Trackpad Runtime:
  * - Strictly scoped spacebar hit-zone so Globe / Comma / Period never trigger trackpad.
  * - Fast, non-linear Apple-style velocity acceleration curve with horizontal line hysteresis.
  * - Crisp per-step ticking haptics (SEGMENT_FREQUENT_TICK on API 34+, CLOCK_TICK fallback) throttled >= 38 ms.
@@ -144,6 +144,15 @@ public final class GboardTrackpadRuntime {
 
         private View overlayView;
         private LinearLayout actionBarView;
+        private boolean stickyAfterLift;
+        private float accumSecondaryY;
+        private final Runnable stickyAutoHideRunnable = new Runnable() {
+            @Override
+            public void run() {
+                stickyAfterLift = false;
+                exitTrackpadSession();
+            }
+        };
         private boolean threeFingerTracking, threeFingerTriggered;
         private float threeFingerStartX;
 
@@ -174,9 +183,12 @@ public final class GboardTrackpadRuntime {
             trackpadActive = true;
             selectingDualFinger = false;
             secondaryPointerId = MotionEvent.INVALID_POINTER_ID;
+            handler.removeCallbacks(stickyAutoHideRunnable);
+            stickyAfterLift = false;
             accumPrimaryX = 0f;
             accumPrimaryY = 0f;
             accumSecondaryX = 0f;
+            accumSecondaryY = 0f;
             smoothedVelocity = 0f;
             lastMoveTimeMs = SystemClock.uptimeMillis();
             View decor = w.peekDecorView();
@@ -258,6 +270,7 @@ public final class GboardTrackpadRuntime {
                 addActionPill(ime, bar, "Вырез.", android.R.id.cut, isDarkNow, density);
                 addActionPill(ime, bar, "Копир.", android.R.id.copy, isDarkNow, density);
                 addActionPill(ime, bar, "Встав.", android.R.id.paste, isDarkNow, density);
+                addClosePill(ime, bar, isDarkNow, density);
                 FrameLayout.LayoutParams barLp = new FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         Math.round(38f * density),
@@ -376,12 +389,48 @@ public final class GboardTrackpadRuntime {
                 public void onClick(View v) {
                     InputConnection ic = ime.getCurrentInputConnection();
                     if (ic != null) ic.performContextMenuAction(menuActionId);
+                    if (menuActionId != android.R.id.selectAll) {
+                        handler.removeCallbacks(stickyAutoHideRunnable);
+                        stickyAfterLift = false;
+                        exitTrackpadSession();
+                    } else {
+                        handler.removeCallbacks(stickyAutoHideRunnable);
+                        handler.postDelayed(stickyAutoHideRunnable, 6000L);
+                    }
                 }
             });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             lp.leftMargin = Math.round(3f * density);
             lp.rightMargin = Math.round(3f * density);
+            bar.addView(pill, lp);
+        }
+
+        private void addClosePill(final InputMethodService ime, LinearLayout bar, boolean dark, float density) {
+            TextView pill = new TextView(ime);
+            pill.setText("✕");
+            pill.setTextSize(12f);
+            pill.setGravity(Gravity.CENTER);
+            pill.setTextColor(dark ? Color.parseColor("#FFC98E9B") : Color.parseColor("#FF7A4452"));
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius(14f * density);
+            bg.setColor(dark ? Color.parseColor("#E63D2A30") : Color.parseColor("#E6E6CED5"));
+            bg.setStroke(Math.max(1, Math.round(1f * density)),
+                    dark ? Color.parseColor("#88C98E9B") : Color.parseColor("#887A4452"));
+            pill.setBackground(bg);
+            int pv = Math.round(5f * density);
+            pill.setPadding(Math.round(8f * density), pv, Math.round(8f * density), pv);
+            pill.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    handler.removeCallbacks(stickyAutoHideRunnable);
+                    stickyAfterLift = false;
+                    exitTrackpadSession();
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.leftMargin = Math.round(3f * density);
             bar.addView(pill, lp);
         }
 
@@ -503,6 +552,20 @@ public final class GboardTrackpadRuntime {
 
             if (isSmoothTrackpadEnabled(ime)) {
                 if (action == MotionEvent.ACTION_DOWN) {
+                    if (stickyAfterLift && actionBarView != null && actionBarView.getVisibility() == View.VISIBLE) {
+                        int[] barLoc = new int[2];
+                        actionBarView.getLocationOnScreen(barLoc);
+                        float rawY = event.getRawY();
+                        float rawX = event.getRawX();
+                        if (rawX >= barLoc[0] && rawX <= barLoc[0] + actionBarView.getWidth()
+                                && rawY >= barLoc[1] && rawY <= barLoc[1] + actionBarView.getHeight()) {
+                            // Let touch pass straight to our sticky action pills!
+                            return delegate.dispatchTouchEvent(event);
+                        }
+                        // Tap outside action bar dismisses sticky card cleanly
+                        handler.removeCallbacks(stickyAutoHideRunnable);
+                        stickyAfterLift = false;
+                    }
                     exitTrackpadSession();
                     View decor = w.peekDecorView();
                     if (isInsideSpacebar(decor, event.getX(), event.getY())) {
@@ -572,7 +635,19 @@ public final class GboardTrackpadRuntime {
                 } else if (trackpadActive) {
                     handleTrackpadEvent(ime, w, event, density);
                     if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                        exitTrackpadSession();
+                        boolean hasSelection = (selEnd > selStart && selStart >= 0);
+                        if (hasSelection && action == MotionEvent.ACTION_UP) {
+                            // Variant 3 fix: keep card + action pills sticky so user can calmly tap Copy/Cut/Paste!
+                            stickyAfterLift = true;
+                            trackpadActive = false;
+                            selectingDualFinger = false;
+                            showActionBar(true);
+                            handler.removeCallbacks(stickyAutoHideRunnable);
+                            handler.postDelayed(stickyAutoHideRunnable, 6000L);
+                        } else {
+                            stickyAfterLift = false;
+                            exitTrackpadSession();
+                        }
                     }
                     return true;
                 }
@@ -655,13 +730,43 @@ public final class GboardTrackpadRuntime {
                 int sIdx = event.findPointerIndex(secondaryPointerId);
                 if (pIdx >= 0 && sIdx >= 0) {
                     float px = event.getX(pIdx);
+                    float py = event.getY(pIdx);
                     float sx = event.getX(sIdx);
+                    float sy = event.getY(sIdx);
                     float pdx = px - lastPrimaryX;
+                    float pdy = py - lastPrimaryY;
                     float sdx = sx - lastSecondaryX;
+                    float sdy = sy - lastSecondaryY;
                     lastPrimaryX = px;
-                    lastPrimaryY = event.getY(pIdx);
+                    lastPrimaryY = py;
                     lastSecondaryX = sx;
-                    lastSecondaryY = event.getY(sIdx);
+                    lastSecondaryY = sy;
+
+                    // Vertical 2-finger line-by-line selection expansion (drag down/up!)
+                    float pdyDp = Math.abs(pdy) / density;
+                    float sdyDp = Math.abs(sdy) / density;
+                    if (pdy * accumPrimaryY < 0f) accumPrimaryY = 0f;
+                    if (sdy * accumSecondaryY < 0f) accumSecondaryY = 0f;
+                    if (pdyDp >= MIN_MOVE_DP && Math.abs(pdy) > Math.abs(pdx) * 1.1f) {
+                        accumPrimaryY += pdy;
+                    }
+                    if (sdyDp >= MIN_MOVE_DP && Math.abs(sdy) > Math.abs(sdx) * 1.1f) {
+                        accumSecondaryY += sdy;
+                    }
+                    int stepsPy = (int) (accumPrimaryY / stepY);
+                    int stepsSy = (int) (accumSecondaryY / stepY);
+                    int netVertSteps = (stepsSy != 0) ? stepsSy : stepsPy;
+                    if (netVertSteps != 0) {
+                        int vKey = netVertSteps > 0 ? KeyEvent.KEYCODE_DPAD_DOWN : KeyEvent.KEYCODE_DPAD_UP;
+                        for (int i = 0; i < Math.min(4, Math.abs(netVertSteps)); i++) {
+                            sendDpadKey(ic, vKey, true);
+                        }
+                        syncSelectionFromEditor(ic);
+                        showActionBar(true);
+                        performTickHaptic(w);
+                        if (stepsSy != 0) accumSecondaryY -= stepsSy * stepY;
+                        if (stepsPy != 0) accumPrimaryY -= stepsPy * stepY;
+                    }
 
                     boolean primaryIsLeft = px <= sx;
                     float pdxDp = Math.abs(pdx) / density;

@@ -69,6 +69,7 @@ android {
 
     buildFeatures {
         buildConfig = true
+        aidl = true
     }
 
     defaultConfig {
@@ -101,6 +102,9 @@ android {
 }
 
 dependencies {
+    if (file("libs/sherpa-onnx-2.0.4.aar").exists()) {
+        compileOnly(files("libs/sherpa-onnx-2.0.4.aar"))
+    }
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")
 }

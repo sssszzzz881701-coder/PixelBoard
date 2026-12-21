@@ -3,9 +3,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Release tag (e.g. v2.0.0-alpha.1-reiko-261221-2230)"
+        description: "Release tag (e.g. v2.0.0-alpha.3-reiko-261221-2255)"
         required: true
-        default: "v2.0.0-alpha.1-reiko-261221-2230"
+        default: "v2.0.0-alpha.3-reiko-261221-2255"
 permissions:
   contents: write
   packages: read
@@ -48,6 +48,12 @@ jobs:
           curl -fsSL -L -o work/APKEditor.jar "https://github.com/REAndroid/APKEditor/releases/download/V1.4.9/APKEditor-1.4.9.jar"
           java -jar work/APKEditor.jar m -i work/gboard.apkm -o work/gboard-merged.apk -validate-modules
           ls -lh work/gboard-merged.apk
+      - name: Download sherpa-onnx-2.0.4.aar for GigaAM-v4
+        timeout-minutes: 3
+        run: |
+          mkdir -p pixelboard-patches/extensions/extension/libs
+          curl -fsSL -L -o pixelboard-patches/extensions/extension/libs/sherpa-onnx-2.0.4.aar "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-2.0.4.aar" || echo "::warning::Could not download sherpa-onnx-2.0.4.aar; continuing build without bundled AAR."
+          ls -lh pixelboard-patches/extensions/extension/libs/ || true
       - name: Build Reiko Patch Bundle (.mpp)
         timeout-minutes: 10
         env:

@@ -20,6 +20,8 @@ import com.akshaykadam.pixelboard.extension.govorun.GboardGovorunAccessPointRunt
 import com.akshaykadam.pixelboard.extension.govorun.GboardGovorunRuntime;
 import com.akshaykadam.pixelboard.extension.govorun.GboardGovorunSettings;
 import com.akshaykadam.pixelboard.extension.govorun.GboardTrackpadRuntime;
+import com.akshaykadam.pixelboard.extension.govorun.ReikoGigaAmManager;
+import com.akshaykadam.pixelboard.extension.govorun.ReikoVoiceRouter;
 import com.akshaykadam.pixelboard.extension.keyboard.GboardExpressiveLookRuntime;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -1758,7 +1760,7 @@ public final class GboardPatchesSettingsActivity extends Activity
             }
         } catch (Throwable ignored) {
         }
-        return "1.5.6";
+        return "2.0.0-alpha.2";
     }
 
     private View buildToolbar() {
@@ -3294,11 +3296,68 @@ public final class GboardPatchesSettingsActivity extends Activity
                     renderCurrentScreenSafely();
                 }));
         govorunRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Разрешить доступ в Говоруне",
-                "Проверить Recognition API (коды 1–9). При смене подписи APK доступ сбрасывается — нужен постоянный ключ.",
+                "Разрешить доступ в Говоруне (AIDL v1)",
+                "Живая проверка Recognition API v1 (com.govorun.api.RECOGNITION_SERVICE) и кодов ошибок 1–9.",
                 govorunInstalled,
-                () -> GboardGovorunRuntime.requestAuthorizationFromSettings(
+                () -> ReikoVoiceRouter.requestGovorunAuthorization(
                         context, this::renderCurrentScreenSafely)));
+        boolean gigaReady = ReikoGigaAmManager.isModelReady(context);
+        long gigaMb = Math.max(0L, ReikoGigaAmManager.getInstalledBytes(context) / (1024L * 1024L));
+        govorunRows.add(new GboardPatchesSettingsContract.ActionRow(
+                gigaReady ? "GigaAM-v4 (Офлайн): готова ✓" : "Скачать GigaAM-v4 (~248 МБ)",
+                gigaReady
+                        ? "Модель RNN-T INT8 загружена (" + gigaMb + " МБ, MIT). Пунктуация и «ё» встроены."
+                        : "Открытые веса ai-sage/GigaAM-v4 (MIT). Загрузка по HTTPS с атомарной записью.",
+                true,
+                () -> ReikoVoiceRouter.triggerGigaAmDownload(
+                        context, this::renderCurrentScreenSafely)));
+        String activePostProc = GboardVoiceSelectorSettings.getPostProcMode(context);
+        govorunRows.add(new GboardPatchesSettingsContract.ActionRow(
+                "Постобработка: " + activePostProc,
+                ReikoVoiceRouter.describePostProcMode(activePostProc) + " (нажми для переключения)",
+                true,
+                () -> {
+                    String[] order = new String[] {
+                            GboardVoiceSelectorSettings.POSTPROC_E2E,
+                            GboardVoiceSelectorSettings.POSTPROC_SAGE,
+                            GboardVoiceSelectorSettings.POSTPROC_QWEN,
+                            GboardVoiceSelectorSettings.POSTPROC_GEMMA,
+                            GboardVoiceSelectorSettings.POSTPROC_OPENAI
+                    };
+                    String cur = GboardVoiceSelectorSettings.getPostProcMode(context);
+                    int nextIdx = 0;
+                    for (int i = 0; i < order.length; i++) {
+                        if (order[i].equals(cur)) {
+                            nextIdx = (i + 1) % order.length;
+                            break;
+                        }
+                    }
+                    GboardVoiceSelectorSettings.setPostProcMode(context, order[nextIdx]);
+                    renderCurrentScreenSafely();
+                }));
+        String activeEngNow = GboardVoiceSelectorSettings.getActiveEngine(context);
+        govorunRows.add(new GboardPatchesSettingsContract.ActionRow(
+                "Значок микрофона: " + activeEngNow,
+                "Переключить основной движок (GigaAM-v4 / Говорун 2 / Rambler / Google).",
+                true,
+                () -> {
+                    String[] order = new String[] {
+                            GboardVoiceSelectorSettings.ENGINE_GIGAAM,
+                            GboardVoiceSelectorSettings.ENGINE_GOVORUN,
+                            GboardVoiceSelectorSettings.ENGINE_RAMBLER,
+                            GboardVoiceSelectorSettings.ENGINE_STANDARD
+                    };
+                    String cur = GboardVoiceSelectorSettings.getActiveEngine(context);
+                    int nextIdx = 0;
+                    for (int i = 0; i < order.length; i++) {
+                        if (order[i].equals(cur)) {
+                            nextIdx = (i + 1) % order.length;
+                            break;
+                        }
+                    }
+                    GboardVoiceSelectorSettings.setActiveEngine(context, order[nextIdx]);
+                    renderCurrentScreenSafely();
+                }));
         govorunRows.add(new GboardPatchesSettingsContract.ToggleRow(
                 "Тихий трекпад",
                 "Трекпад только на пробеле (260 ms / 16 dp) без перехвата букв, со сбросом выделения и мягким откликом.",
@@ -4192,7 +4251,7 @@ public final class GboardPatchesSettingsActivity extends Activity
         TextView titleView = new TextView(this);
         String displayTitle = section.getTitle();
         if (displayTitle == null || displayTitle.isEmpty()) {
-            displayTitle = "Рэйко v1.5.6";
+            displayTitle = "Рэйко v2.0.0-alpha.2";
         }
         titleView.setText(displayTitle);
         titleView.setTextColor(palette.textPrimary);
