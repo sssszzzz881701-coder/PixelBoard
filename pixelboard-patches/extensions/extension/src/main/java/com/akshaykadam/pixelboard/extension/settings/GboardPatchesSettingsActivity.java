@@ -20,6 +20,7 @@ import com.akshaykadam.pixelboard.extension.govorun.GboardGovorunAccessPointRunt
 import com.akshaykadam.pixelboard.extension.govorun.GboardGovorunRuntime;
 import com.akshaykadam.pixelboard.extension.govorun.GboardGovorunSettings;
 import com.akshaykadam.pixelboard.extension.govorun.GboardTrackpadRuntime;
+import com.akshaykadam.pixelboard.extension.keyboard.GboardExpressiveLookRuntime;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
