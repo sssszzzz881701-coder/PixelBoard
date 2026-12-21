@@ -57,6 +57,16 @@ public final class ReleaseInfo implements Serializable {
         return title;
     }
 
+    public String getCleanedChangelog() {
+        String raw = getChangelog();
+        if (raw == null || raw.isEmpty()) {
+            return "";
+        }
+        return raw.replaceAll("(?im)^\\s*\\*{0,2}full changelog\\*{0,2}\\s*:.*$", "")
+                .replaceAll("(?im)^\\s*https?://github\\.com/\\S+/compare/\\S+\\s*$", "")
+                .trim();
+    }
+
     public String getChangelog() {
         return changelog;
     }
@@ -74,7 +84,7 @@ public final class ReleaseInfo implements Serializable {
     }
 
     public String getApkFileName() {
-        return apkFileName.isEmpty() ? ("PixelBoard-" + version + ".apk") : apkFileName;
+        return apkFileName.isEmpty() ? ("Reiko-" + version + ".apk") : apkFileName;
     }
 
     public long getApkSizeBytes() {
@@ -284,8 +294,11 @@ public final class ReleaseInfo implements Serializable {
 
         String ts1 = extractBuildTimestamp(clean1);
         String ts2 = extractBuildTimestamp(clean2);
-        if (ts1.isEmpty() || ts2.isEmpty()) {
+        if (ts1.isEmpty() && ts2.isEmpty()) {
             return 0;
+        }
+        if (ts1.isEmpty() || ts2.isEmpty()) {
+            return !ts1.isEmpty() ? 1 : -1;
         }
         return ts1.compareTo(ts2);
     }

@@ -228,7 +228,7 @@ public final class PixelBoardUpdateManager {
                 connection = (HttpURLConnection) url.openConnection();
                 connection.setRequestMethod("GET");
                 connection.setRequestProperty("Accept", "application/vnd.github.v3+json");
-                connection.setRequestProperty("User-Agent", "PixelBoard-Android-App");
+                connection.setRequestProperty("User-Agent", "Reiko-Android-App");
                 connection.setConnectTimeout(10000);
                 connection.setReadTimeout(15000);
 
@@ -299,7 +299,7 @@ public final class PixelBoardUpdateManager {
             } catch (Throwable throwable) {
                 Log.w(TAG, "Update check failed", throwable);
                 currentStatus = Status.ERROR;
-                lastErrorMessage = throwable.getMessage() != null ? throwable.getMessage() : "Network error";
+                lastErrorMessage = throwable.getMessage() != null ? throwable.getMessage() : "Ошибка сети";
                 postToMain(() -> {
                     if (callback != null) {
                         callback.onUpdateResult(Status.ERROR, currentReleaseInfo, lastErrorMessage);
@@ -355,8 +355,8 @@ public final class PixelBoardUpdateManager {
         try {
             Uri downloadUri = Uri.parse(releaseInfo.getApkDownloadUrl());
             DownloadManager.Request request = new DownloadManager.Request(downloadUri);
-            request.setTitle("PixelBoard " + releaseInfo.getVersion());
-            request.setDescription("Downloading PixelBoard update...");
+            request.setTitle("Рэйко " + releaseInfo.getVersion());
+            request.setDescription("Загрузка обновления Рэйко...");
             request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
             request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, releaseInfo.getApkFileName());
             request.setMimeType("application/vnd.android.package-archive");
@@ -372,7 +372,7 @@ public final class PixelBoardUpdateManager {
             downloadProgressPercent = 0;
             downloadedBytes = 0L;
             totalBytes = releaseInfo.getApkSizeBytes();
-            Toast.makeText(activity, "Downloading PixelBoard v" + releaseInfo.getVersion() + "...", Toast.LENGTH_SHORT).show();
+            Toast.makeText(activity, "Загрузка Рэйко v" + releaseInfo.getVersion() + "...", Toast.LENGTH_SHORT).show();
             if (onStateChanged != null) {
                 onStateChanged.run();
             }
@@ -383,7 +383,7 @@ public final class PixelBoardUpdateManager {
 
         } catch (Throwable throwable) {
             Log.w(TAG, "Failed to enqueue APK download", throwable);
-            Toast.makeText(activity, "Failed to start download: " + throwable.getMessage(), Toast.LENGTH_LONG).show();
+            Toast.makeText(activity, "Не удалось начать загрузку: " + throwable.getMessage(), Toast.LENGTH_LONG).show();
             openReleasePage(activity, releaseInfo.getApkDownloadUrl());
         }
     }
@@ -432,7 +432,7 @@ public final class PixelBoardUpdateManager {
                             }
                         } else if (status == DownloadManager.STATUS_FAILED) {
                             currentStatus = Status.ERROR;
-                            lastErrorMessage = "Download failed";
+                            lastErrorMessage = "Ошибка загрузки";
                             if (onStateChanged != null) {
                                 postToMain(onStateChanged);
                             }
@@ -510,7 +510,7 @@ public final class PixelBoardUpdateManager {
                             return;
                         } else if (dmStatus == DownloadManager.STATUS_FAILED) {
                             currentStatus = Status.ERROR;
-                            lastErrorMessage = "Download failed";
+                            lastErrorMessage = "Ошибка загрузки";
                             if (onStateChanged != null) {
                                 onStateChanged.run();
                             }
@@ -542,16 +542,16 @@ public final class PixelBoardUpdateManager {
             if (!context.getPackageManager().canRequestPackageInstalls()) {
                 if (context instanceof Activity activity && !activity.isFinishing()) {
                     new AlertDialog.Builder(activity)
-                            .setTitle("Install Permission Required")
-                            .setMessage("To install downloaded updates directly, PixelBoard needs permission to install unknown apps. Please allow it in the next screen.")
-                            .setPositiveButton("Settings", (dialog, which) -> {
+                            .setTitle("Требуется разрешение на установку")
+                            .setMessage("Чтобы устанавливать обновления напрямую, разрешите установку из неизвестных источников для «Рэйко» на следующем экране.")
+                            .setPositiveButton("Настройки", (dialog, which) -> {
                                 Intent settingsIntent = new Intent(
                                         Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                                         Uri.parse("package:" + context.getPackageName()));
                                 settingsIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                                 context.startActivity(settingsIntent);
                             })
-                            .setNegativeButton("Cancel", null)
+                            .setNegativeButton("Отмена", null)
                             .show();
                     return;
                 }
@@ -565,7 +565,7 @@ public final class PixelBoardUpdateManager {
             context.startActivity(installIntent);
         } catch (Throwable throwable) {
             Log.w(TAG, "Failed to trigger APK install intent", throwable);
-            Toast.makeText(context, "Could not open installer: " + throwable.getMessage(), Toast.LENGTH_LONG).show();
+            Toast.makeText(context, "Не удалось открыть установщик: " + throwable.getMessage(), Toast.LENGTH_LONG).show();
         }
     }
 

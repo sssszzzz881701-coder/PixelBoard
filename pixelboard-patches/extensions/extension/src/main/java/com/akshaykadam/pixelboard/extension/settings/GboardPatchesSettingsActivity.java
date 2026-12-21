@@ -153,14 +153,14 @@ public final class GboardPatchesSettingsActivity extends Activity
     private static final int REQUEST_OPEN_BINARY_DOCUMENT = 0x4749;
     private static final int TOOLBAR_HEIGHT_DP = 56;
     private static final int NO_SCROLL_POSITION_REQUESTED = -1;
-    private static final String TOOLBAR_TITLE_PATCHES = "Patches";
+    private static final String TOOLBAR_TITLE_PATCHES = "Патчи";
     private static final String ABOUT_AUTHOR_URL = "https://github.com/Akshayykadam";
     private static final String ABOUT_PATCH_REPOSITORY_URL =
             "https://github.com/Akshayykadam/PixelBoard";
     private static final String DOCUMENT_TYPE_FALLBACK = "text/plain";
-    private static final String DOCUMENT_PICKER_FAILED = "Unable to open file picker.";
-    private static final String DOCUMENT_WRITE_FAILED = "Failed to export file.";
-    private static final String DOCUMENT_READ_FAILED = "Failed to import file.";
+    private static final String DOCUMENT_PICKER_FAILED = "Не удалось открыть выбор файла.";
+    private static final String DOCUMENT_WRITE_FAILED = "Не удалось экспортировать файл.";
+    private static final String DOCUMENT_READ_FAILED = "Не удалось импортировать файл.";
     public static final String ACTION_UPDATES =
             "com.akshaykadam.pixelboard.action.UPDATES";
     public static final String ACTION_SHARE =
@@ -1723,7 +1723,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                 ViewGroup.LayoutParams.WRAP_CONTENT));
 
         footerVersionView = new TextView(this);
-        footerVersionView.setText("PixelBoard " + resolvePatchVersion());
+        footerVersionView.setText("Рэйко " + resolvePatchVersion());
         footerVersionView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
         footerVersionView.setTextColor(palette.textSecondary);
         footerVersionView.setGravity(Gravity.CENTER);
@@ -3285,7 +3285,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                 () -> GboardGovorunRuntime.requestAuthorizationFromSettings(
                         context, this::renderCurrentScreenSafely)));
         govorunRows.add(new GboardPatchesSettingsContract.ToggleRow(
-                "Плавный 2D-трекпад (как на iPhone)",
+                "Тихий трекпад",
                 "Удержание пробела скрывает буквы и включает плавное движение курсора во все стороны и выделение вторым пальцем.",
                 true,
                 GboardTrackpadRuntime.isSmoothTrackpadEnabled(context),
@@ -3295,7 +3295,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                 }));
         govorunRows.add(new GboardPatchesSettingsContract.ToggleRow(
                 "Свайп 3 пальцами: Отмена / Повтор",
-                "Влево — Undo (Ctrl+Z), вправо — Redo (Ctrl+Shift+Z).",
+                "Влево — отмена (Ctrl+Z), вправо — повтор (Ctrl+Shift+Z).",
                 true,
                 GboardTrackpadRuntime.isThreeFingerUndoEnabled(context),
                 value -> {
@@ -3304,7 +3304,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                 }));
 
         sections.add(new GboardPatchesSettingsContract.Section(
-                "Говорун и трекпад",
+                "Голос и Тихий трекпад",
                 govorunRows));
         sections.add(new GboardPatchesSettingsContract.Section(
                 GboardSettingsText.get(context, R.string.gboard_patches_section_ui_keyboard),
@@ -4116,7 +4116,7 @@ public final class GboardPatchesSettingsActivity extends Activity
 
         // --- 1. HEADER (Normal typography, no accent highlight) ---
         TextView categoryLabel = new TextView(this);
-        categoryLabel.setText("WHAT'S NEW");
+        categoryLabel.setText("ЧТО НОВОГО");
         categoryLabel.setTextColor(palette.accent);
         categoryLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         categoryLabel.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
@@ -4133,7 +4133,7 @@ public final class GboardPatchesSettingsActivity extends Activity
         TextView titleView = new TextView(this);
         String displayTitle = section.getTitle();
         if (displayTitle == null || displayTitle.isEmpty()) {
-            displayTitle = "PixelBoard v1.3.4";
+            displayTitle = "Рэйко v1.5.0";
         }
         titleView.setText(displayTitle);
         titleView.setTextColor(palette.textPrimary);
@@ -4152,7 +4152,7 @@ public final class GboardPatchesSettingsActivity extends Activity
         // Subtitle / Summary (e.g. "Highlights and improvements in this release")
         String subtitleText = section.getDescription();
         if (subtitleText == null || subtitleText.isEmpty()) {
-            subtitleText = "Highlights and key improvements in this release";
+            subtitleText = "Основные изменения и улучшения в этом релизе";
         }
         TextView subtitleView = new TextView(this);
         subtitleView.setText(subtitleText);
@@ -5264,182 +5264,25 @@ public final class GboardPatchesSettingsActivity extends Activity
         }
 
         static Palette forContext(Context context, Configuration configuration) {
-            boolean nightMode = (configuration.uiMode & Configuration.UI_MODE_NIGHT_MASK)
-                    == Configuration.UI_MODE_NIGHT_YES;
-
-            if (context != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                try {
-                    int windowBackground;
-                    int surface;
-                    int surfaceAlt;
-                    int surfaceStroke = 0;
-                    int infoContainer;
-                    int warningContainer;
-                    int advancedContainer;
-                    int textPrimary;
-                    int textSecondary;
-                    int textDisabled;
-                    int accent;
-                    int pressedOverlay;
-                    int onPrimary;
-                    int switchTrackUnchecked;
-                    int switchThumbUnchecked;
-                    int backButtonBackground;
-
-                    if (nightMode) {
-                        windowBackground = resolveSystemColor(context, "system_surface_container_dark",
-                                resolveThemeColor(context, android.R.attr.colorBackground,
-                                        resolveSystemColor(context, "system_accent1_900",
-                                                context.getColor(android.R.color.system_neutral1_900))));
-                        surfaceAlt = resolveSystemColor(context, "system_surface_bright_dark",
-                                resolveSystemColor(context, "system_surface_container_dark",
-                                        resolveSystemColor(context, "system_accent1_800",
-                                                context.getColor(android.R.color.system_neutral1_800))));
-                        surface = surfaceAlt;
-                        accent = resolveSystemColor(context, "system_primary_dark",
-                                resolveThemeColor(context, android.R.attr.colorAccent,
-                                        resolveThemeColor(context, android.R.attr.colorPrimary,
-                                                context.getColor(android.R.color.system_accent1_200))));
-                        textPrimary = resolveThemeColor(context, android.R.attr.textColorPrimary,
-                                resolveSystemColor(context, "system_on_surface_dark",
-                                        context.getColor(android.R.color.system_neutral1_100)));
-                        textSecondary = resolveThemeColor(context, android.R.attr.textColorSecondary,
-                                resolveSystemColor(context, "system_on_surface_variant_dark",
-                                        context.getColor(android.R.color.system_neutral2_200)));
-                        textDisabled = blendAlpha(textSecondary, 0.45f);
-                        onPrimary = resolveSystemColor(context, "system_on_primary_dark",
-                                resolveAttrByName(context, "materialColorOnPrimary",
-                                        Color.parseColor("#002D64")));
-                        switchTrackUnchecked = resolveSystemColor(context, "system_surface_container_highest_dark",
-                                resolveSystemColor(context, "system_neutral2_800",
-                                        Color.parseColor("#122256")));
-                        switchThumbUnchecked = resolveSystemColor(context, "system_outline_dark",
-                                resolveSystemColor(context, "system_neutral2_700",
-                                        Color.parseColor("#6A749D")));
-                        backButtonBackground = resolveSystemColor(context, "system_surface_container_highest_dark",
-                                resolveSystemColor(context, "system_accent1_800",
-                                        Color.parseColor("#122256")));
-                        infoContainer = resolveSystemColor(context, "system_accent1_800",
-                                context.getColor(android.R.color.system_accent1_800));
-                        warningContainer = Color.parseColor("#3F2D16");
-                        advancedContainer = surfaceAlt;
-                        pressedOverlay = blendAlpha(accent, 0.15f);
-                    } else {
-                        windowBackground = resolveSystemColor(context, "system_surface_container_light",
-                                resolveThemeColor(context, android.R.attr.colorBackground,
-                                        context.getColor(android.R.color.system_neutral1_50)));
-                        surfaceAlt = resolveSystemColor(context, "system_surface_bright_light",
-                                resolveSystemColor(context, "system_surface_container_lowest_light",
-                                        Color.WHITE));
-                        surface = Color.WHITE;
-                        accent = resolveSystemColor(context, "system_primary_light",
-                                resolveThemeColor(context, android.R.attr.colorAccent,
-                                        resolveThemeColor(context, android.R.attr.colorPrimary,
-                                                context.getColor(android.R.color.system_accent1_600))));
-                        textPrimary = resolveThemeColor(context, android.R.attr.textColorPrimary,
-                                resolveSystemColor(context, "system_on_surface_light",
-                                        context.getColor(android.R.color.system_neutral1_900)));
-                        textSecondary = resolveThemeColor(context, android.R.attr.textColorSecondary,
-                                resolveSystemColor(context, "system_on_surface_variant_light",
-                                        context.getColor(android.R.color.system_neutral2_700)));
-                        textDisabled = blendAlpha(textSecondary, 0.45f);
-                        onPrimary = resolveSystemColor(context, "system_on_primary_light",
-                                resolveAttrByName(context, "materialColorOnPrimary",
-                                        Color.WHITE));
-                        switchTrackUnchecked = resolveSystemColor(context, "system_surface_container_highest_light",
-                                resolveSystemColor(context, "system_neutral2_200",
-                                        Color.parseColor("#D5DBFF")));
-                        switchThumbUnchecked = resolveSystemColor(context, "system_outline_light",
-                                resolveSystemColor(context, "system_neutral2_500",
-                                        Color.parseColor("#717B9B")));
-                        backButtonBackground = resolveSystemColor(context, "system_surface_container_high_light",
-                                resolveSystemColor(context, "system_neutral1_100",
-                                        Color.parseColor("#DCE1FF")));
-                        infoContainer = resolveSystemColor(context, "system_accent1_100",
-                                context.getColor(android.R.color.system_accent1_100));
-                        warningContainer = Color.parseColor("#FEF3C7");
-                        advancedContainer = Color.WHITE;
-                        pressedOverlay = blendAlpha(accent, 0.15f);
-                    }
-
-                    return new Palette(
-                            windowBackground, surface, surfaceAlt, surfaceStroke,
-                            infoContainer, warningContainer, advancedContainer,
-                            textPrimary, textSecondary, textDisabled, accent, pressedOverlay,
-                            onPrimary, switchTrackUnchecked, switchThumbUnchecked, backButtonBackground);
-                } catch (Throwable ignored) {
-                }
-            }
-
-            if (context != null) {
-                try {
-                    int themeBg = resolveThemeColor(context, android.R.attr.colorBackground,
-                            nightMode ? Color.parseColor("#081642") : Color.parseColor("#FEF7FF"));
-                    int themePrimary = resolveThemeColor(context, android.R.attr.colorAccent,
-                            resolveThemeColor(context, android.R.attr.colorPrimary,
-                                    nightMode ? Color.parseColor("#83AEFF") : Color.parseColor("#0058B9")));
-                    int themeTextPri = resolveThemeColor(context, android.R.attr.textColorPrimary,
-                            nightMode ? Color.parseColor("#E0E4FF") : Color.parseColor("#1D1B20"));
-                    int themeTextSec = resolveThemeColor(context, android.R.attr.textColorSecondary,
-                            nightMode ? Color.parseColor("#A0A9D5") : Color.parseColor("#505A81"));
-
-                    return new Palette(
-                            themeBg,
-                            nightMode ? themeBg : Color.WHITE,
-                            nightMode ? Color.parseColor("#172860") : Color.WHITE,
-                            0,
-                            nightMode ? Color.parseColor("#1B2F59") : Color.parseColor("#D9E2FF"),
-                            nightMode ? Color.parseColor("#3F2D16") : Color.parseColor("#FEF3C7"),
-                            nightMode ? Color.parseColor("#172860") : Color.WHITE,
-                            themeTextPri,
-                            themeTextSec,
-                            blendAlpha(themeTextSec, 0.45f),
-                            themePrimary,
-                            blendAlpha(themePrimary, 0.15f),
-                            nightMode ? Color.parseColor("#002D64") : Color.WHITE,
-                            nightMode ? Color.parseColor("#122256") : Color.parseColor("#D5DBFF"),
-                            nightMode ? Color.parseColor("#6A749D") : Color.parseColor("#717B9B"),
-                            nightMode ? Color.parseColor("#122256") : Color.parseColor("#DCE1FF"));
-                } catch (Throwable ignored) {
-                }
-            }
-
-            if (nightMode) {
-                return new Palette(
-                        Color.parseColor("#081642"),
-                        Color.parseColor("#081642"),
-                        Color.parseColor("#172860"),
-                        0,
-                        Color.parseColor("#1B2F59"),
-                        Color.parseColor("#3F2D16"),
-                        Color.parseColor("#172860"),
-                        Color.parseColor("#E0E4FF"),
-                        Color.parseColor("#A0A9D5"),
-                        Color.parseColor("#546190"),
-                        Color.parseColor("#83AEFF"),
-                        Color.parseColor("#3383AEFF"),
-                        Color.parseColor("#002D64"),
-                        Color.parseColor("#122256"),
-                        Color.parseColor("#6A749D"),
-                        Color.parseColor("#122256"));
-            }
+            // Рэйко v1.5: фиксированная тёмная пыльно-розовая палитра только для меню настроек.
+            // Сама клавиатура остаётся в чистом стиле Google Pixel Material You.
             return new Palette(
-                    Color.parseColor("#E4E7FF"),
-                    Color.WHITE,
-                    Color.WHITE,
-                    0,
-                    Color.parseColor("#D9E2FF"),
-                    Color.parseColor("#FEF3C7"),
-                    Color.WHITE,
-                    Color.parseColor("#232D51"),
-                    Color.parseColor("#505A81"),
-                    Color.parseColor("#717B9B"),
-                    Color.parseColor("#0058B9"),
-                    Color.parseColor("#1F0058B9"),
-                    Color.WHITE,
-                    Color.parseColor("#D5DBFF"),
-                    Color.parseColor("#717B9B"),
-                    Color.parseColor("#DCE1FF"));
+                    Color.parseColor("#1A1618"), // windowBackground
+                    Color.parseColor("#1A1618"), // surface
+                    Color.parseColor("#251F22"), // surfaceAlt (карточки)
+                    0,                           // surfaceStroke
+                    Color.parseColor("#2F2429"), // infoContainer
+                    Color.parseColor("#3A2A24"), // warningContainer
+                    Color.parseColor("#251F22"), // advancedContainer
+                    Color.parseColor("#F2E9EC"), // textPrimary
+                    Color.parseColor("#B09DA3"), // textSecondary
+                    Color.parseColor("#7A6A70"), // textDisabled
+                    Color.parseColor("#C98E9B"), // accent (пыльная роза)
+                    Color.parseColor("#2ED4A0AB"), // pressedOverlay
+                    Color.parseColor("#1A1618"), // onPrimary
+                    Color.parseColor("#352C30"), // switchTrackUnchecked
+                    Color.parseColor("#B09DA3"), // switchThumbUnchecked
+                    Color.parseColor("#2F2429")); // backButtonBackground
         }
 
         private static int resolveSystemColor(Context context, String name, int fallback) {

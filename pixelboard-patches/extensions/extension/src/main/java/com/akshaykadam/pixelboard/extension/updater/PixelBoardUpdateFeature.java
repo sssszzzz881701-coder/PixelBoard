@@ -253,7 +253,7 @@ public final class PixelBoardUpdateFeature implements GboardPatchesSettingsContr
         } else {
             changelogRelease = new ReleaseInfo(
                     installedVersion,
-                    "PixelBoard v" + installedVersion,
+                    "Рэйко v" + installedVersion,
                     getDefaultChangelog(),
                     "",
                     PixelBoardUpdateManager.GITHUB_REPO_RELEASES_WEB,
@@ -281,9 +281,9 @@ public final class PixelBoardUpdateFeature implements GboardPatchesSettingsContr
         } else if (!changelogRelease.getTitle().isEmpty()) {
             changelogRows.add(new GboardPatchesSettingsContract.DetailRow(
                     changelogRelease.getTitle(),
-                    changelogRelease.getChangelog().isEmpty()
+                    changelogRelease.getCleanedChangelog().isEmpty()
                             ? GboardSettingsText.get(context, R.string.gboard_patches_update_changelog_empty)
-                            : changelogRelease.getChangelog(),
+                            : changelogRelease.getCleanedChangelog(),
                     true));
         }
 
@@ -295,7 +295,7 @@ public final class PixelBoardUpdateFeature implements GboardPatchesSettingsContr
                 () -> PixelBoardUpdateManager.openReleasePage(context, finalRel.getHtmlUrl())));
 
         if (!changelogRows.isEmpty()) {
-            String sectionTitle = "PixelBoard v" + changelogRelease.getVersion();
+            String sectionTitle = "Рэйко v" + changelogRelease.getVersion();
             String sectionDesc = (status == PixelBoardUpdateManager.Status.UPDATE_AVAILABLE)
                     ? GboardSettingsText.get(context, R.string.gboard_patches_update_changelog_upcoming_desc)
                     : GboardSettingsText.get(context, R.string.gboard_patches_update_changelog_release_desc);
@@ -328,7 +328,7 @@ public final class PixelBoardUpdateFeature implements GboardPatchesSettingsContr
                 GboardSettingsText.get(context, R.string.gboard_patches_update_info_installed_version),
                 "v" + installedVersion,
                 true));
-        String baseGboardVer = "v18.6.3 (Release)";
+        String baseGboardVer = "v18.6.3 (релиз)";
         if (context != null) {
             try {
                 PackageInfo pi = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
@@ -433,10 +433,10 @@ public final class PixelBoardUpdateFeature implements GboardPatchesSettingsContr
     }
 
     private static String getDefaultChangelog() {
-        return "* **Enhanced Clipboard Retention & 100-Item Limit**: Retain unpinned clips for 24 hours by default, store up to 100 recent clips, and pick your duration (1h, 24h, 7d, 30d, Never) with honest duration labels across 83 languages (#129)\n"
-                + "* **Support for Gboard v18.6.3 & v18.5.3**: Full dual-version compatibility with signature bypass, AI writing tools, and Rambler dictation\n"
-                + "* **Clean Symbol Key Labels**: Fixed \"?attr/\" on question mark key and \"\\?123\" on switch key with automated resource sanitization\n"
-                + "* **Advanced Settings & Updates Navigation**: Restored settings menus and polished Material You interface with start alignment for LTR & RTL\n"
-                + "* **AI Writing Tools & Dictation Stability**: Rephrase, proofread, and continuous voice typing with automatic punctuation and cursor tracking";
+        return "* **Буфер обмена до 100 записей**: хранение незакреплённых элементов 24 часа по умолчанию с выбором срока (1 ч, 24 ч, 7 д, 30 д, никогда).\n"
+                + "* **Новое имя «Рэйко» и иконка**: буква Р с иероглифом 声 и тёмное пыльно-розовое меню настроек.\n"
+                + "* **Тихий трекпад**: чистый режим курсора строго в границах клавиатуры.\n"
+                + "* **Полная локализация на русский**: настройки, уведомления и окно обновлений без лишних ссылок.\n"
+                + "* **Стабильность ввода**: ровная высота клавиатуры при переключении RU ↔ EN и кэш Gradle для быстрой сборки.";
     }
 }

@@ -692,7 +692,7 @@ public final class GboardExpressiveLookRuntime {
             }
             if (baseHeight.intValue() > 0) {
                 int wantedHeight = baseHeight.intValue() + topSpacing;
-                if (childParams.height != wantedHeight) {
+                if (false && childParams.height != wantedHeight) {
                     int previousHeight = childParams.height;
                     childParams.height = wantedHeight;
                     headerView.setLayoutParams(childParams);

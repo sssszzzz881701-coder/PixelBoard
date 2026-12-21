@@ -1,18 +1,22 @@
-name: Build RPixlBoard APK
+name: Build Reiko APK
 on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Release tag (e.g. v1.4.4-govorun-261221-0607)"
+        description: "Release tag (e.g. v1.5.0-reiko-261221-0645)"
         required: true
-        default: "v1.4.4-govorun-261221-0607"
+        default: "v1.5.0-reiko-261221-0645"
 permissions:
   contents: write
   packages: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   build-apk:
-    name: Build & Release RPixlBoard APK
+    name: Build & Release Reiko APK
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GBOARD_DRIVE_URL: ${{ secrets.GBOARD_DRIVE_URL }}
@@ -25,24 +29,27 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '21'
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
       - name: Install gdown
         run: python3 -m pip install --upgrade gdown
       - name: Download Stock Gboard (.apkm) from Google Drive
+        timeout-minutes: 5
         run: |
           [ -n "$GBOARD_DRIVE_URL" ] || { echo "ERROR: GBOARD_DRIVE_URL secret is not set"; exit 1; }
           mkdir -p work
           gdown "$GBOARD_DRIVE_URL" -O work/gboard.apkm
           ls -lh work/gboard.apkm
       - name: Merge .apkm to single .apk via APKEditor
+        timeout-minutes: 3
         run: |
           curl -fsSL -L -o work/APKEditor.jar "https://github.com/REAndroid/APKEditor/releases/download/V1.4.9/APKEditor-1.4.9.jar"
           java -jar work/APKEditor.jar m -i work/gboard.apkm -o work/gboard-merged.apk -validate-modules
           ls -lh work/gboard-merged.apk
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-      - name: Build PixelBoard Patch Bundle (.mpp)
+      - name: Build Reiko Patch Bundle (.mpp)
+        timeout-minutes: 10
         env:
           GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -61,11 +68,12 @@ jobs:
           done
           exit 1
       - name: Patch Gboard APK with repo tools/patcher.jar
+        timeout-minutes: 5
         env:
           KEYSTORE_B64: ${{ secrets.PIXELBOARD_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.PIXELBOARD_KEYSTORE_PASSWORD }}
           KEYSTORE_ALIAS: ${{ secrets.PIXELBOARD_KEYSTORE_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.PIXELBOARD_KEY_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           PATCH_VERSION="$(grep -E '^version\s*=' pixelboard-patches/gradle.properties | cut -d'=' -f2 | tr -d ' ')"
           MPP_FILE="pixelboard-patches/patches/build/libs/patches-${PATCH_VERSION}.mpp"
@@ -74,25 +82,28 @@ jobs:
           if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASSWORD" ]; then
             printf '%s' "$KEYSTORE_B64" | base64 -d > work/release.keystore
             SIGN_ARGS=(
-              --signer="RPixlBoard"
+              --signer="Reiko"
               --keystore="work/release.keystore"
               --keystore-password="$KEYSTORE_PASSWORD"
-              --keystore-entry-alias="${KEYSTORE_ALIAS:-pixelboard}"
+              --keystore-entry-alias="${KEYSTORE_ALIAS:-reiko}"
               --keystore-entry-password="${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
             )
           fi
-          java -Dpixelboard.includeUpdater=true -jar tools/patcher.jar patch --patches="$MPP_FILE" --options-file=options.json --striplibs=arm64-v8a "${SIGN_ARGS[@]}" --out=work/RPixlBoard.apk --result-file=work/patching-result.json work/gboard-merged.apk
-          ls -lh work/RPixlBoard.apk
-      - name: Upload RPixlBoard.apk Artifact
+          java -Dpixelboard.includeUpdater=true -jar tools/patcher.jar patch --patches="$MPP_FILE" --options-file=options.json --striplibs=arm64-v8a "${SIGN_ARGS[@]}" --out=work/Reiko.apk --result-file=work/patching-result.json work/gboard-merged.apk
+          ls -lh work/Reiko.apk
+      - name: Upload Reiko.apk Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: RPixlBoard-apk
-          path: work/RPixlBoard.apk
+          name: Reiko-apk
+          path: work/Reiko.apk
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         if: ${{ env.RELEASE_TAG != '' }}
         with:
           tag_name: ${{ env.RELEASE_TAG }}
-          name: RPixlBoard ${{ env.RELEASE_TAG }}
-          files: work/RPixlBoard.apk
-          generate_release_notes: true
+          name: "Рэйко ${{ env.RELEASE_TAG }}"
+          body_path: RELEASE_NOTES.md
+          generate_release_notes: false
+          files: work/Reiko.apk
+          fail_on_unmatched_files: true
+          overwrite_files: true

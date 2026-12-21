@@ -52,9 +52,9 @@ public final class GboardTrackpadRuntime {
     private GboardTrackpadRuntime() {}
 
     public static boolean isSmoothTrackpadEnabled(Context context) {
-        if (context == null) return true;
+        if (context == null) return false;
         SharedPreferences prefs = GboardPatchesSettings.preferences(context);
-        return prefs == null || prefs.getBoolean(PREF_SMOOTH_TRACKPAD, true);
+        return prefs != null && prefs.getBoolean(PREF_SMOOTH_TRACKPAD, false);
     }
 
     public static void setSmoothTrackpadEnabled(Context context, boolean enabled) {
@@ -191,7 +191,7 @@ public final class GboardTrackpadRuntime {
                 return Math.max(1, Math.round(inputArea.getHeight() * 0.87f));
             }
             // Fallback when IME decorView is full-screen on ColorOS: cap at ~36% of decor height
-            return Math.max(1, Math.round(decor.getHeight() * 0.36f));
+            return Math.max(1, Math.round(decor.getHeight() * 0.32f));
         }
 
         private void hideOverlay() {

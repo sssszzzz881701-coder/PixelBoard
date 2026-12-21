@@ -629,7 +629,7 @@ internal fun applyPixelboardStringsOverride(includeUpdater: Boolean = false) = w
         val lang = if (parentDirName == "values") "en" else {
             parentDirName.removePrefix("values-").split("-", "_").firstOrNull()?.lowercase() ?: "en"
         }
-        val localizedTitle = SETTINGS_TITLE_TRANSLATIONS[lang] ?: "Advanced settings"
+        val localizedTitle = SETTINGS_TITLE_TRANSLATIONS[lang] ?: "Расширенные настройки"
         if (!text.contains("name=\"pixelboard_patches_settings_title\"")) {
             val endResourcesIndex = text.lastIndexOf("</resources>")
             if (endResourcesIndex >= 0) {
@@ -640,9 +640,9 @@ internal fun applyPixelboardStringsOverride(includeUpdater: Boolean = false) = w
             }
         }
 
-        val localizedShareTitle = SHARE_TITLE_TRANSLATIONS[lang] ?: "Share PixelBoard"
+        val localizedShareTitle = SHARE_TITLE_TRANSLATIONS[lang] ?: "Поделиться Рэйко"
         if (!text.contains("name=\"pixelboard_custom_themes_title\"")) {
-            val localizedCustomThemesTitle = CUSTOM_THEMES_TITLE_TRANSLATIONS[lang] ?: "Custom themes"
+            val localizedCustomThemesTitle = CUSTOM_THEMES_TITLE_TRANSLATIONS[lang] ?: "Пользовательские темы"
             val endResourcesIndex = text.lastIndexOf("</resources>")
             if (endResourcesIndex >= 0) {
                 text = text.substring(0, endResourcesIndex) +
@@ -658,7 +658,23 @@ internal fun applyPixelboardStringsOverride(includeUpdater: Boolean = false) = w
         }
 
         if (includeUpdater && !text.contains("name=\"pixelboard_patches_updates_title\"")) {
-            val localizedUpdatesTitle = UPDATES_TITLE_TRANSLATIONS[lang] ?: "PixelBoard updates"
+            val localizedUpdatesTitle = CUSTOM_THEMES_TITLE_TRANSLATIONS[lang] ?: "Пользовательские темы"
+            val endResourcesIndex = text.lastIndexOf("</resources>")
+            if (endResourcesIndex >= 0) {
+                text = text.substring(0, endResourcesIndex) +
+                    "    <string name=\"pixelboard_custom_themes_title\">$localizedCustomThemesTitle</string>\n" +
+                    text.substring(endResourcesIndex)
+                modified = true
+            }
+        }
+
+        if (includeUpdater && text.contains(">Share Gboard<")) {
+            text = text.replace(">Share Gboard<", ">$localizedShareTitle<")
+            modified = true
+        }
+
+        if (includeUpdater && !text.contains("name=\"pixelboard_patches_updates_title\"")) {
+            val localizedUpdatesTitle = UPDATES_TITLE_TRANSLATIONS[lang] ?: "Обновления Рэйко"
             val endResourcesIndex = text.lastIndexOf("</resources>")
             if (endResourcesIndex >= 0) {
                 text = text.substring(0, endResourcesIndex) +
@@ -725,9 +741,9 @@ internal fun Element.setAndroidAttribute(localName: String, value: String) {
     }
 }
 
-internal const val PIXELBOARD_SETTINGS_TITLE = "PixelBoard Settings"
-internal const val PIXELBOARD_SPELL_CHECKER_LABEL = "PixelBoard Spell Checker"
-internal const val PIXELBOARD_SPELL_CHECKER_SETTINGS_LABEL = "PixelBoard Spell Checker Settings"
+internal const val PIXELBOARD_SETTINGS_TITLE = "Настройки Рэйко"
+internal const val PIXELBOARD_SPELL_CHECKER_LABEL = "Проверка орфографии Рэйко"
+internal const val PIXELBOARD_SPELL_CHECKER_SETTINGS_LABEL = "Настройки проверки орфографии Рэйко"
 internal const val GBOARD_SETTINGS_ACTIVITY_CLASS =
     "com.google.android.apps.inputmethod.latin.preference.SettingsActivity"
 internal const val GBOARD_SPELL_CHECKER_SERVICE_CLASS =
@@ -767,7 +783,7 @@ internal val GBOARD_SETTINGS_XML_PATHS = listOf(
 )
 
 private val SETTINGS_TITLE_TRANSLATIONS = mapOf(
-    "en" to "Advanced settings",
+    "en" to "Расширенные настройки",
     "es" to "Ajustes avanzados",
     "fr" to "Paramètres avancés",
     "de" to "Erweiterte Einstellungen",
@@ -790,13 +806,13 @@ private val SETTINGS_TITLE_TRANSLATIONS = mapOf(
 )
 
 private val UPDATES_TITLE_TRANSLATIONS = mapOf(
-    "en" to "PixelBoard updates",
+    "en" to "Обновления Рэйко",
     "es" to "Actualizaciones de PixelBoard",
     "fr" to "Mises à jour de PixelBoard",
     "de" to "PixelBoard-Updates",
     "it" to "Aggiornamenti PixelBoard",
     "pt" to "Atualizações do PixelBoard",
-    "ru" to "Обновления PixelBoard",
+    "ru" to "Обновления Рэйко",
     "hi" to "PixelBoard अपडेट",
     "ja" to "PixelBoardのアップデート",
     "ko" to "PixelBoard 업데이트",
@@ -813,13 +829,13 @@ private val UPDATES_TITLE_TRANSLATIONS = mapOf(
 )
 
 private val SHARE_TITLE_TRANSLATIONS = mapOf(
-    "en" to "Share PixelBoard",
+    "en" to "Поделиться Рэйко",
     "es" to "Compartir PixelBoard",
     "fr" to "Partager PixelBoard",
     "de" to "PixelBoard teilen",
     "it" to "Condividi PixelBoard",
     "pt" to "Compartilhar PixelBoard",
-    "ru" to "Поделиться PixelBoard",
+    "ru" to "Поделиться Рэйко",
     "hi" to "PixelBoard साझा करें",
     "ja" to "PixelBoard を共有",
     "ko" to "PixelBoard 공유",
@@ -836,7 +852,7 @@ private val SHARE_TITLE_TRANSLATIONS = mapOf(
 )
 
 private val CUSTOM_THEMES_TITLE_TRANSLATIONS = mapOf(
-    "en" to "Custom themes",
+    "en" to "Пользовательские темы",
     "es" to "Temas personalizados",
     "fr" to "Thèmes personnalisés",
     "de" to "Benutzerdefinierte Designs",
