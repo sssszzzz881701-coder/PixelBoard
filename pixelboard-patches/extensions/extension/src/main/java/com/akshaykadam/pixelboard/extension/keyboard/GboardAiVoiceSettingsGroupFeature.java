@@ -14,6 +14,7 @@ import java.util.List;
 
 import com.akshaykadam.pixelboard.extension.R;
 import com.akshaykadam.pixelboard.extension.advancedvoice.GboardAdvancedVoiceSettingsFeature;
+import com.akshaykadam.pixelboard.extension.govorun.GboardGovorunVoiceSettingsFeature;
 import com.akshaykadam.pixelboard.extension.rambler.GboardRamblerVoiceSettingsFeature;
 import com.akshaykadam.pixelboard.extension.settings.GboardFeatureGroup;
 import com.akshaykadam.pixelboard.extension.settings.GboardPatchesSettingsContract;
@@ -38,7 +39,8 @@ public final class GboardAiVoiceSettingsGroupFeature
                 Arrays.asList(
                         new GboardAiWritingToolsSettingsFeature(context),
                         new GboardAdvancedVoiceSettingsFeature(context),
-                        new GboardRamblerVoiceSettingsFeature(context)));
+                        new GboardRamblerVoiceSettingsFeature(context),
+                        new GboardGovorunVoiceSettingsFeature(context)));
     }
 
     @Override

@@ -16,6 +16,8 @@ internal enum class RuntimeCallId(internal val encodedAbi: String) {
     RAMBLER_RUNTIME_EXIT_VOICE_SETTINGS_SCOPE("Lcom/akshaykadam/pixelboard/extension/rambler/GboardRambler1803OfficialSelectionRuntime;->exitVoiceSettingsScope()V"),
     RAMBLER_RUNTIME_UPDATE_OFFICIAL_SELECTION("Lcom/akshaykadam/pixelboard/extension/rambler/GboardRambler1803OfficialSelectionRuntime;->updateOfficialSelection(Z)V"),
     RAMBLER_RUNTIME_SHOULD_ENABLE_AGENTIC_DICTATION("Lcom/akshaykadam/pixelboard/extension/rambler/GboardRambler1803OfficialSelectionRuntime;->shouldEnableAgenticDictation()Z"),
+    GOVORUN_RUNTIME_ON_START_INPUT_VIEW("Lcom/akshaykadam/pixelboard/extension/govorun/GboardGovorunRuntime;->onStartInputView(Ljava/lang/Object;)V"),
+    GOVORUN_RUNTIME_ON_FINISH_INPUT_VIEW("Lcom/akshaykadam/pixelboard/extension/govorun/GboardGovorunRuntime;->onFinishInputView(Ljava/lang/Object;)V"),
     AI_WRITING_TOOLS_RUNTIME_APPLY_OVERRIDDEN_FLAG_VALUE("Lcom/akshaykadam/pixelboard/extension/writingtools/GboardAiWritingToolsRuntime;->applyOverriddenFlagValue(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"),
     AI_WRITING_TOOLS_HANDLER_TAG_RUNTIME_RESOLVE_CURRENT_HANDLER_TYPE("Lcom/akshaykadam/pixelboard/extension/writingtools/GboardAiWritingToolsHandlerTagRuntime;->resolveCurrentHandlerType(I)I"),
     AI_WRITING_TOOLS_HANDLER_TAG_RUNTIME_SHOULD_PRESERVE_EVER_PROVISIONED("Lcom/akshaykadam/pixelboard/extension/writingtools/GboardAiWritingToolsHandlerTagRuntime;->shouldPreserveHandlerEverProvisioned()Z"),
@@ -29,7 +31,7 @@ internal enum class RuntimeCallId(internal val encodedAbi: String) {
     CANDIDATE_EMOJI_RUNTIME_REORDER_CANDIDATES("Lcom/akshaykadam/pixelboard/extension/emoji/GboardCandidateEmojiRuntime;->reorderCandidatesForStrip(Ljava/lang/Object;Ljava/util/List;)Ljava/util/List;"),
     CANDIDATE_EMOJI_RUNTIME_ON_CANDIDATE_SELECTED("Lcom/akshaykadam/pixelboard/extension/emoji/GboardCandidateEmojiRuntime;->onCandidateSelected(Landroid/content/Context;Ljava/lang/Object;Z)V"),
     EMOJI_SEARCH_RUNTIME_BUNDLED_SEARCH_DATA("Lcom/akshaykadam/pixelboard/extension/emoji/GboardEmojiSearchRuntime;->bundledSearchData(Landroid/content/Context;)Ljava/io/File;"),
-    CLIPBOARD_SYNC_RUNTIME_SYNC_ON_START_INPUT_VIEW("Lcom/akshaykadam/pixelboard/extension/clipboard/GboardClipboardSyncRuntime;->syncOnStartInputView(Ljava/lang/Object;Ljava/lang/String;)V"),
+    CLIPBOARD_SYNC_RUNTIME_SYNC_ON_START_INPUT_VIEW("Lcom/akshaykadam/pixelboard/extension/clipboard/GboardClipboardSyncRuntime;->syncOnStartInputView(Ljava/lang/Object;)V"),
     SCREENSHOT_CLIPBOARD_START_WATCHING("Lcom/akshaykadam/pixelboard/extension/clipboard/GboardScreenshotClipboardRuntime;->startWatching(Landroid/content/Context;Landroid/database/ContentObserver;)V"),
     SCREENSHOT_CLIPBOARD_STOP_WATCHING("Lcom/akshaykadam/pixelboard/extension/clipboard/GboardScreenshotClipboardRuntime;->stopWatching(Landroid/database/ContentObserver;)V"),
     SCREENSHOT_CLIPBOARD_SHOULD_IMPORT("Lcom/akshaykadam/pixelboard/extension/clipboard/GboardScreenshotClipboardRuntime;->shouldImport(Landroid/content/Context;Landroid/net/Uri;Ljava/lang/String;)Z"),
@@ -74,11 +76,6 @@ internal enum class RuntimeCallId(internal val encodedAbi: String) {
     EMOJI_RUNTIME_RESOLVE_USE_CACHE("Lcom/akshaykadam/pixelboard/extension/emoji/GboardEmojiRuntime;->resolveUseCache(Z)Z"),
     EMOJI_RUNTIME_RESOLVE_SHARES_QUERY("Lcom/akshaykadam/pixelboard/extension/emoji/GboardEmojiRuntime;->resolveEmojiSharesQuery(Ljava/lang/String;)Ljava/lang/String;"),
     EMOJI_RUNTIME_RESOLVE_CATEGORY_TITLE("Lcom/akshaykadam/pixelboard/extension/emoji/GboardEmojiRuntime;->resolveCategoryTitle(Ljava/lang/String;)Ljava/lang/String;"),
-    CUSTOM_THEME_ON_ACTIVITY_RESULT("Lcom/akshaykadam/pixelboard/extension/themes/GboardCustomThemeRuntime;->onActivityResult(Ljava/lang/Object;IILandroid/content/Intent;)Z"),
-    CUSTOM_THEME_FILTER_MY_THEMES_RECENTS("Lcom/akshaykadam/pixelboard/extension/themes/GboardCustomThemeRuntime;->filterMyThemesRecents(Ljava/util/List;)Ljava/util/List;"),
-    CUSTOM_THEME_ON_BIND_CARD("Lcom/akshaykadam/pixelboard/extension/themes/GboardCustomThemeRuntime;->onBindAddOrImportCard(Ljava/lang/Object;Landroid/view/View;)V"),
-    CUSTOM_THEME_ON_IMPORT_CLICKED("Lcom/akshaykadam/pixelboard/extension/themes/GboardCustomThemeRuntime;->onImportTileClicked(Ljava/lang/Object;Ljava/lang/Object;)Z"),
-    CUSTOM_THEME_SYNC_SECTION("Lcom/akshaykadam/pixelboard/extension/themes/GboardCustomThemeRuntime;->syncCustomThemeSection(Landroid/content/Context;Ljava/lang/Object;)V"),
 }
 
 internal data class RuntimeAbi(

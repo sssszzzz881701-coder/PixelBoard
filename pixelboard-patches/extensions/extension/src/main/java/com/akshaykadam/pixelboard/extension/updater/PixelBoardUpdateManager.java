@@ -26,9 +26,6 @@ import android.provider.Settings;
 import android.util.Log;
 import android.widget.Toast;
 
-import com.akshaykadam.pixelboard.extension.R;
-import com.akshaykadam.pixelboard.extension.settings.GboardSettingsText;
-
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -48,9 +45,9 @@ public final class PixelBoardUpdateManager {
     private static final String TAG = "PixelBoardUpdate";
 
     public static final String GITHUB_REPO_API =
-            "https://api.github.com/repos/Akshayykadam/PixelBoard/releases/latest";
+            "https://api.github.com/repos/sssszzzz881701-coder/PixelBoard/releases/latest";
     public static final String GITHUB_REPO_RELEASES_WEB =
-            "https://github.com/Akshayykadam/PixelBoard/releases";
+            "https://github.com/sssszzzz881701-coder/PixelBoard/releases";
 
     private static final String PREF_NAME = "pixelboard_updates";
     private static final String PREF_KEY_AUTO_CHECK = "auto_check_updates";
@@ -358,10 +355,8 @@ public final class PixelBoardUpdateManager {
         try {
             Uri downloadUri = Uri.parse(releaseInfo.getApkDownloadUrl());
             DownloadManager.Request request = new DownloadManager.Request(downloadUri);
-            request.setTitle(GboardSettingsText.format(
-                    activity, R.string.gboard_patches_update_notif_title, releaseInfo.getVersion()));
-            request.setDescription(GboardSettingsText.get(
-                    activity, R.string.gboard_patches_update_notif_desc));
+            request.setTitle("PixelBoard " + releaseInfo.getVersion());
+            request.setDescription("Downloading PixelBoard update...");
             request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
             request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, releaseInfo.getApkFileName());
             request.setMimeType("application/vnd.android.package-archive");
@@ -377,11 +372,7 @@ public final class PixelBoardUpdateManager {
             downloadProgressPercent = 0;
             downloadedBytes = 0L;
             totalBytes = releaseInfo.getApkSizeBytes();
-            Toast.makeText(
-                    activity,
-                    GboardSettingsText.format(
-                            activity, R.string.gboard_patches_update_toast_downloading, releaseInfo.getVersion()),
-                    Toast.LENGTH_SHORT).show();
+            Toast.makeText(activity, "Downloading PixelBoard v" + releaseInfo.getVersion() + "...", Toast.LENGTH_SHORT).show();
             if (onStateChanged != null) {
                 onStateChanged.run();
             }
@@ -392,12 +383,7 @@ public final class PixelBoardUpdateManager {
 
         } catch (Throwable throwable) {
             Log.w(TAG, "Failed to enqueue APK download", throwable);
-            Toast.makeText(
-                    activity,
-                    GboardSettingsText.format(
-                            activity, R.string.gboard_patches_update_toast_download_failed,
-                            throwable.getMessage()),
-                    Toast.LENGTH_LONG).show();
+            Toast.makeText(activity, "Failed to start download: " + throwable.getMessage(), Toast.LENGTH_LONG).show();
             openReleasePage(activity, releaseInfo.getApkDownloadUrl());
         }
     }
@@ -468,7 +454,7 @@ public final class PixelBoardUpdateManager {
             appContext.registerReceiver(
                     downloadReceiver,
                     new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE),
-                    Context.RECEIVER_NOT_EXPORTED);
+                    Context.RECEIVER_EXPORTED);
         } else {
             appContext.registerReceiver(
                     downloadReceiver,
@@ -556,24 +542,16 @@ public final class PixelBoardUpdateManager {
             if (!context.getPackageManager().canRequestPackageInstalls()) {
                 if (context instanceof Activity activity && !activity.isFinishing()) {
                     new AlertDialog.Builder(activity)
-                            .setTitle(GboardSettingsText.get(
-                                    activity, R.string.gboard_patches_update_perm_title))
-                            .setMessage(GboardSettingsText.get(
-                                    activity, R.string.gboard_patches_update_perm_message))
-                            .setPositiveButton(
-                                    GboardSettingsText.get(
-                                            activity, R.string.gboard_patches_update_perm_settings),
-                                    (dialog, which) -> {
+                            .setTitle("Install Permission Required")
+                            .setMessage("To install downloaded updates directly, PixelBoard needs permission to install unknown apps. Please allow it in the next screen.")
+                            .setPositiveButton("Settings", (dialog, which) -> {
                                 Intent settingsIntent = new Intent(
                                         Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                                         Uri.parse("package:" + context.getPackageName()));
                                 settingsIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                                 context.startActivity(settingsIntent);
                             })
-                            .setNegativeButton(
-                                    GboardSettingsText.get(
-                                            activity, R.string.gboard_patches_dialog_cancel),
-                                    null)
+                            .setNegativeButton("Cancel", null)
                             .show();
                     return;
                 }
@@ -587,12 +565,7 @@ public final class PixelBoardUpdateManager {
             context.startActivity(installIntent);
         } catch (Throwable throwable) {
             Log.w(TAG, "Failed to trigger APK install intent", throwable);
-            Toast.makeText(
-                    context,
-                    GboardSettingsText.format(
-                            context, R.string.gboard_patches_update_toast_installer_error,
-                            throwable.getMessage()),
-                    Toast.LENGTH_LONG).show();
+            Toast.makeText(context, "Could not open installer: " + throwable.getMessage(), Toast.LENGTH_LONG).show();
         }
     }
 

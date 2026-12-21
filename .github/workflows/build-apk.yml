@@ -1,0 +1,90 @@
+name: Build RPixlBoard APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag (e.g. v1.4.2-govorun-261220-0925)"
+        required: false
+        default: "v1.4.2-govorun-261220-0925"
+
+permissions:
+  contents: write
+  packages: read
+
+jobs:
+  build-apk:
+    name: Build & Release RPixlBoard APK
+    runs-on: ubuntu-latest
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GBOARD_DRIVE_URL: ${{ secrets.GBOARD_DRIVE_URL }}
+      RELEASE_TAG: ${{ github.event.inputs.release_tag }}
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up OpenJDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install gdown
+        run: python3 -m pip install --upgrade gdown
+
+      - name: Download Stock Gboard (.apkm) from Google Drive
+        run: |
+          if [ -z "$GBOARD_DRIVE_URL" ]; then
+            echo "ERROR: GBOARD_DRIVE_URL secret is not set"
+            exit 1
+          fi
+          mkdir -p work
+          gdown --fuzzy "$GBOARD_DRIVE_URL" -O work/gboard.apkm
+          ls -lh work/gboard.apkm
+
+      - name: Merge .apkm to single .apk via APKEditor
+        run: |
+          curl -fsSL -L -o work/APKEditor.jar "https://github.com/REAndroid/APKEditor/releases/latest/download/APKEditor-1.4.2.jar" ||           curl -fsSL -L -o work/APKEditor.jar "https://github.com/REAndroid/APKEditor/releases/download/V1.4.2/APKEditor-1.4.2.jar"
+          java -jar work/APKEditor.jar m -i work/gboard.apkm -o work/gboard-merged.apk
+          ls -lh work/gboard-merged.apk
+
+      - name: Build PixelBoard Patch Bundle (.mpp) with Updater Enabled
+        run: |
+          chmod +x pixelboard-patches/gradlew
+          cd pixelboard-patches
+          ./gradlew :patches:buildAndroid -Dpixelboard.includeUpdater=true
+
+      - name: Patch Gboard APK with Morphe CLI
+        run: |
+          MPP_FILE="$(ls pixelboard-patches/patches/build/libs/*.mpp | head -n 1)"
+          echo "Using patch bundle: $MPP_FILE"
+          if [ -f "./build.sh" ]; then
+            chmod +x ./build.sh
+          fi
+          curl -fsSL -L -o work/morphe-cli.jar "https://github.com/MorpheApp/morphe-cli/releases/latest/download/morphe-cli.jar" || true
+          if [ -s work/morphe-cli.jar ]; then
+            java -jar work/morphe-cli.jar patch               --patches "$MPP_FILE"               --options options.json               --out work/RPixlBoard.apk               work/gboard-merged.apk
+          else
+            echo "Download morphe-cli release jar matching repo patches/build.sh if URL changed."
+            exit 1
+          fi
+          ls -lh work/RPixlBoard.apk
+
+      - name: Upload RPixlBoard.apk Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RPixlBoard-apk
+          path: work/RPixlBoard.apk
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: RPixlBoard ${{ env.RELEASE_TAG }}
+          files: work/RPixlBoard.apk
+          generate_release_notes: true

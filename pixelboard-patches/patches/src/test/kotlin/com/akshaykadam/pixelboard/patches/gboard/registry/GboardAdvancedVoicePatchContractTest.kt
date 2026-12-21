@@ -6,6 +6,8 @@ import com.akshaykadam.pixelboard.patches.gboard.features.advancedvoice.gboardAd
 import com.akshaykadam.pixelboard.patches.gboard.features.advancedvoice.gboardAdvancedVoiceFeatureMarkerPatch
 import com.akshaykadam.pixelboard.patches.gboard.features.advancedvoice.gboardAdvancedVoiceFlagValuePatch
 import com.akshaykadam.pixelboard.patches.gboard.features.rambler.gboardRambler1803OfficialSelectorPatch
+import com.akshaykadam.pixelboard.patches.gboard.features.govorun.gboardGovorunManifestPatch
+import com.akshaykadam.pixelboard.patches.gboard.features.govorun.gboardGovorunVoicePatch
 import com.akshaykadam.pixelboard.patches.gboard.features.rambler.gboardRamblerEditsPromptPatch
 import com.akshaykadam.pixelboard.patches.gboard.shared.gboardPatchesSettingsPatch
 import com.akshaykadam.pixelboard.patches.gboard.shared.generated.GboardTargetAdmission
@@ -61,6 +63,8 @@ class GboardAdvancedVoicePatchContractTest {
                 gboardAdvancedVoice1831LanguageDownloadGuardPatch,
                 gboardRambler1803OfficialSelectorPatch,
                 gboardRamblerEditsPromptPatch,
+                gboardGovorunVoicePatch,
+                gboardGovorunManifestPatch,
             ),
             gboardAdvancedVoiceTypingPatch.dependencies.toList(),
         )
