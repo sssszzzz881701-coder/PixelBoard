@@ -2,7 +2,7 @@
     {
         "patches": {
             "Advanced Voice Typing": {
-                "enabled": true
+                "enabled": false
             },
             "AI Writing Tools": {
                 "enabled": true

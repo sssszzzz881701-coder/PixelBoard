@@ -61,6 +61,7 @@ import android.text.TextUtils;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -1757,7 +1758,7 @@ public final class GboardPatchesSettingsActivity extends Activity
             }
         } catch (Throwable ignored) {
         }
-        return "1.5.4";
+        return "1.5.5";
     }
 
     private View buildToolbar() {
@@ -3215,8 +3216,8 @@ public final class GboardPatchesSettingsActivity extends Activity
                 new ArrayList<GboardPatchesSettingsContract.Row>();
 
         uiRows.add(new GboardPatchesSettingsContract.ToggleRow(
-                GboardSettingsText.get(context, R.string.gboard_patches_expressive_look_title),
-                GboardSettingsText.get(context, R.string.gboard_patches_expressive_look_summary),
+                "Экспрессивный вид",
+                "Скруглённые верхние углы и кнопки панели инструментов (применяется после перезапуска клавиатуры).", 
                 true,
                 expressiveLookEnabled,
                 value -> {
@@ -3256,9 +3257,7 @@ public final class GboardPatchesSettingsActivity extends Activity
         sections.add(new GboardPatchesSettingsContract.Section(
                 GboardSettingsText.get(context, R.string.gboard_patches_section_writing_tools),
                 writingToolsRows));
-        sections.add(new GboardPatchesSettingsContract.Section(
-                GboardSettingsText.get(context, R.string.gboard_patches_section_rambler_voice),
-                ramblerRows));
+        // Rambler dictation intentionally excluded — kept only for AI Writing Tools.
         boolean govorunInstalled = GboardGovorunSettings.isGovorunInstalled(context);
         boolean govorunEnabled = GboardGovorunSettings.isEnabled(context);
         List<GboardPatchesSettingsContract.Row> govorunRows =
@@ -3278,22 +3277,18 @@ public final class GboardPatchesSettingsActivity extends Activity
                     renderCurrentScreenSafely();
                 }));
         String activeVoiceEngine = GboardVoiceSelectorSettings.getActiveEngine(context);
-        String activeVoiceLabel = GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(activeVoiceEngine)
+        String activeVoiceLabel = (govorunEnabled && govorunInstalled && !GboardVoiceSelectorSettings.ENGINE_STANDARD.equals(activeVoiceEngine))
                 ? "Говорун (офлайн, AIDL v1)"
-                : GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(activeVoiceEngine)
-                        ? "GigaAM-v4 (локально, в разработке)"
-                        : "Стандартный (системный)";
+                : "Стандартный (системный)";
         govorunRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Активный движок голоса: " + activeVoiceLabel,
-                "Нажми для переключения: Говорун ↔ GigaAM-v4 ↔ Стандартный. Rambler оставлен только для AI Writing Tools.",
-                true,
+                "Голосовой движок: " + activeVoiceLabel,
+                "Нажми для переключения: Говорун ↔ Стандартный. Нажмите и говорите, повторное нажатие останавливает запись.",
+                govorunInstalled,
                 () -> {
                     String current = GboardVoiceSelectorSettings.getActiveEngine(context);
                     String next = GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(current)
-                            ? GboardVoiceSelectorSettings.ENGINE_GIGAAM
-                            : GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(current)
-                                    ? GboardVoiceSelectorSettings.ENGINE_STANDARD
-                                    : GboardVoiceSelectorSettings.ENGINE_GOVORUN;
+                            ? GboardVoiceSelectorSettings.ENGINE_STANDARD
+                            : GboardVoiceSelectorSettings.ENGINE_GOVORUN;
                     GboardVoiceSelectorSettings.setActiveEngine(context, next);
                     renderCurrentScreenSafely();
                 }));
@@ -3321,14 +3316,49 @@ public final class GboardPatchesSettingsActivity extends Activity
                     GboardTrackpadRuntime.setThreeFingerUndoEnabled(context, value);
                     renderCurrentScreenSafely();
                 }));
-        uiRows.add(new GboardPatchesSettingsContract.ToggleRow(
-                "Закрывать буфер обмена после вставки",
-                "(В разработке) Автоматически возвращаться к клавишам сразу после вставки из буфера.",
+        uiRows.add(new GboardPatchesSettingsContract.ActionRow(
+                "Диагностика вибрации",
+                "Читает системные флаги (haptic_feedback_enabled, vibrate_on, intensity) и тестирует виброотклик.",
                 true,
-                GboardExpressiveLookRuntime.isClipboardAutoCloseEnabled(context),
-                value -> {
-                    GboardExpressiveLookRuntime.setClipboardAutoCloseEnabled(context, value);
-                    renderCurrentScreenSafely();
+                () -> {
+                    android.content.ContentResolver cr = context.getContentResolver();
+                    int hfeSys = -1, hfeSec = -1, vibOn = -1, hfi = -1, tsvi = -1;
+                    try { hfeSys = Settings.System.getInt(cr, "haptic_feedback_enabled", -1); } catch (Throwable ignored) {}
+                    try { hfeSec = Settings.Secure.getInt(cr, "haptic_feedback_enabled", -1); } catch (Throwable ignored) {}
+                    try { vibOn = Settings.System.getInt(cr, "vibrate_on", -1); } catch (Throwable ignored) {}
+                    try { hfi = Settings.System.getInt(cr, "haptic_feedback_intensity", -1); } catch (Throwable ignored) {}
+                    try { tsvi = Settings.System.getInt(cr, "touch_stepless_vibration_intensity", -1); } catch (Throwable ignored) {}
+                    String msg = "haptic_feedback_enabled (system): " + hfeSys
+                            + "\nhaptic_feedback_enabled (secure): " + hfeSec
+                            + "\nvibrate_on (system): " + vibOn
+                            + "\nhaptic_feedback_intensity: " + hfi
+                            + "\ntouch_stepless_vibration_intensity: " + tsvi
+                            + (vibOn == 0 && hfeSys == 1
+                                    ? "\n\nОбнаружен рассинхрон ColorOS: vibrate_on = 0 при haptic_feedback_enabled = 1."
+                                    : "\n\nСистемные флаги выглядят согласованно.");
+                    new android.app.AlertDialog.Builder(context)
+                            .setTitle("Диагностика вибрации")
+                            .setMessage(msg)
+                            .setPositiveButton("Тест тика", (d, w) -> {
+                                View dv = getWindow() != null ? getWindow().peekDecorView() : null;
+                                if (dv != null) {
+                                    int c = android.os.Build.VERSION.SDK_INT >= 34
+                                            ? HapticFeedbackConstants.SEGMENT_FREQUENT_TICK
+                                            : HapticFeedbackConstants.CLOCK_TICK;
+                                    dv.performHapticFeedback(c);
+                                }
+                            })
+                            .setNeutralButton("Тест старта", (d, w) -> {
+                                View dv = getWindow() != null ? getWindow().peekDecorView() : null;
+                                if (dv != null) {
+                                    int c = android.os.Build.VERSION.SDK_INT >= 30
+                                            ? HapticFeedbackConstants.GESTURE_START
+                                            : HapticFeedbackConstants.KEYBOARD_TAP;
+                                    dv.performHapticFeedback(c);
+                                }
+                            })
+                            .setNegativeButton("Закрыть", null)
+                            .show();
                 }));
 
         sections.add(new GboardPatchesSettingsContract.Section(
@@ -4161,7 +4191,7 @@ public final class GboardPatchesSettingsActivity extends Activity
         TextView titleView = new TextView(this);
         String displayTitle = section.getTitle();
         if (displayTitle == null || displayTitle.isEmpty()) {
-            displayTitle = "Рэйко v1.5.4";
+            displayTitle = "Рэйко v1.5.5";
         }
         titleView.setText(displayTitle);
         titleView.setTextColor(palette.textPrimary);

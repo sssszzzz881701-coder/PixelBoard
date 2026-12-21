@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.inputmethodservice.InputMethodService;
 import android.os.Build;
 import android.os.Handler;
@@ -28,6 +29,7 @@ import android.view.inputmethod.ExtractedText;
 import android.view.inputmethod.ExtractedTextRequest;
 import android.view.inputmethod.InputConnection;
 import android.widget.FrameLayout;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import com.akshaykadam.pixelboard.extension.settings.GboardPatchesSettings;
@@ -38,7 +40,7 @@ import java.util.List;
 import java.util.WeakHashMap;
 
 /**
- * Reiko v1.5.4 Trackpad Runtime:
+ * Reiko v1.5.5 Trackpad Runtime:
  * - Strictly scoped spacebar hit-zone so Globe / Comma / Period never trigger trackpad.
  * - Fast, non-linear Apple-style velocity acceleration curve with horizontal line hysteresis.
  * - Crisp per-step ticking haptics (SEGMENT_FREQUENT_TICK on API 34+, CLOCK_TICK fallback) throttled >= 38 ms.
@@ -199,32 +201,55 @@ public final class GboardTrackpadRuntime {
             decor.performHapticFeedback(constant);
         }
 
+        private static GradientDrawable buildTrackpadCardDrawable(boolean dark, float density) {
+            GradientDrawable bg = new GradientDrawable();
+            bg.setShape(GradientDrawable.RECTANGLE);
+            bg.setCornerRadius(18f * density);
+            bg.setColor(dark ? Color.parseColor("#FF202026") : Color.parseColor("#FFE8EAEE"));
+            bg.setStroke(Math.max(1, Math.round(1f * density)),
+                    dark ? Color.parseColor("#38FFFFFF") : Color.parseColor("#22000000"));
+            return bg;
+        }
+
         private void showOverlay(InputMethodService ime, View decor) {
             if (!(decor instanceof ViewGroup)) return;
             ViewGroup root = (ViewGroup) decor;
             int[] bounds = resolveKeyboardOverlayBounds(decor);
-            int targetWidth = bounds[0];
-            int targetHeight = bounds[1];
-            int bottomMargin = bounds[2];
-            int startMargin = bounds[3];
+            float density = ime.getResources().getDisplayMetrics().density;
+            int sideMargin = Math.round(8f * density);
+            int topToolbarCut = Math.round(bounds[1] * 0.17f);
+            int targetWidth = Math.max(1, bounds[0] - sideMargin * 2);
+            int targetHeight = Math.max(1, bounds[1] - topToolbarCut);
+            int bottomMargin = bounds[2] + Math.round(4f * density);
+            int startMargin = bounds[3] + sideMargin;
+            boolean isDarkNow = (ime.getResources().getConfiguration().uiMode
+                    & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
 
             if (overlayView == null || overlayView.getParent() != root) {
-                View v = new View(ime);
-                v.setClickable(false);
-                v.setFocusable(false);
-                v.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-                boolean dark = (ime.getResources().getConfiguration().uiMode
-                        & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
-                v.setBackgroundColor(dark ? Color.parseColor("#E61B1B1F") : Color.parseColor("#E6ECEEF2"));
-                v.setAlpha(0f);
-                v.setVisibility(View.GONE);
+                FrameLayout card = new FrameLayout(ime);
+                card.setClickable(false);
+                card.setFocusable(false);
+                card.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                card.setBackground(buildTrackpadCardDrawable(isDarkNow, density));
+                TextView badge = new TextView(ime);
+                badge.setText("Трекпад");
+                badge.setTextSize(12f);
+                badge.setGravity(Gravity.CENTER);
+                badge.setTextColor(isDarkNow ? Color.parseColor("#88FFFFFF") : Color.parseColor("#77000000"));
+                FrameLayout.LayoutParams badgeLp = new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        Gravity.CENTER);
+                card.addView(badge, badgeLp);
+                card.setAlpha(0f);
+                card.setVisibility(View.GONE);
                 FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                         targetWidth, targetHeight, Gravity.BOTTOM | Gravity.START);
                 lp.leftMargin = startMargin;
                 lp.bottomMargin = bottomMargin;
                 try {
-                    root.addView(v, lp);
-                    overlayView = v;
+                    root.addView(card, lp);
+                    overlayView = card;
                 } catch (Throwable ignored) {
                     return;
                 }
@@ -241,14 +266,12 @@ public final class GboardTrackpadRuntime {
                         overlayView.setLayoutParams(lp);
                     }
                 }
+                overlayView.setBackground(buildTrackpadCardDrawable(isDarkNow, density));
             }
-            boolean isDarkNow = (ime.getResources().getConfiguration().uiMode
-                    & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
-            overlayView.setBackgroundColor(isDarkNow ? Color.parseColor("#E61B1B1F") : Color.parseColor("#E6ECEEF2"));
             overlayView.animate().cancel();
             overlayView.setVisibility(View.VISIBLE);
             overlayView.bringToFront();
-            overlayView.animate().alpha(1f).setDuration(90L).start();
+            overlayView.animate().alpha(1f).setDuration(80L).start();
         }
 
         private static int[] resolveKeyboardOverlayBounds(View decor) {

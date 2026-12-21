@@ -4,7 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 
 /**
- * Reiko v1.5.4 hybrid voice engine preference model.
+ * Reiko v1.5.5 hybrid voice engine preference model.
  * Keeps full backward compatibility with legacy pref_govorun_voice_enabled.
  */
 public final class GboardVoiceSelectorSettings {

@@ -387,7 +387,7 @@ public final class PixelBoardUpdateFeature implements GboardPatchesSettingsContr
             } catch (PackageManager.NameNotFoundException ignored) {
             }
         }
-        return "1.5.4";
+        return "1.5.5";
     }
 
     public static String formatRelativeTime(long timestamp) {
