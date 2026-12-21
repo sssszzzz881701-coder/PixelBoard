@@ -1760,7 +1760,7 @@ public final class GboardPatchesSettingsActivity extends Activity
             }
         } catch (Throwable ignored) {
         }
-        return "2.0.0-alpha.6";
+        return "2.0.0-alpha.7";
     }
 
     private View buildToolbar() {
@@ -4257,7 +4257,7 @@ public final class GboardPatchesSettingsActivity extends Activity
         TextView titleView = new TextView(this);
         String displayTitle = section.getTitle();
         if (displayTitle == null || displayTitle.isEmpty()) {
-            displayTitle = "Рэйко v2.0.0-alpha.6";
+            displayTitle = "Рэйко v2.0.0-alpha.7";
         }
         titleView.setText(displayTitle);
         titleView.setTextColor(palette.textPrimary);

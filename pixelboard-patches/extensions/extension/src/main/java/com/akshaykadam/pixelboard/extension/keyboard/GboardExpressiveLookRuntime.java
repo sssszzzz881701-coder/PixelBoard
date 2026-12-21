@@ -28,7 +28,9 @@ import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.widget.ImageView;
 
+import com.akshaykadam.pixelboard.extension.govorun.ReikoMicBadgeFactory;
 import com.akshaykadam.pixelboard.extension.settings.GboardExpressiveLookSettings;
+import com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings;
 
 import java.lang.ref.WeakReference;
 import java.util.Collections;
@@ -139,6 +141,7 @@ public final class GboardExpressiveLookRuntime {
                         View childMic = findShownViewByIdName(child, MIC_KEY_ID);
                         styleSunburst(childMenu);
                         styleSunburst(childMic);
+                        applyReikoMicBadge(childMic);
                         if (childMenu != null) {
                             menu = childMenu;
                         }
@@ -153,10 +156,12 @@ public final class GboardExpressiveLookRuntime {
                     mic = micKey.get();
                     styleSunburst(menu);
                     styleSunburst(mic);
+                    applyReikoMicBadge(mic);
                 }
                 hideTopDivider(emojiRow.get());
-                spaceToolbar(holder, menu, mic);
+                boolean layoutChanged = spaceToolbar(holder, menu, mic);
                 scaleToolbarIcons(holder, menu, mic);
+                return !layoutChanged;
                 // Removed per-frame applyClipboardPolish(holder) to prevent 120 Hz overdraw/jank.
             } catch (Throwable throwable) {
                 Log.w(TAG, "[expressive] pre-draw failed", throwable);
@@ -226,6 +231,8 @@ public final class GboardExpressiveLookRuntime {
     private static final Map<View, int[]> originalHeaderPaddings =
             Collections.synchronizedMap(new WeakHashMap<View, int[]>());
     private static final Map<View, Integer> originalHeaderHeights =
+            Collections.synchronizedMap(new WeakHashMap<View, Integer>());
+    private static final Map<View, Integer> lockedToolbarHeights =
             Collections.synchronizedMap(new WeakHashMap<View, Integer>());
     private static volatile int lastResolvedKeyboardBg;
     private static volatile int[] lastKeyboardSunburstColors;
@@ -612,10 +619,30 @@ public final class GboardExpressiveLookRuntime {
      * (issue #234), while maintaining consistent height across non-English
      * toolbar <-> candidate transitions (issue #240).
      */
-    private static void spaceToolbar(View toolbarHolder, View menuKey, View micKey) {
-        if (toolbarHolder == null || !toolbarHolder.isAttachedToWindow()) {
-            return;
+    private static boolean isEmojiOrMediaHeader(View toolbarHolder) {
+        if (!(toolbarHolder instanceof ViewGroup)) {
+            return false;
         }
+        ViewGroup group = (ViewGroup) toolbarHolder;
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View child = group.getChildAt(i);
+            if (child.getVisibility() != View.VISIBLE) {
+                continue;
+            }
+            String name = child.getClass().getSimpleName();
+            if (name.contains("Emoji") || name.contains("Gif")
+                    || name.contains("Sticker") || name.contains("Expression")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean spaceToolbar(View toolbarHolder, View menuKey, View micKey) {
+        if (toolbarHolder == null || !toolbarHolder.isAttachedToWindow()) {
+            return false;
+        }
+        boolean changed = false;
         if (toolbarHolder.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {
             ViewGroup.MarginLayoutParams params =
                     (ViewGroup.MarginLayoutParams) toolbarHolder.getLayoutParams();
@@ -631,22 +658,34 @@ public final class GboardExpressiveLookRuntime {
                 params.topMargin = baseMargins[1];
                 params.rightMargin = baseMargins[2];
                 toolbarHolder.setLayoutParams(params);
+                changed = true;
             }
         }
         if (!(toolbarHolder instanceof ViewGroup) || !(toolbarHolder.getParent() instanceof ViewGroup)) {
-            return;
+            return changed;
         }
-        // The emoji / GIF / sticker headers live in the same holder; spacing them
-        // exposes a lighter strip of the keyboard background above the header.
         boolean hostsSunburstToolbar = isShownInside(menuKey, toolbarHolder)
                 || isShownInside(micKey, toolbarHolder);
         boolean hostsCandidates = hasShownPrimeHeaderOrCandidates(toolbarHolder);
+        boolean keepHeaderSpacing = isFirstVisibleChild(toolbarHolder)
+                && (hostsSunburstToolbar || hostsCandidates || !isEmojiOrMediaHeader(toolbarHolder));
         int sideSpacing = dp(toolbarHolder, toolbarSideSpacingDp(hostsSunburstToolbar));
-        int topSpacing = dp(toolbarHolder, toolbarTopSpacingDp(
-                isFirstVisibleChild(toolbarHolder), hostsSunburstToolbar, hostsCandidates));
+        int topSpacing = keepHeaderSpacing ? dp(toolbarHolder, TOOLBAR_TOP_SPACING_DP) : 0;
 
-        boolean initialized = Boolean.TRUE.equals(toolbarMarginInitialized.get(toolbarHolder));
-        if (!initialized) {
+        int lockedHeight = 0;
+        if (keepHeaderSpacing) {
+            Integer cached = lockedToolbarHeights.get(toolbarHolder);
+            int measured = toolbarHolder.getHeight();
+            if (cached == null && measured > 0) {
+                cached = Integer.valueOf(measured);
+                lockedToolbarHeights.put(toolbarHolder, cached);
+            }
+            if (cached != null) {
+                lockedHeight = cached.intValue();
+            }
+        }
+
+        if (!Boolean.TRUE.equals(toolbarMarginInitialized.get(toolbarHolder))) {
             toolbarMarginInitialized.put(toolbarHolder, Boolean.TRUE);
         }
 
@@ -656,12 +695,16 @@ public final class GboardExpressiveLookRuntime {
             if (child.getVisibility() != View.VISIBLE) {
                 continue;
             }
-            applyInnerHeaderSpacing(child, sideSpacing, topSpacing, initialized);
+            if (applyInnerHeaderSpacing(child, sideSpacing, topSpacing, lockedHeight)) {
+                changed = true;
+            }
         }
+        return changed;
     }
 
-    private static void applyInnerHeaderSpacing(
-            View headerView, int sideSpacing, int topSpacing, boolean animateTopShift) {
+    private static boolean applyInnerHeaderSpacing(
+            View headerView, int sideSpacing, int topSpacing, int lockedHeight) {
+        boolean changed = false;
         int[] basePadding = originalHeaderPaddings.get(headerView);
         if (basePadding == null) {
             basePadding = new int[] {
@@ -676,12 +719,12 @@ public final class GboardExpressiveLookRuntime {
         int wantedTop = basePadding[1] + topSpacing;
         int wantedRight = basePadding[2] + sideSpacing;
         int wantedBottom = basePadding[3];
-        int previousTopPadding = headerView.getPaddingTop();
         if (headerView.getPaddingLeft() != wantedLeft
-                || previousTopPadding != wantedTop
+                || headerView.getPaddingTop() != wantedTop
                 || headerView.getPaddingRight() != wantedRight
                 || headerView.getPaddingBottom() != wantedBottom) {
             headerView.setPadding(wantedLeft, wantedTop, wantedRight, wantedBottom);
+            changed = true;
         }
 
         ViewGroup.LayoutParams childParams = headerView.getLayoutParams();
@@ -691,26 +734,20 @@ public final class GboardExpressiveLookRuntime {
                 baseHeight = Integer.valueOf(childParams.height);
                 originalHeaderHeights.put(headerView, baseHeight);
             }
-            if (baseHeight.intValue() > 0) {
-                int wantedHeight = baseHeight.intValue() + topSpacing;
-                if (childParams.height != wantedHeight) {
-                    int previousHeight = childParams.height;
-                    childParams.height = wantedHeight;
-                    headerView.setLayoutParams(childParams);
-                    if (false && animateTopShift && previousHeight > 0
-                            && M3ExpressiveMotion.shouldAnimate(headerView.getContext())) {
-                        int delta = wantedHeight - previousHeight;
-                        headerView.animate().cancel();
-                        headerView.setTranslationY(headerView.getTranslationY() - delta);
-                        headerView.animate()
-                                .translationY(0f)
-                                .setDuration(M3ExpressiveMotion.DURATION_SMOOTH_SPATIAL_MS)
-                                .setInterpolator(M3ExpressiveMotion.spatialSmooth())
-                                .start();
-                    }
-                }
+            int wantedHeight = lockedHeight > 0
+                    ? lockedHeight
+                    : (baseHeight.intValue() > 0 ? baseHeight.intValue() + topSpacing : childParams.height);
+            if (baseHeight.intValue() > 0 && childParams.height != wantedHeight) {
+                childParams.height = wantedHeight;
+                headerView.setLayoutParams(childParams);
+                changed = true;
             }
         }
+        if (Math.abs(headerView.getTranslationY()) > TRANSFORM_EPSILON) {
+            headerView.animate().cancel();
+            headerView.setTranslationY(0f);
+        }
+        return changed;
     }
 
     static int toolbarTopSpacingDp(boolean firstVisibleRow, boolean hostsSunburstToolbar) {
@@ -880,6 +917,56 @@ public final class GboardExpressiveLookRuntime {
      * Gboard rebinds these keys (for example on ?123), so it only touches what
      * Gboard has reset; unchanged views are left alone to avoid redraw loops.
      */
+    private static void applyReikoMicBadge(View micButton) {
+        if (micButton == null || !micButton.isAttachedToWindow()
+                || micButton.getVisibility() != View.VISIBLE) {
+            return;
+        }
+        try {
+            Context ctx = micButton.getContext();
+            String engine = GboardVoiceSelectorSettings.getActiveEngine(ctx);
+            if (GboardVoiceSelectorSettings.ENGINE_STANDARD.equals(engine)
+                    || GboardVoiceSelectorSettings.ENGINE_RAMBLER.equals(engine)) {
+                // Keep native Google mic crisp & untouched for standard / Rambler
+                return;
+            }
+            ImageView icon = findFirstImageView(micButton);
+            if (icon == null) {
+                return;
+            }
+            boolean active = micButton.isActivated() || micButton.isSelected();
+            Drawable current = icon.getDrawable();
+            if (ReikoMicBadgeFactory.isCustomBadgeDrawable(current)
+                    && engine.equals(ReikoMicBadgeFactory.getBadgeEngine(current))
+                    && ReikoMicBadgeFactory.isBadgeActive(current) == active) {
+                if (icon.getImageTintList() != null) {
+                    icon.setImageTintList(null);
+                }
+                return;
+            }
+            Drawable badge = ReikoMicBadgeFactory.createMicIcon(ctx, engine, active);
+            icon.clearColorFilter();
+            icon.setImageTintList(null);
+            icon.setImageDrawable(badge);
+        } catch (Throwable t) {
+            Log.w(TAG, "[reiko] mic badge swap failed", t);
+        }
+    }
+
+    private static ImageView findFirstImageView(View view) {
+        if (view instanceof ImageView) {
+            return (ImageView) view;
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) view;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                ImageView found = findFirstImageView(g.getChildAt(i));
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
     private static void styleSunburst(View button) {
         styleSunburst(button, false);
     }
@@ -915,6 +1002,15 @@ public final class GboardExpressiveLookRuntime {
         }
         if (view instanceof ImageView) {
             ImageView icon = (ImageView) view;
+            if (ReikoMicBadgeFactory.isCustomBadgeDrawable(icon.getDrawable())) {
+                if (icon.getColorFilter() != null) {
+                    icon.clearColorFilter();
+                }
+                if (icon.getImageTintList() != null) {
+                    icon.setImageTintList(null);
+                }
+                return;
+            }
             if (icon.getColorFilter() != null) {
                 icon.clearColorFilter();
             }

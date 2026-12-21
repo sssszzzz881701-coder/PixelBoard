@@ -1,11 +1,15 @@
 name: Build Reiko APK
 on:
+  push:
+    branches: [ main ]
+    paths-ignore:
+      - '**.md'
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Release tag (e.g. v2.0.0-alpha.6-reiko-261221-2350)"
+        description: "Release tag (e.g. v2.0.0-alpha.7-reiko-261222-0010)"
         required: true
-        default: "v2.0.0-alpha.6-reiko-261221-2350"
+        default: "v2.0.0-alpha.7-reiko-261222-0010"
 permissions:
   contents: write
   packages: read
@@ -24,6 +28,13 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+      - name: Resolve Release Tag
+        run: |
+          if [ -z "$RELEASE_TAG" ]; then
+            AUTO_TAG="v2.0.0-alpha.7-reiko-$(date -u +%y%m%d-%H%M)-${GITHUB_SHA::7}"
+            echo "RELEASE_TAG=$AUTO_TAG" >> "$GITHUB_ENV"
+            echo "Auto-generated RELEASE_TAG=$AUTO_TAG"
+          fi
       - name: Set up OpenJDK 21
         uses: actions/setup-java@v4
         with:

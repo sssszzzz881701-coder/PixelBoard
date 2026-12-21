@@ -83,7 +83,10 @@ public final class ReikoVoiceRouter {
                             toast(appCtx, "Открываю запрос разрешения Говоруна…");
                             try {
                                 ActivityOptions opts = ActivityOptions.makeBasic();
-                                if (Build.VERSION.SDK_INT >= 34) {
+                                if (Build.VERSION.SDK_INT >= 36) {
+                                    opts.setPendingIntentBackgroundActivityStartMode(
+                                            ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE);
+                                } else if (Build.VERSION.SDK_INT >= 34) {
                                     opts.setPendingIntentBackgroundActivityStartMode(
                                             ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED);
                                 }
@@ -100,7 +103,13 @@ public final class ReikoVoiceRouter {
                 } catch (Throwable t) {
                     toast(appCtx, "Ошибка AIDL Говоруна: " + t.getMessage());
                 } finally {
-                    safeUnbind(appCtx, connHolder[0]);
+                    final ServiceConnection c = connHolder[0];
+                    MAIN.postDelayed(new Runnable() {
+                        @Override
+                        public void run() {
+                            safeUnbind(appCtx, c);
+                        }
+                    }, 1500L);
                     if (onDone != null) MAIN.post(onDone);
                 }
             }
