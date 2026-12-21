@@ -117,6 +117,18 @@ internal val gboardGovorunManifestPatch = resourcePatch(
                 pkgEl.setManifestAndroidAttribute("name", GOVORUN_PACKAGE)
                 queries.appendChild(pkgEl)
             }
+            val hasRecognitionIntent = queries.childElements("intent").any { intentEl ->
+                intentEl.childElements("action").any {
+                    it.manifestAndroidAttribute("name") == "com.govorun.api.RECOGNITION_SERVICE"
+                }
+            }
+            if (!hasRecognitionIntent) {
+                val intentEl = doc.createElement("intent")
+                val actionEl = doc.createElement("action")
+                actionEl.setManifestAndroidAttribute("name", "com.govorun.api.RECOGNITION_SERVICE")
+                intentEl.appendChild(actionEl)
+                queries.appendChild(intentEl)
+            }
         }
     }
 }

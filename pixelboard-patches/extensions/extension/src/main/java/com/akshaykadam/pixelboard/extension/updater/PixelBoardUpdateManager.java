@@ -234,7 +234,7 @@ public final class PixelBoardUpdateManager {
 
                 int responseCode = connection.getResponseCode();
                 if (responseCode != HttpURLConnection.HTTP_OK) {
-                    throw new IllegalStateException("GitHub API returned HTTP " + responseCode);
+                    throw new IllegalStateException("Ошибка сервера GitHub (HTTP " + responseCode + ")");
                 }
 
                 InputStream in = connection.getInputStream();

@@ -54,7 +54,7 @@ public final class GboardTrackpadRuntime {
     public static boolean isSmoothTrackpadEnabled(Context context) {
         if (context == null) return false;
         SharedPreferences prefs = GboardPatchesSettings.preferences(context);
-        return prefs != null && prefs.getBoolean(PREF_SMOOTH_TRACKPAD, false);
+        return prefs == null || prefs.getBoolean(PREF_SMOOTH_TRACKPAD, true);
     }
 
     public static void setSmoothTrackpadEnabled(Context context, boolean enabled) {
@@ -66,7 +66,7 @@ public final class GboardTrackpadRuntime {
     public static boolean isThreeFingerUndoEnabled(Context context) {
         if (context == null) return true;
         SharedPreferences prefs = GboardPatchesSettings.preferences(context);
-        return prefs == null || prefs.getBoolean(PREF_THREE_FINGER_UNDO, true);
+        return prefs != null && prefs.getBoolean(PREF_THREE_FINGER_UNDO, false);
     }
 
     public static void setThreeFingerUndoEnabled(Context context, boolean enabled) {
@@ -149,6 +149,12 @@ public final class GboardTrackpadRuntime {
         private void showOverlay(InputMethodService ime, View decor) {
             if (!(decor instanceof ViewGroup)) return;
             ViewGroup root = (ViewGroup) decor;
+            int[] bounds = resolveKeyboardOverlayBounds(decor);
+            int targetWidth = bounds[0];
+            int targetHeight = bounds[1];
+            int bottomMargin = bounds[2];
+            int startMargin = bounds[3];
+
             if (overlayView == null || overlayView.getParent() != root) {
                 View v = new View(ime);
                 v.setClickable(false);
@@ -159,11 +165,12 @@ public final class GboardTrackpadRuntime {
                 v.setBackgroundColor(dark ? Color.parseColor("#FF1B1B1F") : Color.parseColor("#FFECEEF2"));
                 v.setAlpha(0f);
                 v.setVisibility(View.GONE);
-                int overlayHeight = computeKeyboardOverlayHeight(decor);
                 FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        overlayHeight,
-                        Gravity.BOTTOM);
+                        targetWidth,
+                        targetHeight,
+                        Gravity.BOTTOM | Gravity.START);
+                lp.leftMargin = startMargin;
+                lp.bottomMargin = bottomMargin;
                 try {
                     root.addView(v, lp);
                     overlayView = v;
@@ -171,11 +178,21 @@ public final class GboardTrackpadRuntime {
                     return;
                 }
             } else {
-                int overlayHeight = computeKeyboardOverlayHeight(decor);
-                ViewGroup.LayoutParams lp = overlayView.getLayoutParams();
-                if (lp != null && lp.height != overlayHeight) {
-                    lp.height = overlayHeight;
-                    overlayView.setLayoutParams(lp);
+                ViewGroup.LayoutParams rawLp = overlayView.getLayoutParams();
+                if (rawLp instanceof FrameLayout.LayoutParams) {
+                    FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) rawLp;
+                    if (lp.width != targetWidth || lp.height != targetHeight
+                            || lp.leftMargin != startMargin || lp.bottomMargin != bottomMargin) {
+                        lp.width = targetWidth;
+                        lp.height = targetHeight;
+                        lp.leftMargin = startMargin;
+                        lp.bottomMargin = bottomMargin;
+                        overlayView.setLayoutParams(lp);
+                    }
+                } else if (rawLp != null && (rawLp.width != targetWidth || rawLp.height != targetHeight)) {
+                    rawLp.width = targetWidth;
+                    rawLp.height = targetHeight;
+                    overlayView.setLayoutParams(rawLp);
                 }
             }
             overlayView.animate().cancel();
@@ -184,14 +201,65 @@ public final class GboardTrackpadRuntime {
             overlayView.animate().alpha(1f).setDuration(95L).start();
         }
 
-        private static int computeKeyboardOverlayHeight(View decor) {
-            View inputArea = decor.findViewById(android.R.id.inputArea);
-            if (inputArea != null && inputArea.getHeight() > 0 && inputArea.getHeight() <= decor.getHeight()) {
-                // Leave the top toolbar strip (~13%) visible, cover only the key grid
-                return Math.max(1, Math.round(inputArea.getHeight() * 0.87f));
+        private static int[] resolveKeyboardOverlayBounds(View decor) {
+            int decorW = Math.max(1, decor.getWidth());
+            int decorH = Math.max(1, decor.getHeight());
+            int maxAllowedH = Math.max(1, Math.round(decorH * 0.55f));
+            int fallbackH = Math.max(1, Math.round(decorH * 0.32f));
+
+            View best = findBestKeyboardContainer(decor, decorW, decorH, maxAllowedH);
+            if (best != null) {
+                int[] decorLoc = new int[2];
+                int[] bestLoc = new int[2];
+                decor.getLocationInWindow(decorLoc);
+                best.getLocationInWindow(bestLoc);
+                int w = Math.max(1, Math.min(best.getWidth(), decorW));
+                int rawH = best.getHeight();
+                // Leave top toolbar strip (~13%) visible, cover key grid only
+                int h = Math.max(1, Math.min(Math.round(rawH * 0.87f), maxAllowedH));
+                int left = Math.max(0, bestLoc[0] - decorLoc[0]);
+                int bottom = Math.max(0, (decorLoc[1] + decorH) - (bestLoc[1] + rawH));
+                return new int[] { w, h, bottom, left };
             }
-            // Fallback when IME decorView is full-screen on ColorOS: cap at ~36% of decor height
-            return Math.max(1, Math.round(decor.getHeight() * 0.32f));
+            return new int[] { decorW, Math.min(fallbackH, maxAllowedH), 0, 0 };
+        }
+
+        private static View findBestKeyboardContainer(View root, int decorW, int decorH, int maxAllowedH) {
+            View inputArea = root.findViewById(android.R.id.inputArea);
+            if (inputArea != null && inputArea.isShown()
+                    && inputArea.getHeight() > Math.round(decorH * 0.14f)
+                    && inputArea.getHeight() <= maxAllowedH
+                    && inputArea.getWidth() >= Math.round(decorW * 0.45f)) {
+                return inputArea;
+            }
+            if (!(root instanceof ViewGroup)) return null;
+            ViewGroup startGroup = (inputArea instanceof ViewGroup) ? (ViewGroup) inputArea : (ViewGroup) root;
+            View best = null;
+            int bestScore = 0;
+            for (int i = 0; i < startGroup.getChildCount(); i++) {
+                View child = startGroup.getChildAt(i);
+                if (!child.isShown()) continue;
+                int ch = child.getHeight();
+                int cw = child.getWidth();
+                if (ch <= Math.round(decorH * 0.14f) || cw < Math.round(decorW * 0.40f)) continue;
+                if (ch <= maxAllowedH) {
+                    int score = cw * ch;
+                    if (score > bestScore) {
+                        bestScore = score;
+                        best = child;
+                    }
+                } else if (child instanceof ViewGroup) {
+                    View nested = findBestKeyboardContainer(child, decorW, decorH, maxAllowedH);
+                    if (nested != null) {
+                        int nScore = nested.getWidth() * nested.getHeight();
+                        if (nScore > bestScore) {
+                            bestScore = nScore;
+                            best = nested;
+                        }
+                    }
+                }
+            }
+            return best;
         }
 
         private void hideOverlay() {
@@ -199,7 +267,11 @@ public final class GboardTrackpadRuntime {
             final View v = overlayView;
             v.animate().cancel();
             v.animate().alpha(0f).setDuration(75L).withEndAction(new Runnable() {
-                @Override public void run() { v.setVisibility(View.GONE); }
+                @Override public void run() {
+                    if (v.getAlpha() <= 0.01f) {
+                        v.setVisibility(View.GONE);
+                    }
+                }
             }).start();
         }
 
@@ -231,7 +303,7 @@ public final class GboardTrackpadRuntime {
             int action = event.getActionMasked();
             int pointers = event.getPointerCount();
 
-            if (isThreeFingerUndoEnabled(ime)) {
+            if (isThreeFingerUndoEnabled(ime) && !trackpadActive && !selectingWithSecondFinger) {
                 if (action == MotionEvent.ACTION_POINTER_DOWN && pointers == 3) {
                     cancelSpaceLongPress();
                     if (bufferingSpace) { bufferingSpace = false; clearBufferedEvents(); }
@@ -256,6 +328,9 @@ public final class GboardTrackpadRuntime {
                         Toast.makeText(ime.getApplicationContext(), "Повтор (Redo)", Toast.LENGTH_SHORT).show();
                         return true;
                     }
+                } else if (action == MotionEvent.ACTION_POINTER_UP && pointers <= 3) {
+                    threeFingerTracking = false;
+                    threeFingerTriggered = false;
                 } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
                     if (threeFingerTriggered) {
                         threeFingerTracking = false;
@@ -333,6 +408,10 @@ public final class GboardTrackpadRuntime {
                     long now = SystemClock.uptimeMillis();
                     if (now - lastTwoFingerDownMs <= 320L) {
                         selectionLockedByDoubleTap = !selectionLockedByDoubleTap;
+                        if (ime.getWindow() != null && ime.getWindow().getWindow() != null) {
+                            View hDecor = ime.getWindow().getWindow().getDecorView();
+                            if (hDecor != null) hDecor.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                        }
                         Toast.makeText(ime.getApplicationContext(),
                                 selectionLockedByDoubleTap ? "Выделение: ВКЛ" : "Выделение: ВЫКЛ",
                                 Toast.LENGTH_SHORT).show();

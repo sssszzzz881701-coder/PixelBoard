@@ -1615,10 +1615,9 @@ public final class GboardPatchesSettingsActivity extends Activity
             window.setDecorFitsSystemWindows(false);
             WindowInsetsController controller = window.getInsetsController();
             if (controller != null) {
-                boolean nightMode = (getResources().getConfiguration().uiMode
-                        & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+                // Reiko settings screen always uses dark dusty-rose (#1A1618) -> always light status bar icons
                 controller.setSystemBarsAppearance(
-                        nightMode ? 0 : WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS,
+                        0,
                         WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS);
             }
         }
@@ -1756,7 +1755,7 @@ public final class GboardPatchesSettingsActivity extends Activity
             }
         } catch (Throwable ignored) {
         }
-        return "1.3.4";
+        return "1.5.1";
     }
 
     private View buildToolbar() {
@@ -3295,11 +3294,20 @@ public final class GboardPatchesSettingsActivity extends Activity
                 }));
         govorunRows.add(new GboardPatchesSettingsContract.ToggleRow(
                 "Свайп 3 пальцами: Отмена / Повтор",
-                "Влево — отмена (Ctrl+Z), вправо — повтор (Ctrl+Shift+Z).",
+                "Необязательный жест (по умолчанию выключен): влево — отмена, вправо — повтор.",
                 true,
                 GboardTrackpadRuntime.isThreeFingerUndoEnabled(context),
                 value -> {
                     GboardTrackpadRuntime.setThreeFingerUndoEnabled(context, value);
+                    renderCurrentScreenSafely();
+                }));
+        uiRows.add(new GboardPatchesSettingsContract.ToggleRow(
+                "Закрывать буфер обмена после вставки",
+                "Автоматически возвращаться к клавишам сразу после нажатия на карточку в буфере.",
+                true,
+                GboardExpressiveLookRuntime.isClipboardAutoCloseEnabled(context),
+                value -> {
+                    GboardExpressiveLookRuntime.setClipboardAutoCloseEnabled(context, value);
                     renderCurrentScreenSafely();
                 }));
 
@@ -4133,7 +4141,7 @@ public final class GboardPatchesSettingsActivity extends Activity
         TextView titleView = new TextView(this);
         String displayTitle = section.getTitle();
         if (displayTitle == null || displayTitle.isEmpty()) {
-            displayTitle = "Рэйко v1.5.0";
+            displayTitle = "Рэйко v1.5.1";
         }
         titleView.setText(displayTitle);
         titleView.setTextColor(palette.textPrimary);

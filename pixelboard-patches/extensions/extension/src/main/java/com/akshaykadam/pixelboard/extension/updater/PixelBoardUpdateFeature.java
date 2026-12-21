@@ -348,7 +348,7 @@ public final class PixelBoardUpdateFeature implements GboardPatchesSettingsContr
                 true));
         infoRows.add(new GboardPatchesSettingsContract.DetailRow(
                 GboardSettingsText.get(context, R.string.gboard_patches_update_info_author),
-                "Akshay Kadam (@Akshayykadam)",
+                "Сергей Зайцев (идея и соавторство «Рэйко»; основа: Akshay Kadam)",
                 true));
 
         sections.add(new GboardPatchesSettingsContract.Section(
@@ -387,7 +387,7 @@ public final class PixelBoardUpdateFeature implements GboardPatchesSettingsContr
             } catch (PackageManager.NameNotFoundException ignored) {
             }
         }
-        return "1.3.4";
+        return "1.5.1";
     }
 
     public static String formatRelativeTime(long timestamp) {

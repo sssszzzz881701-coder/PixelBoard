@@ -3,9 +3,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Release tag (e.g. v1.5.0-reiko-261221-0645)"
+        description: "Release tag (e.g. v1.5.1-reiko-261221-0720)"
         required: true
-        default: "v1.5.0-reiko-261221-0645"
+        default: "v1.5.1-reiko-261221-0720"
 permissions:
   contents: write
   packages: read
@@ -16,7 +16,7 @@ jobs:
   build-apk:
     name: Build & Release Reiko APK
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GBOARD_DRIVE_URL: ${{ secrets.GBOARD_DRIVE_URL }}
