@@ -3,9 +3,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Release tag (e.g. v2.0.0-alpha.3-reiko-261221-2255)"
+        description: "Release tag (e.g. v2.0.0-alpha.6-reiko-261221-2350)"
         required: true
-        default: "v2.0.0-alpha.3-reiko-261221-2255"
+        default: "v2.0.0-alpha.6-reiko-261221-2350"
 permissions:
   contents: write
   packages: read

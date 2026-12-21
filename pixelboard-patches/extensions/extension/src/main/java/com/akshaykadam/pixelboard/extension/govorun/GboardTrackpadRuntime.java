@@ -78,7 +78,7 @@ public final class GboardTrackpadRuntime {
     public static boolean isSmoothTrackpadEnabled(Context context) {
         if (context == null) return false;
         SharedPreferences prefs = GboardPatchesSettings.preferences(context);
-        return prefs == null || prefs.getBoolean(PREF_SMOOTH_TRACKPAD, true);
+        return prefs != null && prefs.getBoolean(PREF_SMOOTH_TRACKPAD, false);
     }
 
     public static void setSmoothTrackpadEnabled(Context context, boolean enabled) {

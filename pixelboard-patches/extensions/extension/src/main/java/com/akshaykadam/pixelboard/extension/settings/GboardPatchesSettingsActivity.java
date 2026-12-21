@@ -1760,7 +1760,7 @@ public final class GboardPatchesSettingsActivity extends Activity
             }
         } catch (Throwable ignored) {
         }
-        return "2.0.0-alpha.2";
+        return "2.0.0-alpha.6";
     }
 
     private View buildToolbar() {
@@ -3138,6 +3138,12 @@ public final class GboardPatchesSettingsActivity extends Activity
             }
         }
         if (voicePrefs != null) {
+            if (!voicePrefs.getBoolean("pref_defaults_migrated_v7_reiko_native_trackpad", false)) {
+                GboardTrackpadRuntime.setSmoothTrackpadEnabled(context, false);
+                voicePrefs.edit()
+                        .putBoolean("pref_defaults_migrated_v7_reiko_native_trackpad", true)
+                        .apply();
+            }
             if (!voicePrefs.getBoolean("pref_defaults_migrated_v6_reiko_restore_rambler", false)) {
                 voicePrefs.edit()
                         .putBoolean(GboardAdvancedVoiceSettings.PREF_KEY_ENABLED, true)
@@ -3359,8 +3365,8 @@ public final class GboardPatchesSettingsActivity extends Activity
                     renderCurrentScreenSafely();
                 }));
         govorunRows.add(new GboardPatchesSettingsContract.ToggleRow(
-                "Тихий трекпад",
-                "Трекпад только на пробеле (260 ms / 16 dp) без перехвата букв, со сбросом выделения и мягким откликом.",
+                "Своя накладка-трекпад (выкл = родной Pixel 11)",
+                "Выключено по умолчанию: работает родной трекпад PixelBoard/Gboard без квадратика поверх клавиш.",
                 true,
                 GboardTrackpadRuntime.isSmoothTrackpadEnabled(context),
                 value -> {
@@ -4251,7 +4257,7 @@ public final class GboardPatchesSettingsActivity extends Activity
         TextView titleView = new TextView(this);
         String displayTitle = section.getTitle();
         if (displayTitle == null || displayTitle.isEmpty()) {
-            displayTitle = "Рэйко v2.0.0-alpha.2";
+            displayTitle = "Рэйко v2.0.0-alpha.6";
         }
         titleView.setText(displayTitle);
         titleView.setTextColor(palette.textPrimary);

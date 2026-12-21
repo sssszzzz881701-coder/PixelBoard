@@ -25,12 +25,13 @@ import java.security.MessageDigest;
  */
 public final class ReikoGigaAmManager {
     public static final String MODEL_DIR_NAME = "models/gigaam-v4-rnnt-int8";
-    public static final String BASE_URL = "https://huggingface.co/Altushkins/GigaAM-v4-onnx/resolve/main/";
+    public static final String BASE_URL = "https://huggingface.co/Altushkins/GigaAM-v4-onnx/resolve/main/gigaam-v4-rnnt/";
     public static final String[] MODEL_FILES = new String[] {
             "encoder.int8.onnx",
             "decoder.onnx",
             "joiner.onnx",
-            "tokens.txt"
+            "tokens.txt",
+            "bpe.vocab"
     };
 
     public interface DownloadListener {

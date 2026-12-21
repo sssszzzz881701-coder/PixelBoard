@@ -1,6 +1,8 @@
 package com.akshaykadam.pixelboard.extension.govorun;
 
 import android.app.Activity;
+import android.app.ActivityOptions;
+import android.os.Build;
 import android.app.PendingIntent;
 import android.content.ComponentName;
 import android.content.Context;
@@ -79,7 +81,16 @@ public final class ReikoVoiceRouter {
                         PendingIntent pi = api.createAuthorizationRequest(pkg);
                         if (pi != null) {
                             toast(appCtx, "Открываю запрос разрешения Говоруна…");
-                            pi.send();
+                            try {
+                                ActivityOptions opts = ActivityOptions.makeBasic();
+                                if (Build.VERSION.SDK_INT >= 34) {
+                                    opts.setPendingIntentBackgroundActivityStartMode(
+                                            ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED);
+                                }
+                                pi.send(context, 0, null, null, null, null, opts.toBundle());
+                            } catch (Throwable balErr) {
+                                pi.send();
+                            }
                         } else {
                             toast(appCtx, ReikoGovorunApiContract.formatError(
                                     ReikoGovorunApiContract.ERROR_UNAUTHORIZED,
