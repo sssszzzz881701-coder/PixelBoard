@@ -20,7 +20,9 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
+import android.text.InputType;
 import android.view.accessibility.AccessibilityEvent;
+import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.ExtractedText;
 import android.view.inputmethod.ExtractedTextRequest;
 import android.view.inputmethod.InputConnection;
@@ -41,8 +43,8 @@ public final class GboardTrackpadRuntime {
     private static final long ACTIVATE_HOLD_MS = 220L;
     private static final float SWIPE_ACTIVATE_X_DP = 12f;
     private static final float CANCEL_UP_SLOP_DP = 18f;
-    private static final float STEP_X_DP = 7.5f;
-    private static final float STEP_Y_DP = 19f;
+    private static final float STEP_X_DP = 14.0f;
+    private static final float STEP_Y_DP = 28.0f;
 
     private static final WeakHashMap<Window, TrackpadWindowCallback> HOOKED_WINDOWS =
             new WeakHashMap<Window, TrackpadWindowCallback>();
@@ -154,13 +156,13 @@ public final class GboardTrackpadRuntime {
                 v.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
                 boolean dark = (ime.getResources().getConfiguration().uiMode
                         & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
-                v.setBackgroundColor(dark ? Color.parseColor("#F51B1B1F") : Color.parseColor("#F5ECEEF2"));
+                v.setBackgroundColor(dark ? Color.parseColor("#FF1B1B1F") : Color.parseColor("#FFECEEF2"));
                 v.setAlpha(0f);
                 v.setVisibility(View.GONE);
-                int topOffset = Math.round(decor.getHeight() * 0.14f);
+                int overlayHeight = computeKeyboardOverlayHeight(decor);
                 FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
-                        Math.max(1, decor.getHeight() - topOffset),
+                        overlayHeight,
                         Gravity.BOTTOM);
                 try {
                     root.addView(v, lp);
@@ -169,10 +171,10 @@ public final class GboardTrackpadRuntime {
                     return;
                 }
             } else {
-                int topOffset = Math.round(decor.getHeight() * 0.14f);
+                int overlayHeight = computeKeyboardOverlayHeight(decor);
                 ViewGroup.LayoutParams lp = overlayView.getLayoutParams();
-                if (lp != null && decor.getHeight() > topOffset) {
-                    lp.height = decor.getHeight() - topOffset;
+                if (lp != null && lp.height != overlayHeight) {
+                    lp.height = overlayHeight;
                     overlayView.setLayoutParams(lp);
                 }
             }
@@ -180,6 +182,16 @@ public final class GboardTrackpadRuntime {
             overlayView.setVisibility(View.VISIBLE);
             overlayView.bringToFront();
             overlayView.animate().alpha(1f).setDuration(95L).start();
+        }
+
+        private static int computeKeyboardOverlayHeight(View decor) {
+            View inputArea = decor.findViewById(android.R.id.inputArea);
+            if (inputArea != null && inputArea.getHeight() > 0 && inputArea.getHeight() <= decor.getHeight()) {
+                // Leave the top toolbar strip (~13%) visible, cover only the key grid
+                return Math.max(1, Math.round(inputArea.getHeight() * 0.87f));
+            }
+            // Fallback when IME decorView is full-screen on ColorOS: cap at ~36% of decor height
+            return Math.max(1, Math.round(decor.getHeight() * 0.36f));
         }
 
         private void hideOverlay() {
@@ -389,12 +401,12 @@ public final class GboardTrackpadRuntime {
             smoothedVelocity = smoothedVelocity * 0.60f + instantVelocity * 0.40f;
 
             float gain;
-            if (smoothedVelocity < 0.35f) {
+            if (smoothedVelocity < 0.55f) {
                 gain = 1.00f;
-            } else if (smoothedVelocity < 1.60f) {
-                gain = 1.00f + ((smoothedVelocity - 0.35f) / 1.25f) * 0.85f;
+            } else if (smoothedVelocity < 1.80f) {
+                gain = 1.00f + ((smoothedVelocity - 0.55f) / 1.25f) * 0.25f;
             } else {
-                gain = Math.min(2.60f, 1.85f + (smoothedVelocity - 1.60f) * 0.75f);
+                gain = Math.min(1.35f, 1.25f + (smoothedVelocity - 1.80f) * 0.15f);
             }
 
             if (dx * accumX < 0f) accumX *= 0.25f;
@@ -417,11 +429,17 @@ public final class GboardTrackpadRuntime {
                 }
                 accumX -= stepsX * stepX;
             }
-            while (Math.abs(accumY) >= stepY) {
-                int key = accumY > 0 ? KeyEvent.KEYCODE_DPAD_DOWN : KeyEvent.KEYCODE_DPAD_UP;
-                sendDpadKey(ic, key, shift);
-                accumY -= Math.signum(accumY) * stepY;
-                if (shift) syncMovingEndFromEditor(ic);
+            EditorInfo ei = ime.getCurrentInputEditorInfo();
+            boolean isMultiLine = ei != null && (ei.inputType & InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0;
+            if (isMultiLine) {
+                while (Math.abs(accumY) >= stepY) {
+                    int key = accumY > 0 ? KeyEvent.KEYCODE_DPAD_DOWN : KeyEvent.KEYCODE_DPAD_UP;
+                    sendDpadKey(ic, key, shift);
+                    accumY -= Math.signum(accumY) * stepY;
+                    if (shift) syncMovingEndFromEditor(ic);
+                }
+            } else {
+                accumY = 0f;
             }
         }
 

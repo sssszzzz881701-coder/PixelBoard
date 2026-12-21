@@ -3,9 +3,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Release tag (e.g. v1.4.3-govorun-261221-0516)"
+        description: "Release tag (e.g. v1.4.4-govorun-261221-0607)"
         required: true
-        default: "v1.4.3-govorun-261221-0516"
+        default: "v1.4.4-govorun-261221-0607"
 permissions:
   contents: write
   packages: read
@@ -25,8 +25,6 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '21'
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
       - name: Install gdown
@@ -42,6 +40,8 @@ jobs:
           curl -fsSL -L -o work/APKEditor.jar "https://github.com/REAndroid/APKEditor/releases/download/V1.4.9/APKEditor-1.4.9.jar"
           java -jar work/APKEditor.jar m -i work/gboard.apkm -o work/gboard-merged.apk -validate-modules
           ls -lh work/gboard-merged.apk
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
       - name: Build PixelBoard Patch Bundle (.mpp)
         env:
           GITHUB_ACTOR: ${{ github.actor }}
