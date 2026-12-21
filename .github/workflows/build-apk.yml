@@ -25,6 +25,8 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '21'
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
       - name: Install gdown
@@ -41,10 +43,23 @@ jobs:
           java -jar work/APKEditor.jar m -i work/gboard.apkm -o work/gboard-merged.apk -validate-modules
           ls -lh work/gboard-merged.apk
       - name: Build PixelBoard Patch Bundle (.mpp)
+        env:
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          [ -n "$GITHUB_ACTOR" ] && [ -n "$GITHUB_TOKEN" ] || { echo "ERROR: Missing GITHUB_ACTOR or GITHUB_TOKEN"; exit 1; }
           chmod +x pixelboard-patches/gradlew
           cd pixelboard-patches
-          ./gradlew :patches:buildAndroid -PbuildTag="$RELEASE_TAG"
+          for attempt in 1 2 3; do
+            if ./gradlew :patches:buildAndroid -PbuildTag="$RELEASE_TAG" --stacktrace; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "Gradle build attempt $attempt failed; retrying in 15s..."
+              sleep 15
+            fi
+          done
+          exit 1
       - name: Patch Gboard APK with repo tools/patcher.jar
         env:
           KEYSTORE_B64: ${{ secrets.PIXELBOARD_KEYSTORE_BASE64 }}
