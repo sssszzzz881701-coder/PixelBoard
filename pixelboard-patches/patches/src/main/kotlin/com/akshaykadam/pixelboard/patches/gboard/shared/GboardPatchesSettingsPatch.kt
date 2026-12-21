@@ -658,22 +658,6 @@ internal fun applyPixelboardStringsOverride(includeUpdater: Boolean = false) = w
         }
 
         if (includeUpdater && !text.contains("name=\"pixelboard_patches_updates_title\"")) {
-            val localizedUpdatesTitle = CUSTOM_THEMES_TITLE_TRANSLATIONS[lang] ?: "Пользовательские темы"
-            val endResourcesIndex = text.lastIndexOf("</resources>")
-            if (endResourcesIndex >= 0) {
-                text = text.substring(0, endResourcesIndex) +
-                    "    <string name=\"pixelboard_custom_themes_title\">$localizedCustomThemesTitle</string>\n" +
-                    text.substring(endResourcesIndex)
-                modified = true
-            }
-        }
-
-        if (includeUpdater && text.contains(">Share Gboard<")) {
-            text = text.replace(">Share Gboard<", ">$localizedShareTitle<")
-            modified = true
-        }
-
-        if (includeUpdater && !text.contains("name=\"pixelboard_patches_updates_title\"")) {
             val localizedUpdatesTitle = UPDATES_TITLE_TRANSLATIONS[lang] ?: "Обновления Рэйко"
             val endResourcesIndex = text.lastIndexOf("</resources>")
             if (endResourcesIndex >= 0) {
