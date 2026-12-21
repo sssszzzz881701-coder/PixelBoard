@@ -613,9 +613,6 @@ public final class GboardExpressiveLookRuntime {
      * toolbar <-> candidate transitions (issue #240).
      */
     private static void spaceToolbar(View toolbarHolder, View menuKey, View micKey) {
-        // v1.5.1: disabled dynamic top-padding/margin mutation inside onPreDraw to stop RU<->EN toolbar jump.
-        return;
-        /*
         if (toolbarHolder == null || !toolbarHolder.isAttachedToWindow()) {
             return;
         }
@@ -661,7 +658,6 @@ public final class GboardExpressiveLookRuntime {
             }
             applyInnerHeaderSpacing(child, sideSpacing, topSpacing, initialized);
         }
-        */
     }
 
     private static void applyInnerHeaderSpacing(
@@ -697,7 +693,7 @@ public final class GboardExpressiveLookRuntime {
             }
             if (baseHeight.intValue() > 0) {
                 int wantedHeight = baseHeight.intValue() + topSpacing;
-                if (false && childParams.height != wantedHeight) {
+                if (childParams.height != wantedHeight) {
                     int previousHeight = childParams.height;
                     childParams.height = wantedHeight;
                     headerView.setLayoutParams(childParams);

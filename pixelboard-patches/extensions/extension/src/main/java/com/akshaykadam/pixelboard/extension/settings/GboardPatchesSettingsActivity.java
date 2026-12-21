@@ -1756,7 +1756,7 @@ public final class GboardPatchesSettingsActivity extends Activity
             }
         } catch (Throwable ignored) {
         }
-        return "1.5.1";
+        return "1.5.2";
     }
 
     private View buildToolbar() {
@@ -4142,7 +4142,7 @@ public final class GboardPatchesSettingsActivity extends Activity
         TextView titleView = new TextView(this);
         String displayTitle = section.getTitle();
         if (displayTitle == null || displayTitle.isEmpty()) {
-            displayTitle = "Рэйко v1.5.1";
+            displayTitle = "Рэйко v1.5.2";
         }
         titleView.setText(displayTitle);
         titleView.setTextColor(palette.textPrimary);

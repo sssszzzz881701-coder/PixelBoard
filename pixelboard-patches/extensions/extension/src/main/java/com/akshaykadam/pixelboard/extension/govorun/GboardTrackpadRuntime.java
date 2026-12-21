@@ -5,9 +5,11 @@ import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.inputmethodservice.InputMethodService;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.text.InputType;
 import android.view.ActionMode;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
@@ -20,7 +22,6 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
-import android.text.InputType;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.ExtractedText;
@@ -36,15 +37,34 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.WeakHashMap;
 
+/**
+ * Reiko v1.5.2 Trackpad Runtime:
+ * - Strictly scoped spacebar hit-zone so Globe / Comma / Period never trigger trackpad.
+ * - Fast, non-linear Apple-style velocity acceleration curve with horizontal line hysteresis.
+ * - Crisp per-step ticking haptics (SEGMENT_FREQUENT_TICK on API 34+, CLOCK_TICK fallback) throttled >= 50 ms.
+ * - True dual-finger independent selection: left finger moves selectionStart, right finger moves selectionEnd.
+ * - Bounded ColorOS 17-safe overlay (<= 55% screen height, never blacks out the whole screen).
+ * - 3-finger Undo/Redo disabled by default to avoid ColorOS/typing conflicts.
+ */
 public final class GboardTrackpadRuntime {
     public static final String PREF_SMOOTH_TRACKPAD = "pref_smooth_trackpad_enabled";
     public static final String PREF_THREE_FINGER_UNDO = "pref_three_finger_undo_enabled";
 
-    private static final long ACTIVATE_HOLD_MS = 220L;
-    private static final float SWIPE_ACTIVATE_X_DP = 12f;
-    private static final float CANCEL_UP_SLOP_DP = 18f;
-    private static final float STEP_X_DP = 14.0f;
-    private static final float STEP_Y_DP = 28.0f;
+    // Activation gates: strictly spacebar only (bottom row, center band — excludes Globe/Emoji/Comma/Period)
+    private static final float SPACE_MIN_REL_X = 0.29f;
+    private static final float SPACE_MAX_REL_X = 0.71f;
+    private static final float SPACE_MIN_REL_Y = 0.85f;
+    private static final float SPACE_MAX_REL_Y = 0.985f;
+
+    private static final long ACTIVATE_HOLD_MS = 230L;
+    private static final float SWIPE_ACTIVATE_X_DP = 10f;
+    private static final float CANCEL_UP_SLOP_DP = 14f;
+
+    // Fast, crisp Apple-inspired cursor stepping & velocity curve
+    private static final float STEP_X_DP = 7.5f;
+    private static final float STEP_Y_DP = 24.0f;
+    private static final float MIN_MOVE_DP = 0.35f;
+    private static final long HAPTIC_MIN_INTERVAL_MS = 52L;
 
     private static final WeakHashMap<Window, TrackpadWindowCallback> HOOKED_WINDOWS =
             new WeakHashMap<Window, TrackpadWindowCallback>();
@@ -64,7 +84,7 @@ public final class GboardTrackpadRuntime {
     }
 
     public static boolean isThreeFingerUndoEnabled(Context context) {
-        if (context == null) return true;
+        if (context == null) return false;
         SharedPreferences prefs = GboardPatchesSettings.preferences(context);
         return prefs != null && prefs.getBoolean(PREF_THREE_FINGER_UNDO, false);
     }
@@ -95,31 +115,40 @@ public final class GboardTrackpadRuntime {
         private final List<MotionEvent> bufferedEvents = new ArrayList<MotionEvent>();
         private boolean bufferingSpace;
         private boolean trackpadActive;
-        private boolean selectingWithSecondFinger;
         private boolean selectionLockedByDoubleTap;
-        private int trackpadPointerId = MotionEvent.INVALID_POINTER_ID;
-        private int selectionPointerId = MotionEvent.INVALID_POINTER_ID;
-        private int selectAnchor = -1;
-        private int selectEnd = -1;
+        private boolean selectingDualFinger;
 
-        private float downX, downY, lastX, lastY, lastOtherX, lastOtherY;
-        private long lastMoveTimeMs, lastTwoFingerDownMs;
-        private float smoothedVelocity, accumX, accumY;
+        private int primaryPointerId = MotionEvent.INVALID_POINTER_ID;
+        private int secondaryPointerId = MotionEvent.INVALID_POINTER_ID;
+
+        private float downX, downY;
+        private float lastPrimaryX, lastPrimaryY;
+        private float lastSecondaryX, lastSecondaryY;
+        private float accumPrimaryX, accumPrimaryY;
+        private float accumSecondaryX;
+        private float smoothedVelocity;
+        private long lastMoveTimeMs;
+        private long lastHapticMs;
+        private long lastTwoFingerDownMs;
+
+        // Selection range state for dual-edge tracking
+        private int selStart = -1;
+        private int selEnd = -1;
+        private int textLen = -1;
+        private int selectionAnchor = -1;
+
+        private View overlayView;
         private boolean threeFingerTracking, threeFingerTriggered;
         private float threeFingerStartX;
-        private View overlayView;
 
         private final Runnable activateTrackpadRunnable = new Runnable() {
             @Override
             public void run() {
                 InputMethodService ime = serviceRef.get();
                 Window w = windowRef.get();
-                if (!bufferingSpace || ime == null || w == null) return;
-                if (!isSmoothTrackpadEnabled(ime)) {
-                    flushBufferedEvents();
-                    return;
+                if (bufferingSpace && ime != null && w != null) {
+                    activateTrackpad(ime, w);
                 }
-                activateTrackpad(ime, w);
             }
         };
 
@@ -129,21 +158,39 @@ public final class GboardTrackpadRuntime {
             this.delegate = delegate;
         }
 
+        private void cancelSpaceLongPress() {
+            handler.removeCallbacks(activateTrackpadRunnable);
+        }
+
         private void activateTrackpad(InputMethodService ime, Window w) {
             bufferingSpace = false;
             clearBufferedEvents();
             trackpadActive = true;
-            selectingWithSecondFinger = false;
+            selectingDualFinger = false;
+            secondaryPointerId = MotionEvent.INVALID_POINTER_ID;
+            accumPrimaryX = 0f;
+            accumPrimaryY = 0f;
+            accumSecondaryX = 0f;
             smoothedVelocity = 0f;
-            accumX = 0f;
-            accumY = 0f;
             lastMoveTimeMs = SystemClock.uptimeMillis();
-            if (!selectionLockedByDoubleTap) clearSelectionAnchor();
             View decor = w.peekDecorView();
             if (decor != null) {
-                decor.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
                 showOverlay(ime, decor);
+                decor.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
             }
+        }
+
+        private void performTickHaptic(Window w) {
+            long now = SystemClock.uptimeMillis();
+            if (now - lastHapticMs < HAPTIC_MIN_INTERVAL_MS) return;
+            lastHapticMs = now;
+            if (w == null) return;
+            View decor = w.peekDecorView();
+            if (decor == null) return;
+            int constant = Build.VERSION.SDK_INT >= 34
+                    ? HapticFeedbackConstants.SEGMENT_FREQUENT_TICK
+                    : HapticFeedbackConstants.CLOCK_TICK;
+            decor.performHapticFeedback(constant);
         }
 
         private void showOverlay(InputMethodService ime, View decor) {
@@ -162,13 +209,11 @@ public final class GboardTrackpadRuntime {
                 v.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
                 boolean dark = (ime.getResources().getConfiguration().uiMode
                         & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
-                v.setBackgroundColor(dark ? Color.parseColor("#FF1B1B1F") : Color.parseColor("#FFECEEF2"));
+                v.setBackgroundColor(dark ? Color.parseColor("#E61B1B1F") : Color.parseColor("#E6ECEEF2"));
                 v.setAlpha(0f);
                 v.setVisibility(View.GONE);
                 FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-                        targetWidth,
-                        targetHeight,
-                        Gravity.BOTTOM | Gravity.START);
+                        targetWidth, targetHeight, Gravity.BOTTOM | Gravity.START);
                 lp.leftMargin = startMargin;
                 lp.bottomMargin = bottomMargin;
                 try {
@@ -189,16 +234,12 @@ public final class GboardTrackpadRuntime {
                         lp.bottomMargin = bottomMargin;
                         overlayView.setLayoutParams(lp);
                     }
-                } else if (rawLp != null && (rawLp.width != targetWidth || rawLp.height != targetHeight)) {
-                    rawLp.width = targetWidth;
-                    rawLp.height = targetHeight;
-                    overlayView.setLayoutParams(rawLp);
                 }
             }
             overlayView.animate().cancel();
             overlayView.setVisibility(View.VISIBLE);
             overlayView.bringToFront();
-            overlayView.animate().alpha(1f).setDuration(95L).start();
+            overlayView.animate().alpha(1f).setDuration(90L).start();
         }
 
         private static int[] resolveKeyboardOverlayBounds(View decor) {
@@ -215,7 +256,6 @@ public final class GboardTrackpadRuntime {
                 best.getLocationInWindow(bestLoc);
                 int w = Math.max(1, Math.min(best.getWidth(), decorW));
                 int rawH = best.getHeight();
-                // Leave top toolbar strip (~13%) visible, cover key grid only
                 int h = Math.max(1, Math.min(Math.round(rawH * 0.87f), maxAllowedH));
                 int left = Math.max(0, bestLoc[0] - decorLoc[0]);
                 int bottom = Math.max(0, (decorLoc[1] + decorH) - (bestLoc[1] + rawH));
@@ -244,18 +284,12 @@ public final class GboardTrackpadRuntime {
                 if (ch <= Math.round(decorH * 0.14f) || cw < Math.round(decorW * 0.40f)) continue;
                 if (ch <= maxAllowedH) {
                     int score = cw * ch;
-                    if (score > bestScore) {
-                        bestScore = score;
-                        best = child;
-                    }
+                    if (score > bestScore) { bestScore = score; best = child; }
                 } else if (child instanceof ViewGroup) {
                     View nested = findBestKeyboardContainer(child, decorW, decorH, maxAllowedH);
                     if (nested != null) {
                         int nScore = nested.getWidth() * nested.getHeight();
-                        if (nScore > bestScore) {
-                            bestScore = nScore;
-                            best = nested;
-                        }
+                        if (nScore > bestScore) { bestScore = nScore; best = nested; }
                     }
                 }
             }
@@ -268,11 +302,30 @@ public final class GboardTrackpadRuntime {
             v.animate().cancel();
             v.animate().alpha(0f).setDuration(75L).withEndAction(new Runnable() {
                 @Override public void run() {
-                    if (v.getAlpha() <= 0.01f) {
-                        v.setVisibility(View.GONE);
-                    }
+                    if (v.getAlpha() <= 0.01f) v.setVisibility(View.GONE);
                 }
             }).start();
+        }
+
+        private boolean isInsideSpacebar(View decor, float x, float y) {
+            if (decor == null || decor.getWidth() <= 0 || decor.getHeight() <= 0) return false;
+            int[] bounds = resolveKeyboardOverlayBounds(decor);
+            int[] decorLoc = new int[2];
+            decor.getLocationInWindow(decorLoc);
+            int kbLeft = bounds[3];
+            int kbBottom = decor.getHeight() - bounds[2];
+            int kbHeight = bounds[1];
+            int kbWidth = bounds[0];
+            if (kbWidth <= 0 || kbHeight <= 0) return false;
+
+            float kbTop = kbBottom - kbHeight;
+            float relX = (x - kbLeft) / kbWidth;
+            float relY = (y - kbTop) / kbHeight;
+            // Strictly the bottom spacebar row inside the resolved keyboard container (never Globe/Comma/Period)
+            return relX >= SPACE_MIN_REL_X && relX <= SPACE_MAX_REL_X
+                    && relY >= 0.72f && relY <= 1.02f
+                    && (y / decor.getHeight()) >= SPACE_MIN_REL_Y
+                    && (y / decor.getHeight()) <= SPACE_MAX_REL_Y;
         }
 
         private void bufferEvent(MotionEvent event) { bufferedEvents.add(MotionEvent.obtain(event)); }
@@ -303,7 +356,7 @@ public final class GboardTrackpadRuntime {
             int action = event.getActionMasked();
             int pointers = event.getPointerCount();
 
-            if (isThreeFingerUndoEnabled(ime) && !trackpadActive && !selectingWithSecondFinger) {
+            if (isThreeFingerUndoEnabled(ime) && !trackpadActive && !selectingDualFinger) {
                 if (action == MotionEvent.ACTION_POINTER_DOWN && pointers == 3) {
                     cancelSpaceLongPress();
                     if (bufferingSpace) { bufferingSpace = false; clearBufferedEvents(); }
@@ -316,15 +369,13 @@ public final class GboardTrackpadRuntime {
                     if (!threeFingerTriggered && dx < -threshold) {
                         threeFingerTriggered = true;
                         performUndo(ime);
-                        View decor = w.peekDecorView();
-                        if (decor != null) decor.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                        performTickHaptic(w);
                         Toast.makeText(ime.getApplicationContext(), "Отмена (Undo)", Toast.LENGTH_SHORT).show();
                         return true;
                     } else if (!threeFingerTriggered && dx > threshold) {
                         threeFingerTriggered = true;
                         performRedo(ime);
-                        View decor = w.peekDecorView();
-                        if (decor != null) decor.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                        performTickHaptic(w);
                         Toast.makeText(ime.getApplicationContext(), "Повтор (Redo)", Toast.LENGTH_SHORT).show();
                         return true;
                     }
@@ -345,26 +396,25 @@ public final class GboardTrackpadRuntime {
                 if (action == MotionEvent.ACTION_DOWN) {
                     exitTrackpadSession();
                     View decor = w.peekDecorView();
-                    if (decor != null && decor.getWidth() > 0 && decor.getHeight() > 0) {
-                        float relX = event.getX() / decor.getWidth();
-                        float relY = event.getY() / decor.getHeight();
-                        if (relY >= 0.68f && relY <= 0.96f && relX >= 0.18f && relX <= 0.82f) {
-                            bufferingSpace = true;
-                            trackpadPointerId = event.getPointerId(0);
-                            downX = event.getX(); downY = event.getY();
-                            lastX = downX; lastY = downY;
-                            bufferEvent(event);
-                            handler.postDelayed(activateTrackpadRunnable, ACTIVATE_HOLD_MS);
-                            return true;
-                        }
+                    if (isInsideSpacebar(decor, event.getX(), event.getY())) {
+                        bufferingSpace = true;
+                        primaryPointerId = event.getPointerId(0);
+                        downX = event.getX();
+                        downY = event.getY();
+                        lastPrimaryX = downX;
+                        lastPrimaryY = downY;
+                        bufferEvent(event);
+                        handler.postDelayed(activateTrackpadRunnable, ACTIVATE_HOLD_MS);
+                        return true;
                     }
                 } else if (bufferingSpace) {
                     if (action == MotionEvent.ACTION_MOVE) {
                         float dx = event.getX() - downX;
                         float dy = event.getY() - downY;
-                        if (Math.abs(dx) >= SWIPE_ACTIVATE_X_DP * density && Math.abs(dx) >= Math.abs(dy)) {
+                        if (Math.abs(dx) >= SWIPE_ACTIVATE_X_DP * density && Math.abs(dx) >= Math.abs(dy) * 1.1f) {
                             handler.removeCallbacks(activateTrackpadRunnable);
-                            lastX = event.getX(); lastY = event.getY();
+                            lastPrimaryX = event.getX();
+                            lastPrimaryY = event.getY();
                             activateTrackpad(ime, w);
                             return true;
                         }
@@ -382,11 +432,11 @@ public final class GboardTrackpadRuntime {
                     } else if (action == MotionEvent.ACTION_POINTER_DOWN) {
                         handler.removeCallbacks(activateTrackpadRunnable);
                         activateTrackpad(ime, w);
-                        handleTrackpadEvent(ime, event, density);
+                        handleTrackpadEvent(ime, w, event, density);
                         return true;
                     }
                 } else if (trackpadActive) {
-                    handleTrackpadEvent(ime, event, density);
+                    handleTrackpadEvent(ime, w, event, density);
                     if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
                         exitTrackpadSession();
                     }
@@ -397,216 +447,277 @@ public final class GboardTrackpadRuntime {
             return delegate.dispatchTouchEvent(event);
         }
 
-        private void handleTrackpadEvent(InputMethodService ime, MotionEvent event, float density) {
+        private float computeGain(float velocityDpPerMs) {
+            // Smooth non-linear Apple-like acceleration:
+            // slow drag = 1.0x precision; normal glide = ~1.8–2.4x; fast sweep = up to 3.8x
+            if (velocityDpPerMs < 0.35f) {
+                return 1.0f;
+            } else if (velocityDpPerMs < 1.2f) {
+                return 1.0f + ((velocityDpPerMs - 0.35f) / 0.85f) * 1.15f;
+            } else {
+                return Math.min(3.8f, 2.15f + (velocityDpPerMs - 1.2f) * 0.95f);
+            }
+        }
+
+        private void handleTrackpadEvent(InputMethodService ime, Window w, MotionEvent event, float density) {
             int action = event.getActionMasked();
             int pointers = event.getPointerCount();
+            InputConnection ic = ime.getCurrentInputConnection();
 
             if (action == MotionEvent.ACTION_POINTER_DOWN && pointers >= 2) {
                 int newIdx = event.getActionIndex();
                 int newId = event.getPointerId(newIdx);
-                if (selectionPointerId == MotionEvent.INVALID_POINTER_ID && newId != trackpadPointerId) {
+                if (secondaryPointerId == MotionEvent.INVALID_POINTER_ID && newId != primaryPointerId) {
                     long now = SystemClock.uptimeMillis();
                     if (now - lastTwoFingerDownMs <= 320L) {
                         selectionLockedByDoubleTap = !selectionLockedByDoubleTap;
-                        if (ime.getWindow() != null && ime.getWindow().getWindow() != null) {
-                            View hDecor = ime.getWindow().getWindow().getDecorView();
-                            if (hDecor != null) hDecor.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-                        }
+                        performTickHaptic(w);
                         Toast.makeText(ime.getApplicationContext(),
                                 selectionLockedByDoubleTap ? "Выделение: ВКЛ" : "Выделение: ВЫКЛ",
                                 Toast.LENGTH_SHORT).show();
                     }
                     lastTwoFingerDownMs = now;
-                    selectionPointerId = newId;
-                    lastOtherX = event.getX(newIdx);
-                    lastOtherY = event.getY(newIdx);
-                    selectingWithSecondFinger = true;
-                    captureSelectionAnchor(ime.getCurrentInputConnection());
+                    secondaryPointerId = newId;
+                    lastSecondaryX = event.getX(newIdx);
+                    lastSecondaryY = event.getY(newIdx);
+                    accumSecondaryX = 0f;
+                    selectingDualFinger = true;
+                    syncSelectionFromEditor(ic);
+                    performTickHaptic(w);
                 }
                 return;
             }
             if (action == MotionEvent.ACTION_POINTER_UP) {
                 int liftedId = event.getPointerId(event.getActionIndex());
-                if (liftedId == selectionPointerId) {
-                    selectionPointerId = MotionEvent.INVALID_POINTER_ID;
-                    selectingWithSecondFinger = false;
-                    if (!selectionLockedByDoubleTap) clearSelectionAnchor();
-                } else if (liftedId == trackpadPointerId && selectionPointerId != MotionEvent.INVALID_POINTER_ID) {
-                    trackpadPointerId = selectionPointerId;
-                    selectionPointerId = MotionEvent.INVALID_POINTER_ID;
-                    selectingWithSecondFinger = false;
-                    int idx = event.findPointerIndex(trackpadPointerId);
-                    if (idx >= 0) { lastX = event.getX(idx); lastY = event.getY(idx); }
+                if (liftedId == secondaryPointerId) {
+                    secondaryPointerId = MotionEvent.INVALID_POINTER_ID;
+                    selectingDualFinger = false;
+                    accumSecondaryX = 0f;
+                    if (!selectionLockedByDoubleTap) {
+                        selectionAnchor = -1;
+                    }
+                } else if (liftedId == primaryPointerId && secondaryPointerId != MotionEvent.INVALID_POINTER_ID) {
+                    primaryPointerId = secondaryPointerId;
+                    secondaryPointerId = MotionEvent.INVALID_POINTER_ID;
+                    selectingDualFinger = false;
+                    int idx = event.findPointerIndex(primaryPointerId);
+                    if (idx >= 0) { lastPrimaryX = event.getX(idx); lastPrimaryY = event.getY(idx); }
                 }
                 return;
             }
-            if (action != MotionEvent.ACTION_MOVE) return;
-
-            int activeIdx = event.findPointerIndex(trackpadPointerId);
-            if (activeIdx < 0) return;
-            float x = event.getX(activeIdx);
-            float y = event.getY(activeIdx);
-            float dx = x - lastX;
-            float dy = y - lastY;
-
-            if (selectionPointerId != MotionEvent.INVALID_POINTER_ID) {
-                int otherIdx = event.findPointerIndex(selectionPointerId);
-                if (otherIdx >= 0) {
-                    float ox = event.getX(otherIdx);
-                    float oy = event.getY(otherIdx);
-                    float odx = ox - lastOtherX;
-                    float ody = oy - lastOtherY;
-                    if (Math.hypot(dx, dy) < 2f * density && Math.hypot(odx, ody) > 5f * density) {
-                        int tmp = trackpadPointerId;
-                        trackpadPointerId = selectionPointerId;
-                        selectionPointerId = tmp;
-                        lastX = ox; lastY = oy;
-                        lastOtherX = x; lastOtherY = y;
-                        dx = odx; dy = ody;
-                    } else {
-                        lastOtherX = ox; lastOtherY = oy;
-                    }
-                }
-            }
+            if (action != MotionEvent.ACTION_MOVE || ic == null) return;
 
             long now = SystemClock.uptimeMillis();
             long dt = Math.max(4L, now - lastMoveTimeMs);
-            lastX = x; lastY = y; lastMoveTimeMs = now;
-
-            float distDp = (float) Math.hypot(dx, dy) / density;
-            if (distDp < 0.5f) return;
-
-            float instantVelocity = distDp / dt;
-            smoothedVelocity = smoothedVelocity * 0.60f + instantVelocity * 0.40f;
-
-            float gain;
-            if (smoothedVelocity < 0.55f) {
-                gain = 1.00f;
-            } else if (smoothedVelocity < 1.80f) {
-                gain = 1.00f + ((smoothedVelocity - 0.55f) / 1.25f) * 0.25f;
-            } else {
-                gain = Math.min(1.35f, 1.25f + (smoothedVelocity - 1.80f) * 0.15f);
-            }
-
-            if (dx * accumX < 0f) accumX *= 0.25f;
-            float verticalScale = (smoothedVelocity < 0.45f && Math.abs(dx) > Math.abs(dy) * 2.2f) ? 0.30f : 1.0f;
-            accumX += dx * gain;
-            accumY += dy * gain * verticalScale;
-
+            lastMoveTimeMs = now;
             float stepX = STEP_X_DP * density;
             float stepY = STEP_Y_DP * density;
-            boolean shift = selectingWithSecondFinger || selectionLockedByDoubleTap;
 
-            InputConnection ic = ime.getCurrentInputConnection();
-            if (ic == null) return;
+            // --- DUAL-FINGER INDEPENDENT EDGE SELECTION (Left finger = selectionStart, Right finger = selectionEnd) ---
+            if (selectingDualFinger && secondaryPointerId != MotionEvent.INVALID_POINTER_ID) {
+                int pIdx = event.findPointerIndex(primaryPointerId);
+                int sIdx = event.findPointerIndex(secondaryPointerId);
+                if (pIdx >= 0 && sIdx >= 0) {
+                    float px = event.getX(pIdx);
+                    float sx = event.getX(sIdx);
+                    float pdx = px - lastPrimaryX;
+                    float sdx = sx - lastSecondaryX;
+                    lastPrimaryX = px;
+                    lastPrimaryY = event.getY(pIdx);
+                    lastSecondaryX = sx;
+                    lastSecondaryY = event.getY(sIdx);
 
-            int stepsX = (int) (accumX / stepX);
+                    boolean primaryIsLeft = px <= sx;
+                    float vP = (Math.abs(pdx) / density) / dt;
+                    float vS = (Math.abs(sdx) / density) / dt;
+                    accumPrimaryX += pdx * computeGain(vP);
+                    accumSecondaryX += sdx * computeGain(vS);
+
+                    int stepsP = (int) (accumPrimaryX / stepX);
+                    int stepsS = (int) (accumSecondaryX / stepX);
+                    if (stepsP != 0 || stepsS != 0) {
+                        if (selStart < 0 || selEnd < 0 || textLen < 0) syncSelectionFromEditor(ic);
+                        int newLeft = selStart;
+                        int newRight = selEnd;
+                        if (primaryIsLeft) {
+                            newLeft += stepsP;
+                            newRight += stepsS;
+                        } else {
+                            newRight += stepsP;
+                            newLeft += stepsS;
+                        }
+                        if (textLen >= 0) {
+                            newLeft = clamp(newLeft, 0, textLen);
+                            newRight = clamp(newRight, 0, textLen);
+                        } else {
+                            newLeft = Math.max(0, newLeft);
+                            newRight = Math.max(0, newRight);
+                        }
+                        if (newLeft > newRight) {
+                            int tmp = newLeft; newLeft = newRight; newRight = tmp;
+                        }
+                        if (newLeft != selStart || newRight != selEnd) {
+                            selStart = newLeft;
+                            selEnd = newRight;
+                            ic.setSelection(selStart, selEnd);
+                            performTickHaptic(w);
+                        }
+                        accumPrimaryX -= stepsP * stepX;
+                        accumSecondaryX -= stepsS * stepX;
+                    }
+                    return;
+                }
+            }
+
+            // --- SINGLE-FINGER CURSOR / LOCKED SELECTION ---
+            int activeIdx = event.findPointerIndex(primaryPointerId);
+            if (activeIdx < 0) return;
+            float x = event.getX(activeIdx);
+            float y = event.getY(activeIdx);
+            float dx = x - lastPrimaryX;
+            float dy = y - lastPrimaryY;
+            lastPrimaryX = x;
+            lastPrimaryY = y;
+
+            float distDp = (float) Math.hypot(dx, dy) / density;
+            if (distDp < MIN_MOVE_DP) return;
+
+            float instantVelocity = distDp / dt;
+            smoothedVelocity = smoothedVelocity * 0.50f + instantVelocity * 0.50f;
+            float gain = computeGain(smoothedVelocity);
+
+            if (dx * accumPrimaryX < 0f) accumPrimaryX = 0f;
+            // Strong axis hysteresis: prevent accidental vertical line jumps during horizontal scrubbing
+            float verticalScale = Math.abs(dx) > Math.abs(dy) * 1.8f ? 0.15f : 1.0f;
+            accumPrimaryX += dx * gain;
+            accumPrimaryY += dy * gain * verticalScale;
+
+            boolean shift = selectionLockedByDoubleTap;
+            int stepsX = (int) (accumPrimaryX / stepX);
             if (stepsX != 0) {
-                if (!moveHorizontalBySelection(ic, stepsX, shift)) {
+                if (moveHorizontalBySelection(ic, stepsX, shift)) {
+                    performTickHaptic(w);
+                } else {
                     int key = stepsX > 0 ? KeyEvent.KEYCODE_DPAD_RIGHT : KeyEvent.KEYCODE_DPAD_LEFT;
                     for (int i = 0; i < Math.abs(stepsX); i++) sendDpadKey(ic, key, shift);
+                    performTickHaptic(w);
                 }
-                accumX -= stepsX * stepX;
+                accumPrimaryX -= stepsX * stepX;
             }
             EditorInfo ei = ime.getCurrentInputEditorInfo();
             boolean isMultiLine = ei != null && (ei.inputType & InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0;
-            if (isMultiLine) {
-                while (Math.abs(accumY) >= stepY) {
-                    int key = accumY > 0 ? KeyEvent.KEYCODE_DPAD_DOWN : KeyEvent.KEYCODE_DPAD_UP;
+            if (isMultiLine && Math.abs(accumPrimaryY) >= stepY) {
+                while (Math.abs(accumPrimaryY) >= stepY) {
+                    int key = accumPrimaryY > 0 ? KeyEvent.KEYCODE_DPAD_DOWN : KeyEvent.KEYCODE_DPAD_UP;
                     sendDpadKey(ic, key, shift);
-                    accumY -= Math.signum(accumY) * stepY;
-                    if (shift) syncMovingEndFromEditor(ic);
+                    accumPrimaryY -= Math.signum(accumPrimaryY) * stepY;
+                    performTickHaptic(w);
                 }
-            } else {
-                accumY = 0f;
+                if (shift) syncSelectionFromEditor(ic);
             }
         }
 
-        private void captureSelectionAnchor(InputConnection ic) {
+        private void syncSelectionFromEditor(InputConnection ic) {
             if (ic == null) return;
-            ExtractedText et = ic.getExtractedText(new ExtractedTextRequest(), 0);
-            if (et == null) { clearSelectionAnchor(); return; }
-            selectAnchor = Math.max(0, et.selectionStart);
-            selectEnd = Math.max(0, et.selectionEnd);
+            try {
+                ExtractedText et = ic.getExtractedText(new ExtractedTextRequest(), 0);
+                if (et != null && et.text != null) {
+                    textLen = et.text.length();
+                    int a = clamp(et.selectionStart, 0, textLen);
+                    int b = clamp(et.selectionEnd, 0, textLen);
+                    selStart = Math.min(a, b);
+                    selEnd = Math.max(a, b);
+                    selectionAnchor = selStart;
+                    return;
+                }
+            } catch (Throwable ignored) {}
+            selStart = -1;
+            selEnd = -1;
+            textLen = -1;
         }
-
-        private void syncMovingEndFromEditor(InputConnection ic) {
-            if (ic == null || selectAnchor < 0) return;
-            ExtractedText et = ic.getExtractedText(new ExtractedTextRequest(), 0);
-            if (et == null) return;
-            int s = Math.max(0, et.selectionStart);
-            int e = Math.max(0, et.selectionEnd);
-            selectEnd = (Math.abs(s - selectAnchor) > Math.abs(e - selectAnchor)) ? s : e;
-        }
-
-        private void clearSelectionAnchor() { selectAnchor = -1; selectEnd = -1; }
 
         private boolean moveHorizontalBySelection(InputConnection ic, int delta, boolean shift) {
-            ExtractedText et = ic.getExtractedText(new ExtractedTextRequest(), 0);
-            if (et == null || et.text == null) return false;
-            int maxLen = et.text.length();
-            int curStart = Math.max(0, Math.min(maxLen, et.selectionStart));
-            int curEnd = Math.max(0, Math.min(maxLen, et.selectionEnd));
-            if (shift) {
-                if (selectAnchor < 0) { selectAnchor = curStart; selectEnd = curEnd; }
-                int nextEnd = Math.max(0, Math.min(maxLen, selectEnd + delta));
-                selectEnd = nextEnd;
-                return ic.setSelection(Math.min(selectAnchor, nextEnd), Math.max(selectAnchor, nextEnd));
-            } else {
-                clearSelectionAnchor();
-                int base = (curStart == curEnd) ? curEnd : (delta > 0 ? Math.max(curStart, curEnd) : Math.min(curStart, curEnd));
-                int target = Math.max(0, Math.min(maxLen, base + delta));
-                return ic.setSelection(target, target);
+            try {
+                if (selStart < 0 || selEnd < 0 || textLen < 0) syncSelectionFromEditor(ic);
+                if (selStart < 0 || selEnd < 0 || textLen < 0) return false;
+                if (!shift) {
+                    int next = clamp(selEnd + delta, 0, textLen);
+                    if (next != selStart || next != selEnd) {
+                        selStart = next;
+                        selEnd = next;
+                        ic.setSelection(next, next);
+                    }
+                    return true;
+                } else {
+                    if (selectionAnchor < 0) selectionAnchor = selStart;
+                    int moving = clamp((selEnd == selectionAnchor ? selStart : selEnd) + delta, 0, textLen);
+                    int a = Math.min(selectionAnchor, moving);
+                    int b = Math.max(selectionAnchor, moving);
+                    selStart = a;
+                    selEnd = b;
+                    ic.setSelection(a, b);
+                    return true;
+                }
+            } catch (Throwable ignored) {
+                return false;
             }
+        }
+
+        private static int clamp(int v, int min, int max) {
+            return Math.max(min, Math.min(max, v));
         }
 
         private static void sendDpadKey(InputConnection ic, int keyCode, boolean shift) {
-            int meta = shift ? (KeyEvent.META_SHIFT_ON | KeyEvent.META_SHIFT_LEFT_ON) : 0;
-            int flags = KeyEvent.FLAG_SOFT_KEYBOARD;
+            int meta = shift ? KeyEvent.META_SHIFT_ON : 0;
             long now = SystemClock.uptimeMillis();
-            ic.sendKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0, meta, 0, 0, flags));
-            ic.sendKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0, meta, 0, 0, flags));
+            ic.sendKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0, meta));
+            ic.sendKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0, meta));
         }
 
         private static void performUndo(InputMethodService ime) {
             InputConnection ic = ime.getCurrentInputConnection();
             if (ic == null) return;
-            long now = SystemClock.uptimeMillis();
-            int meta = KeyEvent.META_CTRL_ON | KeyEvent.META_CTRL_LEFT_ON;
-            ic.sendKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_Z, 0, meta));
-            ic.sendKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_Z, 0, meta));
+            if (!ic.performContextMenuAction(android.R.id.undo)) {
+                long now = SystemClock.uptimeMillis();
+                ic.sendKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_Z, 0, KeyEvent.META_CTRL_ON));
+                ic.sendKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_Z, 0, KeyEvent.META_CTRL_ON));
+            }
         }
 
         private static void performRedo(InputMethodService ime) {
             InputConnection ic = ime.getCurrentInputConnection();
             if (ic == null) return;
-            long now = SystemClock.uptimeMillis();
-            int meta = KeyEvent.META_CTRL_ON | KeyEvent.META_CTRL_LEFT_ON | KeyEvent.META_SHIFT_ON | KeyEvent.META_SHIFT_LEFT_ON;
-            ic.sendKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_Z, 0, meta));
-            ic.sendKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_Z, 0, meta));
+            if (!ic.performContextMenuAction(android.R.id.redo)) {
+                long now = SystemClock.uptimeMillis();
+                int meta = KeyEvent.META_CTRL_ON | KeyEvent.META_SHIFT_ON;
+                ic.sendKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_Z, 0, meta));
+                ic.sendKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_Z, 0, meta));
+            }
         }
 
         private static float averageX(MotionEvent event) {
-            int count = event.getPointerCount();
+            int n = event.getPointerCount();
             float sum = 0f;
-            for (int i = 0; i < count; i++) sum += event.getX(i);
-            return count > 0 ? sum / count : 0f;
+            for (int i = 0; i < n; i++) sum += event.getX(i);
+            return n > 0 ? sum / n : 0f;
         }
-
-        private void cancelSpaceLongPress() { handler.removeCallbacks(activateTrackpadRunnable); }
 
         private void exitTrackpadSession() {
             cancelSpaceLongPress();
             bufferingSpace = false;
             clearBufferedEvents();
-            if (trackpadActive) hideOverlay();
             trackpadActive = false;
-            selectingWithSecondFinger = false;
-            trackpadPointerId = MotionEvent.INVALID_POINTER_ID;
-            selectionPointerId = MotionEvent.INVALID_POINTER_ID;
-            smoothedVelocity = 0f;
-            accumX = 0f;
-            accumY = 0f;
+            selectingDualFinger = false;
+            primaryPointerId = MotionEvent.INVALID_POINTER_ID;
+            secondaryPointerId = MotionEvent.INVALID_POINTER_ID;
+            accumPrimaryX = 0f;
+            accumPrimaryY = 0f;
+            accumSecondaryX = 0f;
+            selStart = -1;
+            selEnd = -1;
+            textLen = -1;
+            if (!selectionLockedByDoubleTap) selectionAnchor = -1;
+            hideOverlay();
         }
 
         @Override public boolean dispatchKeyEvent(KeyEvent event) { return delegate.dispatchKeyEvent(event); }
@@ -621,15 +732,9 @@ public final class GboardTrackpadRuntime {
         @Override public boolean onMenuItemSelected(int featureId, MenuItem item) { return delegate.onMenuItemSelected(featureId, item); }
         @Override public void onWindowAttributesChanged(WindowManager.LayoutParams attrs) { delegate.onWindowAttributesChanged(attrs); }
         @Override public void onContentChanged() { delegate.onContentChanged(); }
-        @Override public void onWindowFocusChanged(boolean hasFocus) {
-            if (!hasFocus) exitTrackpadSession();
-            delegate.onWindowFocusChanged(hasFocus);
-        }
+        @Override public void onWindowFocusChanged(boolean hasFocus) { delegate.onWindowFocusChanged(hasFocus); }
         @Override public void onAttachedToWindow() { delegate.onAttachedToWindow(); }
-        @Override public void onDetachedFromWindow() {
-            exitTrackpadSession();
-            delegate.onDetachedFromWindow();
-        }
+        @Override public void onDetachedFromWindow() { exitTrackpadSession(); delegate.onDetachedFromWindow(); }
         @Override public void onPanelClosed(int featureId, Menu menu) { delegate.onPanelClosed(featureId, menu); }
         @Override public boolean onSearchRequested() { return delegate.onSearchRequested(); }
         @Override public boolean onSearchRequested(SearchEvent searchEvent) { return delegate.onSearchRequested(searchEvent); }
