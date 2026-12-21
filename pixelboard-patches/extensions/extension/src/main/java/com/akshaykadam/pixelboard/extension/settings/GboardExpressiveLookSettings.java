@@ -26,6 +26,7 @@ public final class GboardExpressiveLookSettings {
     public static final String PREF_KEY_KEY_BOUNCE_ENABLED = "expressive_key_bounce_enabled";
     public static final boolean DEFAULT_KEY_BOUNCE_ENABLED = false;
     public static final String PREF_KEY_INVERT_TOP_CORNERS = "invert_top_corners";
+    public static final boolean DEFAULT_INVERT_TOP_CORNERS = false;
 
     public static final String FLAG_TOP_ROUNDED_KEYBOARD = "top_rounded_keyboard";
     public static final String FLAG_ALWAYS_TOP_ROUNDED_KEYBOARD =
@@ -69,6 +70,12 @@ public final class GboardExpressiveLookSettings {
                 editor = preferences.edit();
             }
             editor.putBoolean(PREF_KEY_KEY_BOUNCE_ENABLED, DEFAULT_KEY_BOUNCE_ENABLED);
+        }
+        if (!preferences.contains(PREF_KEY_INVERT_TOP_CORNERS)) {
+            if (editor == null) {
+                editor = preferences.edit();
+            }
+            editor.putBoolean(PREF_KEY_INVERT_TOP_CORNERS, DEFAULT_INVERT_TOP_CORNERS);
         }
         if (editor != null) {
             editor.apply();

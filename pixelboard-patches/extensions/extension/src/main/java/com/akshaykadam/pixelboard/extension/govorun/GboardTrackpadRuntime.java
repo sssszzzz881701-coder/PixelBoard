@@ -38,10 +38,10 @@ import java.util.List;
 import java.util.WeakHashMap;
 
 /**
- * Reiko v1.5.2 Trackpad Runtime:
+ * Reiko v1.5.4 Trackpad Runtime:
  * - Strictly scoped spacebar hit-zone so Globe / Comma / Period never trigger trackpad.
  * - Fast, non-linear Apple-style velocity acceleration curve with horizontal line hysteresis.
- * - Crisp per-step ticking haptics (SEGMENT_FREQUENT_TICK on API 34+, CLOCK_TICK fallback) throttled >= 50 ms.
+ * - Crisp per-step ticking haptics (SEGMENT_FREQUENT_TICK on API 34+, CLOCK_TICK fallback) throttled >= 38 ms.
  * - True dual-finger independent selection: left finger moves selectionStart, right finger moves selectionEnd.
  * - Bounded ColorOS 17-safe overlay (<= 55% screen height, never blacks out the whole screen).
  * - 3-finger Undo/Redo disabled by default to avoid ColorOS/typing conflicts.
@@ -56,15 +56,16 @@ public final class GboardTrackpadRuntime {
     private static final float SPACE_MIN_REL_Y = 0.85f;
     private static final float SPACE_MAX_REL_Y = 0.985f;
 
-    private static final long ACTIVATE_HOLD_MS = 230L;
-    private static final float SWIPE_ACTIVATE_X_DP = 10f;
-    private static final float CANCEL_UP_SLOP_DP = 14f;
+    private static final long ACTIVATE_HOLD_MS = 260L;
+    private static final float SWIPE_ACTIVATE_X_DP = 16f;
+    private static final float CANCEL_UP_SLOP_DP = 24f;
+    private static final long RAPID_TYPING_COOLDOWN_MS = 120L;
 
     // Fast, crisp Apple-inspired cursor stepping & velocity curve
     private static final float STEP_X_DP = 7.5f;
     private static final float STEP_Y_DP = 24.0f;
     private static final float MIN_MOVE_DP = 0.35f;
-    private static final long HAPTIC_MIN_INTERVAL_MS = 52L;
+    private static final long HAPTIC_MIN_INTERVAL_MS = 38L;
 
     private static final WeakHashMap<Window, TrackpadWindowCallback> HOOKED_WINDOWS =
             new WeakHashMap<Window, TrackpadWindowCallback>();
@@ -130,6 +131,7 @@ public final class GboardTrackpadRuntime {
         private long lastMoveTimeMs;
         private long lastHapticMs;
         private long lastTwoFingerDownMs;
+        private long lastNonSpaceKeyUpMs;
 
         // Selection range state for dual-edge tracking
         private int selStart = -1;
@@ -176,7 +178,11 @@ public final class GboardTrackpadRuntime {
             View decor = w.peekDecorView();
             if (decor != null) {
                 showOverlay(ime, decor);
-                decor.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                int enterHaptic = Build.VERSION.SDK_INT >= 30
+                        ? HapticFeedbackConstants.GESTURE_START
+                        : HapticFeedbackConstants.KEYBOARD_TAP;
+                decor.performHapticFeedback(enterHaptic);
+                lastHapticMs = SystemClock.uptimeMillis();
             }
         }
 
@@ -236,6 +242,9 @@ public final class GboardTrackpadRuntime {
                     }
                 }
             }
+            boolean isDarkNow = (ime.getResources().getConfiguration().uiMode
+                    & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+            overlayView.setBackgroundColor(isDarkNow ? Color.parseColor("#E61B1B1F") : Color.parseColor("#E6ECEEF2"));
             overlayView.animate().cancel();
             overlayView.setVisibility(View.VISIBLE);
             overlayView.bringToFront();
@@ -256,8 +265,9 @@ public final class GboardTrackpadRuntime {
                 best.getLocationInWindow(bestLoc);
                 int w = Math.max(1, Math.min(best.getWidth(), decorW));
                 int rawH = best.getHeight();
-                int h = Math.max(1, Math.min(Math.round(rawH * 0.87f), maxAllowedH));
-                int left = Math.max(0, bestLoc[0] - decorLoc[0]);
+                int h = Math.max(1, Math.min(rawH, maxAllowedH));
+                int rawLeft = bestLoc[0] - decorLoc[0];
+                int left = Math.max(0, Math.min(rawLeft, Math.max(0, decorW - w)));
                 int bottom = Math.max(0, (decorLoc[1] + decorH) - (bestLoc[1] + rawH));
                 return new int[] { w, h, bottom, left };
             }
@@ -310,8 +320,6 @@ public final class GboardTrackpadRuntime {
         private boolean isInsideSpacebar(View decor, float x, float y) {
             if (decor == null || decor.getWidth() <= 0 || decor.getHeight() <= 0) return false;
             int[] bounds = resolveKeyboardOverlayBounds(decor);
-            int[] decorLoc = new int[2];
-            decor.getLocationInWindow(decorLoc);
             int kbLeft = bounds[3];
             int kbBottom = decor.getHeight() - bounds[2];
             int kbHeight = bounds[1];
@@ -323,9 +331,7 @@ public final class GboardTrackpadRuntime {
             float relY = (y - kbTop) / kbHeight;
             // Strictly the bottom spacebar row inside the resolved keyboard container (never Globe/Comma/Period)
             return relX >= SPACE_MIN_REL_X && relX <= SPACE_MAX_REL_X
-                    && relY >= 0.72f && relY <= 1.02f
-                    && (y / decor.getHeight()) >= SPACE_MIN_REL_Y
-                    && (y / decor.getHeight()) <= SPACE_MAX_REL_Y;
+                    && relY >= 0.72f && relY <= 1.00f;
         }
 
         private void bufferEvent(MotionEvent event) { bufferedEvents.add(MotionEvent.obtain(event)); }
@@ -338,12 +344,14 @@ public final class GboardTrackpadRuntime {
         private void flushBufferedEvents() {
             handler.removeCallbacks(activateTrackpadRunnable);
             bufferingSpace = false;
-            for (int i = 0; i < bufferedEvents.size(); i++) {
-                MotionEvent e = bufferedEvents.get(i);
-                delegate.dispatchTouchEvent(e);
-                e.recycle();
+            try {
+                for (int i = 0; i < bufferedEvents.size(); i++) {
+                    MotionEvent e = bufferedEvents.get(i);
+                    delegate.dispatchTouchEvent(e);
+                }
+            } finally {
+                clearBufferedEvents();
             }
-            bufferedEvents.clear();
         }
 
         @Override
@@ -409,18 +417,28 @@ public final class GboardTrackpadRuntime {
                     }
                 } else if (bufferingSpace) {
                     if (action == MotionEvent.ACTION_MOVE) {
-                        float dx = event.getX() - downX;
-                        float dy = event.getY() - downY;
-                        if (Math.abs(dx) >= SWIPE_ACTIVATE_X_DP * density && Math.abs(dx) >= Math.abs(dy) * 1.1f) {
+                        int pIdx = event.findPointerIndex(primaryPointerId);
+                        if (pIdx < 0) return true;
+                        float curX = event.getX(pIdx);
+                        float curY = event.getY(pIdx);
+                        float dx = curX - downX;
+                        float dy = curY - downY;
+                        long sinceLastKey = SystemClock.uptimeMillis() - lastNonSpaceKeyUpMs;
+                        if (sinceLastKey >= RAPID_TYPING_COOLDOWN_MS
+                                && Math.abs(dx) >= SWIPE_ACTIVATE_X_DP * density
+                                && Math.abs(dx) >= Math.abs(dy) * 1.15f
+                                && (event.getEventTime() - event.getDownTime()) >= 75L) {
                             handler.removeCallbacks(activateTrackpadRunnable);
-                            lastPrimaryX = event.getX();
-                            lastPrimaryY = event.getY();
+                            lastPrimaryX = curX;
+                            lastPrimaryY = curY;
                             activateTrackpad(ime, w);
                             return true;
                         }
-                        if (dy < -CANCEL_UP_SLOP_DP * density) {
-                            bufferEvent(event);
-                            flushBufferedEvents();
+                        // Never leak upward swipe-move back to host app (prevents Gemini chat from collapsing keyboard)
+                        if (Math.abs(dy) > CANCEL_UP_SLOP_DP * density && Math.abs(dy) > Math.abs(dx) * 1.25f) {
+                            handler.removeCallbacks(activateTrackpadRunnable);
+                            clearBufferedEvents();
+                            bufferingSpace = false;
                             return true;
                         }
                         bufferEvent(event);
@@ -430,10 +448,10 @@ public final class GboardTrackpadRuntime {
                         flushBufferedEvents();
                         return true;
                     } else if (action == MotionEvent.ACTION_POINTER_DOWN) {
+                        // Fast roll-typing: never hijack a space->letter chord into trackpad mode.
                         handler.removeCallbacks(activateTrackpadRunnable);
-                        activateTrackpad(ime, w);
-                        handleTrackpadEvent(ime, w, event, density);
-                        return true;
+                        flushBufferedEvents();
+                        return delegate.dispatchTouchEvent(event);
                     }
                 } else if (trackpadActive) {
                     handleTrackpadEvent(ime, w, event, density);
@@ -444,6 +462,9 @@ public final class GboardTrackpadRuntime {
                 }
             }
 
+            if (action == MotionEvent.ACTION_UP && !trackpadActive && !bufferingSpace) {
+                lastNonSpaceKeyUpMs = SystemClock.uptimeMillis();
+            }
             return delegate.dispatchTouchEvent(event);
         }
 
@@ -468,18 +489,11 @@ public final class GboardTrackpadRuntime {
                 int newIdx = event.getActionIndex();
                 int newId = event.getPointerId(newIdx);
                 if (secondaryPointerId == MotionEvent.INVALID_POINTER_ID && newId != primaryPointerId) {
-                    long now = SystemClock.uptimeMillis();
-                    if (now - lastTwoFingerDownMs <= 320L) {
-                        selectionLockedByDoubleTap = !selectionLockedByDoubleTap;
-                        performTickHaptic(w);
-                        Toast.makeText(ime.getApplicationContext(),
-                                selectionLockedByDoubleTap ? "Выделение: ВКЛ" : "Выделение: ВЫКЛ",
-                                Toast.LENGTH_SHORT).show();
-                    }
-                    lastTwoFingerDownMs = now;
                     secondaryPointerId = newId;
                     lastSecondaryX = event.getX(newIdx);
                     lastSecondaryY = event.getY(newIdx);
+                    accumPrimaryX = 0f;
+                    accumPrimaryY = 0f;
                     accumSecondaryX = 0f;
                     selectingDualFinger = true;
                     syncSelectionFromEditor(ic);
@@ -500,6 +514,9 @@ public final class GboardTrackpadRuntime {
                     primaryPointerId = secondaryPointerId;
                     secondaryPointerId = MotionEvent.INVALID_POINTER_ID;
                     selectingDualFinger = false;
+                    accumPrimaryX = 0f;
+                    accumPrimaryY = 0f;
+                    accumSecondaryX = 0f;
                     int idx = event.findPointerIndex(primaryPointerId);
                     if (idx >= 0) { lastPrimaryX = event.getX(idx); lastPrimaryY = event.getY(idx); }
                 }
@@ -528,10 +545,19 @@ public final class GboardTrackpadRuntime {
                     lastSecondaryY = event.getY(sIdx);
 
                     boolean primaryIsLeft = px <= sx;
-                    float vP = (Math.abs(pdx) / density) / dt;
-                    float vS = (Math.abs(sdx) / density) / dt;
-                    accumPrimaryX += pdx * computeGain(vP);
-                    accumSecondaryX += sdx * computeGain(vS);
+                    float pdxDp = Math.abs(pdx) / density;
+                    float sdxDp = Math.abs(sdx) / density;
+                    if (pdx * accumPrimaryX < 0f) accumPrimaryX = 0f;
+                    if (sdx * accumSecondaryX < 0f) accumSecondaryX = 0f;
+                    if (pdxDp >= MIN_MOVE_DP) {
+                        float vP = pdxDp / dt;
+                        smoothedVelocity = smoothedVelocity * 0.50f + vP * 0.50f;
+                        accumPrimaryX += pdx * computeGain(smoothedVelocity);
+                    }
+                    if (sdxDp >= MIN_MOVE_DP) {
+                        float vS = sdxDp / dt;
+                        accumSecondaryX += sdx * computeGain(vS);
+                    }
 
                     int stepsP = (int) (accumPrimaryX / stepX);
                     int stepsS = (int) (accumSecondaryX / stepX);
@@ -587,6 +613,7 @@ public final class GboardTrackpadRuntime {
             float gain = computeGain(smoothedVelocity);
 
             if (dx * accumPrimaryX < 0f) accumPrimaryX = 0f;
+            if (dy * accumPrimaryY < 0f) accumPrimaryY = 0f;
             // Strong axis hysteresis: prevent accidental vertical line jumps during horizontal scrubbing
             float verticalScale = Math.abs(dx) > Math.abs(dy) * 1.8f ? 0.15f : 1.0f;
             accumPrimaryX += dx * gain;
@@ -606,7 +633,9 @@ public final class GboardTrackpadRuntime {
             }
             EditorInfo ei = ime.getCurrentInputEditorInfo();
             boolean isMultiLine = ei != null && (ei.inputType & InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0;
-            if (isMultiLine && Math.abs(accumPrimaryY) >= stepY) {
+            if (!isMultiLine) {
+                accumPrimaryY = 0f;
+            } else if (Math.abs(accumPrimaryY) >= stepY) {
                 while (Math.abs(accumPrimaryY) >= stepY) {
                     int key = accumPrimaryY > 0 ? KeyEvent.KEYCODE_DPAD_DOWN : KeyEvent.KEYCODE_DPAD_UP;
                     sendDpadKey(ic, key, shift);
@@ -716,7 +745,10 @@ public final class GboardTrackpadRuntime {
             selStart = -1;
             selEnd = -1;
             textLen = -1;
-            if (!selectionLockedByDoubleTap) selectionAnchor = -1;
+            selectionLockedByDoubleTap = false;
+            selectionAnchor = -1;
+            lastTwoFingerDownMs = 0L;
+            smoothedVelocity = 0f;
             hideOverlay();
         }
 
@@ -732,9 +764,9 @@ public final class GboardTrackpadRuntime {
         @Override public boolean onMenuItemSelected(int featureId, MenuItem item) { return delegate.onMenuItemSelected(featureId, item); }
         @Override public void onWindowAttributesChanged(WindowManager.LayoutParams attrs) { delegate.onWindowAttributesChanged(attrs); }
         @Override public void onContentChanged() { delegate.onContentChanged(); }
-        @Override public void onWindowFocusChanged(boolean hasFocus) { delegate.onWindowFocusChanged(hasFocus); }
+        @Override public void onWindowFocusChanged(boolean hasFocus) { if (!hasFocus) exitTrackpadSession(); delegate.onWindowFocusChanged(hasFocus); }
         @Override public void onAttachedToWindow() { delegate.onAttachedToWindow(); }
-        @Override public void onDetachedFromWindow() { exitTrackpadSession(); delegate.onDetachedFromWindow(); }
+        @Override public void onDetachedFromWindow() { exitTrackpadSession(); overlayView = null; delegate.onDetachedFromWindow(); }
         @Override public void onPanelClosed(int featureId, Menu menu) { delegate.onPanelClosed(featureId, menu); }
         @Override public boolean onSearchRequested() { return delegate.onSearchRequested(); }
         @Override public boolean onSearchRequested(SearchEvent searchEvent) { return delegate.onSearchRequested(searchEvent); }

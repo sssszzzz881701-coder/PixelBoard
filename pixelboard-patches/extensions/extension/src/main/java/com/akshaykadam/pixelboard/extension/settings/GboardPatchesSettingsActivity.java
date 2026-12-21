@@ -238,8 +238,9 @@ public final class GboardPatchesSettingsActivity extends Activity
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        boolean useLegacyThemeResources = !"18.8.3.1022711984-release-arm64-v8a"
-                .equals(targetPackageVersionName(getPackageName()));
+        String targetVer = targetPackageVersionName(getPackageName());
+        boolean useLegacyThemeResources = targetVer != null
+                && !"18.8.3.1022711984-release-arm64-v8a".equals(targetVer);
         setTheme(resolveActivityTheme(useLegacyThemeResources));
         try {
             int dynamicAttr = getResources().getIdentifier("dynamicColorThemeOverlay", "attr", getPackageName());
@@ -1622,7 +1623,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                         WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS);
             }
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && Build.VERSION.SDK_INT < 35) {
             window.setStatusBarColor(palette.windowBackground);
             window.setNavigationBarColor(palette.windowBackground);
         }
@@ -1756,7 +1757,7 @@ public final class GboardPatchesSettingsActivity extends Activity
             }
         } catch (Throwable ignored) {
         }
-        return "1.5.2";
+        return "1.5.4";
     }
 
     private View buildToolbar() {
@@ -3134,10 +3135,10 @@ public final class GboardPatchesSettingsActivity extends Activity
             }
         }
         if (voicePrefs != null) {
-            if (!voicePrefs.getBoolean("pref_defaults_migrated_v4", false)) {
+            if (!voicePrefs.getBoolean("pref_defaults_migrated_v5_reiko", false)) {
                 voicePrefs.edit()
-                        .putBoolean(GboardAdvancedVoiceSettings.PREF_KEY_ENABLED, true)
-                        .putBoolean("pref_defaults_migrated_v4", true)
+                        .putBoolean(GboardAdvancedVoiceSettings.PREF_KEY_ENABLED, false)
+                        .putBoolean("pref_defaults_migrated_v5_reiko", true)
                         .apply();
             }
         }
@@ -3156,8 +3157,6 @@ public final class GboardPatchesSettingsActivity extends Activity
         boolean ramblerEnabled = GboardRamblerSettings.isRamblerEnabled(context);
         boolean expressiveLookEnabled = patchesPrefs == null
                 || GboardExpressiveLookSettings.readEnabled(patchesPrefs);
-        boolean keyBounceEnabled = patchesPrefs == null
-                || GboardExpressiveLookSettings.readKeyBounceEnabled(patchesPrefs);
         boolean frequentEmojisEnabled = patchesPrefs != null
                 && GboardEmojiSettings.readFrequentEmojisEnabled(patchesPrefs);
 
@@ -3228,8 +3227,8 @@ public final class GboardPatchesSettingsActivity extends Activity
                 }));
 
         uiRows.add(new GboardPatchesSettingsContract.ToggleRow(
-                text(R.string.gboard_patches_invert_top_corners_title),
-                text(R.string.gboard_patches_invert_top_corners_summary),
+                "Инвертировать верхние углы",
+                "Выключено по умолчанию (на Gboard 18.8.3 вызывает вогнутый скос наружу и зазор сверху, #330).", 
                 expressiveLookEnabled && patchesPrefs != null,
                 patchesPrefs != null && patchesPrefs.getBoolean(
                         GboardExpressiveLookSettings.PREF_KEY_INVERT_TOP_CORNERS, false),
@@ -3267,7 +3266,7 @@ public final class GboardPatchesSettingsActivity extends Activity
         govorunRows.add(new GboardPatchesSettingsContract.ToggleRow(
                 "Говорун (офлайн)",
                 govorunInstalled
-                        ? "Добавляет кнопку микрофона Говоруна. Rambler и стандартный ввод остаются доступны рядом."
+                        ? "Добавляет кнопку микрофона Говоруна (офлайн, AIDL v1). Rambler оставлен только для AI Writing Tools."
                         : "Приложение Говорун (com.govorun.lite) не установлено на этом устройстве.",
                 govorunInstalled,
                 govorunEnabled && govorunInstalled,
@@ -3278,15 +3277,35 @@ public final class GboardPatchesSettingsActivity extends Activity
                     }
                     renderCurrentScreenSafely();
                 }));
+        String activeVoiceEngine = GboardVoiceSelectorSettings.getActiveEngine(context);
+        String activeVoiceLabel = GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(activeVoiceEngine)
+                ? "Говорун (офлайн, AIDL v1)"
+                : GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(activeVoiceEngine)
+                        ? "GigaAM-v4 (локально, в разработке)"
+                        : "Стандартный (системный)";
+        govorunRows.add(new GboardPatchesSettingsContract.ActionRow(
+                "Активный движок голоса: " + activeVoiceLabel,
+                "Нажми для переключения: Говорун ↔ GigaAM-v4 ↔ Стандартный. Rambler оставлен только для AI Writing Tools.",
+                true,
+                () -> {
+                    String current = GboardVoiceSelectorSettings.getActiveEngine(context);
+                    String next = GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(current)
+                            ? GboardVoiceSelectorSettings.ENGINE_GIGAAM
+                            : GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(current)
+                                    ? GboardVoiceSelectorSettings.ENGINE_STANDARD
+                                    : GboardVoiceSelectorSettings.ENGINE_GOVORUN;
+                    GboardVoiceSelectorSettings.setActiveEngine(context, next);
+                    renderCurrentScreenSafely();
+                }));
         govorunRows.add(new GboardPatchesSettingsContract.ActionRow(
                 "Разрешить доступ в Говоруне",
-                "Проверить доступ к Recognition API и запросить разрешение в com.govorun.lite.",
+                "Проверить Recognition API (коды 1–9). При смене подписи APK доступ сбрасывается — нужен постоянный ключ.",
                 govorunInstalled,
                 () -> GboardGovorunRuntime.requestAuthorizationFromSettings(
                         context, this::renderCurrentScreenSafely)));
         govorunRows.add(new GboardPatchesSettingsContract.ToggleRow(
                 "Тихий трекпад",
-                "Удержание пробела скрывает буквы и включает плавное движение курсора во все стороны и выделение вторым пальцем.",
+                "Трекпад только на пробеле (260 ms / 16 dp) без перехвата букв, со сбросом выделения и мягким откликом.",
                 true,
                 GboardTrackpadRuntime.isSmoothTrackpadEnabled(context),
                 value -> {
@@ -3304,7 +3323,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                 }));
         uiRows.add(new GboardPatchesSettingsContract.ToggleRow(
                 "Закрывать буфер обмена после вставки",
-                "Автоматически возвращаться к клавишам сразу после нажатия на карточку в буфере.",
+                "(В разработке) Автоматически возвращаться к клавишам сразу после вставки из буфера.",
                 true,
                 GboardExpressiveLookRuntime.isClipboardAutoCloseEnabled(context),
                 value -> {
@@ -4142,7 +4161,7 @@ public final class GboardPatchesSettingsActivity extends Activity
         TextView titleView = new TextView(this);
         String displayTitle = section.getTitle();
         if (displayTitle == null || displayTitle.isEmpty()) {
-            displayTitle = "Рэйко v1.5.2";
+            displayTitle = "Рэйко v1.5.4";
         }
         titleView.setText(displayTitle);
         titleView.setTextColor(palette.textPrimary);

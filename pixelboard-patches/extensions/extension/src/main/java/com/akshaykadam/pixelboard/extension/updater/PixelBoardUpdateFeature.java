@@ -328,7 +328,7 @@ public final class PixelBoardUpdateFeature implements GboardPatchesSettingsContr
                 GboardSettingsText.get(context, R.string.gboard_patches_update_info_installed_version),
                 "v" + installedVersion,
                 true));
-        String baseGboardVer = "v18.6.3 (релиз)";
+        String baseGboardVer = "v18.8.3 (релиз)";
         if (context != null) {
             try {
                 PackageInfo pi = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
@@ -344,7 +344,7 @@ public final class PixelBoardUpdateFeature implements GboardPatchesSettingsContr
                 true));
         infoRows.add(new GboardPatchesSettingsContract.DetailRow(
                 GboardSettingsText.get(context, R.string.gboard_patches_update_info_package_name),
-                context != null ? context.getPackageName() : "com.akshaykadam.pixelboard",
+                context != null ? context.getPackageName() : "com.rpixlboard.keyboard",
                 true));
         infoRows.add(new GboardPatchesSettingsContract.DetailRow(
                 GboardSettingsText.get(context, R.string.gboard_patches_update_info_author),
@@ -387,7 +387,7 @@ public final class PixelBoardUpdateFeature implements GboardPatchesSettingsContr
             } catch (PackageManager.NameNotFoundException ignored) {
             }
         }
-        return "1.5.1";
+        return "1.5.4";
     }
 
     public static String formatRelativeTime(long timestamp) {
@@ -433,10 +433,10 @@ public final class PixelBoardUpdateFeature implements GboardPatchesSettingsContr
     }
 
     private static String getDefaultChangelog() {
-        return "* **Буфер обмена до 100 записей**: хранение незакреплённых элементов 24 часа по умолчанию с выбором срока (1 ч, 24 ч, 7 д, 30 д, никогда).\n"
-                + "* **Новое имя «Рэйко» и иконка**: буква Р с иероглифом 声 и тёмное пыльно-розовое меню настроек.\n"
-                + "* **Тихий трекпад**: чистый режим курсора строго в границах клавиатуры.\n"
-                + "* **Полная локализация на русский**: настройки, уведомления и окно обновлений без лишних ссылок.\n"
-                + "* **Стабильность ввода**: ровная высота клавиатуры при переключении RU ↔ EN и кэш Gradle для быстрой сборки.";
+        return "* **Тихий трекпад (исправлен)**: свайп вверх больше не скрывает клавиатуру в Gemini, убран скрытый тоггл 320 мс, добавлен cooldown 120 мс при быстром наборе.\n"
+                + "* **Выделение двумя пальцами**: сброс аккумуляторов при перехвате пальцев, deadzone и обнуление состояния при потере фокуса.\n"
+                + "* **Границы и оверлей**: убрана обрезка 0.87f, исправлено выравнивание плавающей клавиатуры и сброс темы при переключении.\n"
+                + "* **Совместимость с Gboard 18.8.3**: выключен конфликтующий Signature Bypass, invert_top_corners выключен по умолчанию (#330).\n"
+                + "* **Производительность и CI**: убран покадровый applyClipboardPolish() на 120 Гц, жёсткая проверка подписи в GitHub Actions.";
     }
 }

@@ -157,7 +157,7 @@ public final class GboardExpressiveLookRuntime {
                 hideTopDivider(emojiRow.get());
                 spaceToolbar(holder, menu, mic);
                 scaleToolbarIcons(holder, menu, mic);
-                applyClipboardPolish(holder);
+                // Removed per-frame applyClipboardPolish(holder) to prevent 120 Hz overdraw/jank.
             } catch (Throwable throwable) {
                 Log.w(TAG, "[expressive] pre-draw failed", throwable);
             }

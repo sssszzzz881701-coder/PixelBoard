@@ -3,9 +3,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Release tag (e.g. v1.5.2-reiko-261221-0825)"
+        description: "Release tag (e.g. v1.5.3-reiko-261221-1427)"
         required: true
-        default: "v1.5.2-reiko-261221-0825"
+        default: "v1.5.3-reiko-261221-1427"
 permissions:
   contents: write
   packages: read
@@ -88,6 +88,9 @@ jobs:
               --keystore-entry-alias="${KEYSTORE_ALIAS:-reiko}"
               --keystore-entry-password="${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
             )
+          else
+            echo "::error::Missing PIXELBOARD_KEYSTORE_BASE64 or PIXELBOARD_KEYSTORE_PASSWORD — refusing to build with a throwaway key."
+            exit 1
           fi
           java -Dpixelboard.includeUpdater=true -jar tools/patcher.jar patch --patches="$MPP_FILE" --options-file=options.json --striplibs=arm64-v8a "${SIGN_ARGS[@]}" --out=work/Reiko.apk --result-file=work/patching-result.json work/gboard-merged.apk
           ls -lh work/Reiko.apk
