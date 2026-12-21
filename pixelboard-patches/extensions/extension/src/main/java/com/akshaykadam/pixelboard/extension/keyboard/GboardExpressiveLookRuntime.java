@@ -274,6 +274,12 @@ public final class GboardExpressiveLookRuntime {
      * the key bounce animation setting is enabled.
      */
     public static void onSoftKeyPressed(View key, boolean pressed) {
+        if (true) {
+            if (key != null && !pressed) {
+                keyPressStates.remove(key);
+            }
+            return;
+        }
         try {
             if (key == null || !key.isAttachedToWindow() || key.getVisibility() != View.VISIBLE) {
                 if (key != null && !pressed) {
@@ -335,6 +341,9 @@ public final class GboardExpressiveLookRuntime {
      * about to appear, adding a crisp bottom-anchored spring pop-in when key bounce is enabled.
      */
     public static void onPopupView(View popup) {
+        if (true) {
+            return;
+        }
         try {
             if (popup == null
                     || !GboardExpressiveLookSettings.isEnabled(popup.getContext())
@@ -424,6 +433,9 @@ public final class GboardExpressiveLookRuntime {
     // ---- Keyboard / panel entrance guards -----------------------------------
 
     private static void animateKeyboardEntranceIfNew(View view) {
+        if (true) {
+            return;
+        }
         if (!view.isAttachedToWindow() || view.getVisibility() != View.VISIBLE
                 || view.getWidth() == 0 || view.getHeight() == 0) {
             return;
@@ -684,7 +696,7 @@ public final class GboardExpressiveLookRuntime {
                     int previousHeight = childParams.height;
                     childParams.height = wantedHeight;
                     headerView.setLayoutParams(childParams);
-                    if (animateTopShift && previousHeight > 0
+                    if (false && animateTopShift && previousHeight > 0
                             && M3ExpressiveMotion.shouldAnimate(headerView.getContext())) {
                         int delta = wantedHeight - previousHeight;
                         headerView.animate().cancel();

@@ -16,6 +16,10 @@ import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ComponentName;
 import android.content.Context;
+import com.akshaykadam.pixelboard.extension.govorun.GboardGovorunAccessPointRuntime;
+import com.akshaykadam.pixelboard.extension.govorun.GboardGovorunRuntime;
+import com.akshaykadam.pixelboard.extension.govorun.GboardGovorunSettings;
+import com.akshaykadam.pixelboard.extension.govorun.GboardTrackpadRuntime;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
@@ -124,7 +128,7 @@ public final class GboardPatchesSettingsActivity extends Activity
     private static final String GBOARD_PACKAGE_STABLE =
             "com.google.android.inputmethod.latin";
     private static final String GBOARD_PACKAGE_REVERSED_DEV =
-            "com.akshaykadam.pixelboard";
+            "com.rpixlboard.keyboard";
     private static final String LIVE_TRANSCRIBE_PACKAGE_NAME =
             "com.google.audio.hearing.visualization.accessibility.scribe";
     private static final String SPEECH_SERVICES_PACKAGE_NAME =
@@ -3224,17 +3228,6 @@ public final class GboardPatchesSettingsActivity extends Activity
                 }));
 
         uiRows.add(new GboardPatchesSettingsContract.ToggleRow(
-                GboardSettingsText.get(context, R.string.gboard_patches_key_bounce_title),
-                GboardSettingsText.get(context, R.string.gboard_patches_key_bounce_summary),
-                expressiveLookEnabled,
-                keyBounceEnabled,
-                value -> {
-                    if (GboardExpressiveLookSettings.writeKeyBounceEnabled(patchesPrefs, value)) {
-                        renderCurrentScreenSafely();
-                    }
-                }));
-
-        uiRows.add(new GboardPatchesSettingsContract.ToggleRow(
                 text(R.string.gboard_patches_invert_top_corners_title),
                 text(R.string.gboard_patches_invert_top_corners_summary),
                 expressiveLookEnabled && patchesPrefs != null,
@@ -3267,6 +3260,52 @@ public final class GboardPatchesSettingsActivity extends Activity
         sections.add(new GboardPatchesSettingsContract.Section(
                 GboardSettingsText.get(context, R.string.gboard_patches_section_rambler_voice),
                 ramblerRows));
+        boolean govorunInstalled = GboardGovorunSettings.isGovorunInstalled(context);
+        boolean govorunEnabled = GboardGovorunSettings.isEnabled(context);
+        List<GboardPatchesSettingsContract.Row> govorunRows =
+                new ArrayList<GboardPatchesSettingsContract.Row>();
+        govorunRows.add(new GboardPatchesSettingsContract.ToggleRow(
+                "Говорун (офлайн)",
+                govorunInstalled
+                        ? "Добавляет кнопку микрофона Говоруна. Rambler и стандартный ввод остаются доступны рядом."
+                        : "Приложение Говорун (com.govorun.lite) не установлено на этом устройстве.",
+                govorunInstalled,
+                govorunEnabled && govorunInstalled,
+                value -> {
+                    GboardGovorunSettings.writeEnabled(context, value);
+                    if (value) {
+                        GboardGovorunAccessPointRuntime.syncAccessPoint(context, false);
+                    }
+                    renderCurrentScreenSafely();
+                }));
+        govorunRows.add(new GboardPatchesSettingsContract.ActionRow(
+                "Разрешить доступ в Говоруне",
+                "Проверить доступ к Recognition API и запросить разрешение в com.govorun.lite.",
+                govorunInstalled,
+                () -> GboardGovorunRuntime.requestAuthorizationFromSettings(
+                        context, this::renderCurrentScreenSafely)));
+        govorunRows.add(new GboardPatchesSettingsContract.ToggleRow(
+                "Плавный 2D-трекпад (как на iPhone)",
+                "Удержание пробела скрывает буквы и включает плавное движение курсора во все стороны и выделение вторым пальцем.",
+                true,
+                GboardTrackpadRuntime.isSmoothTrackpadEnabled(context),
+                value -> {
+                    GboardTrackpadRuntime.setSmoothTrackpadEnabled(context, value);
+                    renderCurrentScreenSafely();
+                }));
+        govorunRows.add(new GboardPatchesSettingsContract.ToggleRow(
+                "Свайп 3 пальцами: Отмена / Повтор",
+                "Влево — Undo (Ctrl+Z), вправо — Redo (Ctrl+Shift+Z).",
+                true,
+                GboardTrackpadRuntime.isThreeFingerUndoEnabled(context),
+                value -> {
+                    GboardTrackpadRuntime.setThreeFingerUndoEnabled(context, value);
+                    renderCurrentScreenSafely();
+                }));
+
+        sections.add(new GboardPatchesSettingsContract.Section(
+                "Говорун и трекпад",
+                govorunRows));
         sections.add(new GboardPatchesSettingsContract.Section(
                 GboardSettingsText.get(context, R.string.gboard_patches_section_ui_keyboard),
                 uiRows));

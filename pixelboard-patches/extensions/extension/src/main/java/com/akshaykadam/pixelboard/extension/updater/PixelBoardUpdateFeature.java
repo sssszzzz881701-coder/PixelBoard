@@ -370,6 +370,9 @@ public final class PixelBoardUpdateFeature implements GboardPatchesSettingsContr
 
     public static String resolveInstalledVersion(Context context) {
         try {
+            if (BuildConfig.BUILD_TAG != null && !BuildConfig.BUILD_TAG.trim().isEmpty()) {
+                return ReleaseInfo.cleanVersion(BuildConfig.BUILD_TAG);
+            }
             if (BuildConfig.PATCH_VERSION != null && !BuildConfig.PATCH_VERSION.trim().isEmpty()) {
                 return BuildConfig.PATCH_VERSION.trim();
             }

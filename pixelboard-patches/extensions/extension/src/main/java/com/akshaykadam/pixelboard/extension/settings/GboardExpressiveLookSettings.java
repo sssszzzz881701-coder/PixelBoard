@@ -24,7 +24,7 @@ public final class GboardExpressiveLookSettings {
     public static final String PREF_KEY_ENABLED = "expressive_look_enabled";
     public static final boolean DEFAULT_ENABLED = true;
     public static final String PREF_KEY_KEY_BOUNCE_ENABLED = "expressive_key_bounce_enabled";
-    public static final boolean DEFAULT_KEY_BOUNCE_ENABLED = true;
+    public static final boolean DEFAULT_KEY_BOUNCE_ENABLED = false;
     public static final String PREF_KEY_INVERT_TOP_CORNERS = "invert_top_corners";
 
     public static final String FLAG_TOP_ROUNDED_KEYBOARD = "top_rounded_keyboard";
@@ -53,10 +53,7 @@ public final class GboardExpressiveLookSettings {
     }
 
     public static boolean readKeyBounceEnabled(SharedPreferences preferences) {
-        if (preferences == null) {
-            return DEFAULT_KEY_BOUNCE_ENABLED;
-        }
-        return preferences.getBoolean(PREF_KEY_KEY_BOUNCE_ENABLED, DEFAULT_KEY_BOUNCE_ENABLED);
+        return false;
     }
 
     public static void ensureDefaults(SharedPreferences preferences) {
@@ -100,23 +97,7 @@ public final class GboardExpressiveLookSettings {
     }
 
     public static boolean isKeyBounceEnabled(Context context) {
-        Boolean cached = cachedKeyBounceEnabled;
-        if (cached != null) {
-            return cached.booleanValue();
-        }
-        if (context == null) {
-            return DEFAULT_KEY_BOUNCE_ENABLED;
-        }
-        try {
-            SharedPreferences prefs = preferences(context);
-            boolean enabled = readKeyBounceEnabled(prefs);
-            if (prefs != null) {
-                cachedKeyBounceEnabled = Boolean.valueOf(enabled);
-            }
-            return enabled;
-        } catch (Throwable throwable) {
-            return DEFAULT_KEY_BOUNCE_ENABLED;
-        }
+        return false;
     }
 
     public static void invalidateCache() {

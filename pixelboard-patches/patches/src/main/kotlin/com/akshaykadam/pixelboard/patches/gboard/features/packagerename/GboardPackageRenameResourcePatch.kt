@@ -656,6 +656,6 @@ private data class SettingsIdentity(
 )
 
 private const val DOUBLE_PREFIX =
-    "com.akshaykadam.com.akshaykadam.pixelboard"
+    "com.rpixlboard.com.rpixlboard.keyboard"
 
 private const val REQUIRED_SPLITS_METADATA = "com.android.vending.splits.required"

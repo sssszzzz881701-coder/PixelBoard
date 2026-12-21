@@ -79,7 +79,9 @@ android {
             "PATCH_REPOSITORY_URL",
             "\"https://github.com/Akshayykadam/PixelBoard\""
         )
+        val buildTag = (project.findProperty("buildTag") as String?)?.trim().orEmpty()
         buildConfigField("String", "PATCH_VERSION", "\"${project.version}\"")
+        buildConfigField("String", "BUILD_TAG", "\"$buildTag\"")
     }
 
     sourceSets.named("main") {

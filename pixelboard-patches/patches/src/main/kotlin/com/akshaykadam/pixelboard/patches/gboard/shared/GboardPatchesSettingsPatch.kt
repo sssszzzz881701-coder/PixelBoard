@@ -444,7 +444,7 @@ internal fun applyPixelboardBranding(
     }
     // Android can show an App info icon when a manifest-enabled launcher activity is disabled.
     // PixelBoard enables the activity at runtime according to the saved preference.
-    launcherActivity?.setAndroidAttribute("enabled", "false")
+    launcherActivity?.setAndroidAttribute("enabled", "true")
 
     val settingsActivity = application.childElements("activity").firstOrNull {
         it.androidAttribute("name") == GBOARD_SETTINGS_ACTIVITY_CLASS

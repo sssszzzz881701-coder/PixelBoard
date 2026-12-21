@@ -1,12 +1,12 @@
 package com.akshaykadam.pixelboard.patches.gboard.features.govorun
 
+import com.android.tools.smali.dexlib2.iface.ClassDef
 import com.akshaykadam.pixelboard.patches.gboard.shared.childElements
 import com.akshaykadam.pixelboard.patches.gboard.shared.ensureManifestUsesPermission
 import com.akshaykadam.pixelboard.patches.gboard.shared.gboardPatchesExtensionCarrierPatch
 import com.akshaykadam.pixelboard.patches.gboard.shared.isMethodReference
 import com.akshaykadam.pixelboard.patches.gboard.shared.manifestAndroidAttribute
 import com.akshaykadam.pixelboard.patches.gboard.shared.runtimeabi.RuntimeAbiCatalog
-import com.akshaykadam.pixelboard.patches.gboard.shared.runtimeabi.RuntimeCallEmitter
 import com.akshaykadam.pixelboard.patches.gboard.shared.runtimeabi.RuntimeCallId
 import com.akshaykadam.pixelboard.patches.gboard.shared.setManifestAndroidAttribute
 import com.akshaykadam.pixelboard.patches.shared.Constants.COMPATIBILITY_GBOARD
@@ -17,58 +17,74 @@ import com.akshaykadam.pixelboard.patches.shared.resourcePatch
 private const val GOVORUN_PACKAGE = "com.govorun.lite"
 
 internal val gboardGovorunVoicePatch = bytecodePatch(
-    description = "Hook InputMethodService lifecycle for optional Govorun Recognition API dictation.",
+    description = "Hook InputMethodService lifecycle for optional Govorun Recognition API dictation and trackpad.",
 ) {
     compatibleWith(COMPATIBILITY_GBOARD)
     dependsOn(gboardPatchesExtensionCarrierPatch)
 
     execute {
-        val startCall = RuntimeCallId.GOVORUN_RUNTIME_ON_START_INPUT_VIEW
-        val startRef = RuntimeAbiCatalog.abi(startCall).reference
-        val startClass = classDefByOrNull { classDef ->
-            classDef.methods.any { m ->
-                m.name == "onStartInputView" &&
-                    m.parameterTypes == listOf("Landroid/view/inputmethod/EditorInfo;", "Z") &&
-                    m.returnType == "V"
-            }
-        }
-        if (startClass != null) {
-            val mutableClass = mutableClassDefBy(startClass)
-            val method = mutableClass.methods.firstOrNull { m ->
-                m.name == "onStartInputView" &&
-                    m.parameterTypes == listOf("Landroid/view/inputmethod/EditorInfo;", "Z") &&
-                    m.returnType == "V"
-            }
-            val instructions = method?.implementation?.instructions
-            if (method != null && instructions != null &&
-                instructions.none { it.isMethodReference(startRef) }
-            ) {
-                method.addInstructions(0, "invoke-static/range {p0 .. p0}, $startRef")
-            }
+        val imsBaseTypes = setOf("Landroid/inputmethodservice/InputMethodService;")
+        val allClassesByType = mutableMapOf<String, ClassDef>()
+        classDefByOrNull { c ->
+            allClassesByType[c.type] = c
+            false
         }
 
-        val finishCall = RuntimeCallId.GOVORUN_RUNTIME_ON_FINISH_INPUT_VIEW
-        val finishRef = RuntimeAbiCatalog.abi(finishCall).reference
-        val finishClass = classDefByOrNull { classDef ->
-            classDef.methods.any { m ->
-                m.name == "onFinishInputView" &&
-                    m.parameterTypes == listOf("Z") &&
-                    m.returnType == "V"
+        fun extendsInputMethodService(classDef: ClassDef): Boolean {
+            var superType = classDef.superclass
+            val visited = mutableSetOf<String>()
+            while (superType != null && visited.add(superType)) {
+                if (superType in imsBaseTypes) return true
+                superType = allClassesByType[superType]?.superclass
             }
+            return false
         }
-        if (finishClass != null) {
-            val mutableClass = mutableClassDefBy(finishClass)
-            val method = mutableClass.methods.firstOrNull { m ->
-                m.name == "onFinishInputView" &&
-                    m.parameterTypes == listOf("Z") &&
+
+        val imeClass = classDefByOrNull { classDef ->
+            extendsInputMethodService(classDef) &&
+                classDef.methods.any { m ->
+                    m.name == "onStartInputView" &&
+                        m.parameterTypes == listOf("Landroid/view/inputmethod/EditorInfo;", "Z") &&
+                        m.returnType == "V"
+                } &&
+                classDef.methods.any { m ->
+                    m.name == "onFinishInputView" &&
+                        m.parameterTypes == listOf("Z") &&
+                        m.returnType == "V"
+                }
+        } ?: classDefByOrNull { classDef ->
+            classDef.methods.any { m ->
+                m.name == "onStartInputView" &&
+                    m.parameterTypes == listOf("Landroid/view/inputmethod/EditorInfo;", "Z") &&
                     m.returnType == "V"
-            }
-            val instructions = method?.implementation?.instructions
-            if (method != null && instructions != null &&
-                instructions.none { it.isMethodReference(finishRef) }
-            ) {
-                method.addInstructions(0, "invoke-static/range {p0 .. p0}, $finishRef")
-            }
+            } &&
+                classDef.methods.any { m ->
+                    m.name == "onFinishInputView" &&
+                        m.parameterTypes == listOf("Z") &&
+                        m.returnType == "V"
+                }
+        } ?: error("GboardGovorunVoicePatch: could not find InputMethodService class with both lifecycle methods")
+
+        val mutableClass = mutableClassDefBy(imeClass)
+
+        val startRef = RuntimeAbiCatalog.abi(RuntimeCallId.GOVORUN_RUNTIME_ON_START_INPUT_VIEW).reference
+        val startMethod = mutableClass.methods.first { m ->
+            m.name == "onStartInputView" &&
+                m.parameterTypes == listOf("Landroid/view/inputmethod/EditorInfo;", "Z") &&
+                m.returnType == "V"
+        }
+        if (startMethod.implementation?.instructions?.none { it.isMethodReference(startRef) } == true) {
+            startMethod.addInstructions(0, "invoke-static/range {p0 .. p0}, $startRef")
+        }
+
+        val finishRef = RuntimeAbiCatalog.abi(RuntimeCallId.GOVORUN_RUNTIME_ON_FINISH_INPUT_VIEW).reference
+        val finishMethod = mutableClass.methods.first { m ->
+            m.name == "onFinishInputView" &&
+                m.parameterTypes == listOf("Z") &&
+                m.returnType == "V"
+        }
+        if (finishMethod.implementation?.instructions?.none { it.isMethodReference(finishRef) } == true) {
+            finishMethod.addInstructions(0, "invoke-static/range {p0 .. p0}, $finishRef")
         }
     }
 }

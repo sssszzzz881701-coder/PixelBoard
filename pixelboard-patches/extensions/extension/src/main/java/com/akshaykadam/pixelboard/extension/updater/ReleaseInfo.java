@@ -267,27 +267,40 @@ public final class ReleaseInfo implements Serializable {
     public static int compareVersions(String v1, String v2) {
         String clean1 = cleanVersion(v1);
         String clean2 = cleanVersion(v2);
+        if (clean1.equals(clean2)) {
+            return 0;
+        }
 
-        String[] parts1 = clean1.split("[.-]");
-        String[] parts2 = clean2.split("[.-]");
-
-        int maxLength = Math.max(parts1.length, parts2.length);
-        for (int i = 0; i < maxLength; i++) {
-            int num1 = 0;
-            int num2 = 0;
-
-            if (i < parts1.length) {
-                num1 = parseIntegerSegment(parts1[i]);
-            }
-            if (i < parts2.length) {
-                num2 = parseIntegerSegment(parts2[i]);
-            }
-
+        String[] core1 = extractCoreSemver(clean1);
+        String[] core2 = extractCoreSemver(clean2);
+        int coreMax = Math.max(core1.length, core2.length);
+        for (int i = 0; i < coreMax; i++) {
+            int num1 = i < core1.length ? parseIntegerSegment(core1[i]) : 0;
+            int num2 = i < core2.length ? parseIntegerSegment(core2[i]) : 0;
             if (num1 != num2) {
                 return Integer.compare(num1, num2);
             }
         }
-        return 0;
+
+        String ts1 = extractBuildTimestamp(clean1);
+        String ts2 = extractBuildTimestamp(clean2);
+        if (ts1.isEmpty() || ts2.isEmpty()) {
+            return 0;
+        }
+        return ts1.compareTo(ts2);
+    }
+
+    private static String[] extractCoreSemver(String cleaned) {
+        int dash = cleaned.indexOf('-');
+        String core = dash >= 0 ? cleaned.substring(0, dash) : cleaned;
+        return core.split("\\.");
+    }
+
+    private static String extractBuildTimestamp(String cleaned) {
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("(\\d{6}-\\d{4})$")
+                .matcher(cleaned);
+        return m.find() ? m.group(1) : "";
     }
 
     private static int parseIntegerSegment(String part) {

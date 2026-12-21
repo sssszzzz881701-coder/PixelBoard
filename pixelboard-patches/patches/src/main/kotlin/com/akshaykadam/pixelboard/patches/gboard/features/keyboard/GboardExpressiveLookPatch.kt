@@ -70,8 +70,7 @@ internal val gboardExpressiveLookPatch = bytecodePatch(
     execute {
         hookTopRoundedKeyboardOutline()
         hookCompanionWidgetLayout()
-        hookSoftKeyViewPressed()
-        hookBasicPopupViewShow()
+        // Key bounce hooks permanently disabled in RPixlBoard v1.4.3
         hookKeyboardLayout()
     }
 }
