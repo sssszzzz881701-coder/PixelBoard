@@ -44,7 +44,7 @@ jobs:
             exit 1
           fi
           mkdir -p work
-          gdown --fuzzy "$GBOARD_DRIVE_URL" -O work/gboard.apkm
+          gdown "$GBOARD_DRIVE_URL" -O work/gboard.apkm
           ls -lh work/gboard.apkm
 
       - name: Merge .apkm to single .apk via APKEditor
