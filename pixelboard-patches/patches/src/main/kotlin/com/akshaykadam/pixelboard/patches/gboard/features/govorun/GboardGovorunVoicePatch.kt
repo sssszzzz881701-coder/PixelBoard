@@ -43,7 +43,7 @@ internal val gboardGovorunVoicePatch = bytecodePatch(
             if (method != null && instructions != null &&
                 instructions.none { it.isMethodReference(startRef) }
             ) {
-                method.addInstructions(0, RuntimeCallEmitter.invoke(startCall, "p0"))
+                method.addInstructions(0, "invoke-static/range {p0 .. p0}, $startRef")
             }
         }
 
@@ -67,7 +67,7 @@ internal val gboardGovorunVoicePatch = bytecodePatch(
             if (method != null && instructions != null &&
                 instructions.none { it.isMethodReference(finishRef) }
             ) {
-                method.addInstructions(0, RuntimeCallEmitter.invoke(finishCall, "p0"))
+                method.addInstructions(0, "invoke-static/range {p0 .. p0}, $finishRef")
             }
         }
     }
