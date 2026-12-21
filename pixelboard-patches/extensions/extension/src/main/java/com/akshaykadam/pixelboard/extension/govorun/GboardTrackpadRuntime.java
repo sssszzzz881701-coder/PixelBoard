@@ -29,6 +29,7 @@ import android.view.inputmethod.ExtractedText;
 import android.view.inputmethod.ExtractedTextRequest;
 import android.view.inputmethod.InputConnection;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -40,7 +41,7 @@ import java.util.List;
 import java.util.WeakHashMap;
 
 /**
- * Reiko v1.5.5 Trackpad Runtime:
+ * Reiko v2.0.0-alpha.1 Trackpad Runtime:
  * - Strictly scoped spacebar hit-zone so Globe / Comma / Period never trigger trackpad.
  * - Fast, non-linear Apple-style velocity acceleration curve with horizontal line hysteresis.
  * - Crisp per-step ticking haptics (SEGMENT_FREQUENT_TICK on API 34+, CLOCK_TICK fallback) throttled >= 38 ms.
@@ -142,6 +143,7 @@ public final class GboardTrackpadRuntime {
         private int selectionAnchor = -1;
 
         private View overlayView;
+        private LinearLayout actionBarView;
         private boolean threeFingerTracking, threeFingerTriggered;
         private float threeFingerStartX;
 
@@ -241,6 +243,30 @@ public final class GboardTrackpadRuntime {
                         ViewGroup.LayoutParams.WRAP_CONTENT,
                         Gravity.CENTER);
                 card.addView(badge, badgeLp);
+                // Zero-jump bottom action bar: always occupies its reserved overlay slot (alpha/INVISIBLE),
+                // so the trackpad card NEVER shifts or resizes when Copy/Cut/Paste appear.
+                LinearLayout bar = new LinearLayout(ime);
+                bar.setOrientation(LinearLayout.HORIZONTAL);
+                bar.setGravity(Gravity.CENTER);
+                int barPadH = Math.round(6f * density);
+                int barPadV = Math.round(4f * density);
+                bar.setPadding(barPadH, barPadV, barPadH, barPadV);
+                bar.setAlpha(0f);
+                bar.setVisibility(View.INVISIBLE);
+                bar.setClickable(false);
+                addActionPill(ime, bar, "Всё", android.R.id.selectAll, isDarkNow, density);
+                addActionPill(ime, bar, "Вырез.", android.R.id.cut, isDarkNow, density);
+                addActionPill(ime, bar, "Копир.", android.R.id.copy, isDarkNow, density);
+                addActionPill(ime, bar, "Встав.", android.R.id.paste, isDarkNow, density);
+                FrameLayout.LayoutParams barLp = new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        Math.round(38f * density),
+                        Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+                barLp.bottomMargin = Math.round(6f * density);
+                barLp.leftMargin = Math.round(6f * density);
+                barLp.rightMargin = Math.round(6f * density);
+                card.addView(bar, barLp);
+                actionBarView = bar;
                 card.setAlpha(0f);
                 card.setVisibility(View.GONE);
                 FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
@@ -329,7 +355,59 @@ public final class GboardTrackpadRuntime {
             return best;
         }
 
+        private void addActionPill(final InputMethodService ime, LinearLayout bar, String label,
+                                   final int menuActionId, boolean dark, float density) {
+            TextView pill = new TextView(ime);
+            pill.setText(label);
+            pill.setTextSize(11f);
+            pill.setGravity(Gravity.CENTER);
+            pill.setTextColor(dark ? Color.parseColor("#FFF2E9EC") : Color.parseColor("#FF1A1618"));
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius(14f * density);
+            bg.setColor(dark ? Color.parseColor("#E632292E") : Color.parseColor("#E6E0D6DA"));
+            bg.setStroke(Math.max(1, Math.round(1f * density)),
+                    dark ? Color.parseColor("#66C98E9B") : Color.parseColor("#669A6270"));
+            pill.setBackground(bg);
+            int ph = Math.round(10f * density);
+            int pv = Math.round(5f * density);
+            pill.setPadding(ph, pv, ph, pv);
+            pill.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    InputConnection ic = ime.getCurrentInputConnection();
+                    if (ic != null) ic.performContextMenuAction(menuActionId);
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            lp.leftMargin = Math.round(3f * density);
+            lp.rightMargin = Math.round(3f * density);
+            bar.addView(pill, lp);
+        }
+
+        private void showActionBar(boolean show) {
+            if (actionBarView == null) return;
+            actionBarView.animate().cancel();
+            if (show) {
+                actionBarView.setVisibility(View.VISIBLE);
+                actionBarView.setClickable(true);
+                actionBarView.animate().alpha(1f).translationY(0f).setDuration(110L).start();
+            } else {
+                actionBarView.setClickable(false);
+                actionBarView.animate().alpha(0f).translationY(10f).setDuration(90L)
+                        .withEndAction(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (actionBarView != null && actionBarView.getAlpha() <= 0.01f) {
+                                    actionBarView.setVisibility(View.INVISIBLE);
+                                }
+                            }
+                        }).start();
+            }
+        }
+
         private void hideOverlay() {
+            showActionBar(false);
             if (overlayView == null) return;
             final View v = overlayView;
             v.animate().cancel();
@@ -471,7 +549,22 @@ public final class GboardTrackpadRuntime {
                         flushBufferedEvents();
                         return true;
                     } else if (action == MotionEvent.ACTION_POINTER_DOWN) {
-                        // Fast roll-typing: never hijack a space->letter chord into trackpad mode.
+                        // Reiko v2.0 fix: if a second finger lands while holding spacebar,
+                        // enter dual-finger trackpad selection instead of killing trackpad.
+                        int newIdx = event.getActionIndex();
+                        int newId = event.getPointerId(newIdx);
+                        long heldMs = event.getEventTime() - event.getDownTime();
+                        if (newId != primaryPointerId && heldMs >= 65L) {
+                            handler.removeCallbacks(activateTrackpadRunnable);
+                            activateTrackpad(ime, w);
+                            secondaryPointerId = newId;
+                            lastSecondaryX = event.getX(newIdx);
+                            lastSecondaryY = event.getY(newIdx);
+                            selectingDualFinger = true;
+                            syncSelectionFromEditor(ime.getCurrentInputConnection());
+                            performTickHaptic(w);
+                            return true;
+                        }
                         handler.removeCallbacks(activateTrackpadRunnable);
                         flushBufferedEvents();
                         return delegate.dispatchTouchEvent(event);
@@ -530,7 +623,10 @@ public final class GboardTrackpadRuntime {
                     secondaryPointerId = MotionEvent.INVALID_POINTER_ID;
                     selectingDualFinger = false;
                     accumSecondaryX = 0f;
-                    if (!selectionLockedByDoubleTap) {
+                    if (selStart >= 0 && selEnd >= 0 && selEnd > selStart) {
+                        selectionAnchor = selStart;
+                        showActionBar(true);
+                    } else if (!selectionLockedByDoubleTap) {
                         selectionAnchor = -1;
                     }
                 } else if (liftedId == primaryPointerId && secondaryPointerId != MotionEvent.INVALID_POINTER_ID) {
@@ -609,6 +705,7 @@ public final class GboardTrackpadRuntime {
                             selStart = newLeft;
                             selEnd = newRight;
                             ic.setSelection(selStart, selEnd);
+                            showActionBar(selEnd > selStart);
                             performTickHaptic(w);
                         }
                         accumPrimaryX -= stepsP * stepX;

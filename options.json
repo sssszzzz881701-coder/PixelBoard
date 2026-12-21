@@ -1,21 +1,21 @@
 [
-    {
-        "patches": {
-            "Advanced Voice Typing": {
-                "enabled": false
-            },
-            "AI Writing Tools": {
-                "enabled": true
-            },
-            "Add Gboard Signature Bypass": {
-                "enabled": false
-            },
-            "Package Rename": {
-                "enabled": true,
-                "options": {
-                    "app_display_name": "Рэйко"
-                }
-            }
+  {
+    "patches": {
+      "Advanced Voice Typing": {
+        "enabled": true
+      },
+      "AI Writing Tools": {
+        "enabled": true
+      },
+      "Add Gboard Signature Bypass": {
+        "enabled": false
+      },
+      "Package Rename": {
+        "enabled": true,
+        "options": {
+          "app_display_name": "Рэйко"
         }
+      }
     }
+  }
 ]

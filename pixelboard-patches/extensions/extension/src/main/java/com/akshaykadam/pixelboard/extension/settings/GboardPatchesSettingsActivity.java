@@ -1758,7 +1758,7 @@ public final class GboardPatchesSettingsActivity extends Activity
             }
         } catch (Throwable ignored) {
         }
-        return "1.5.5";
+        return "1.5.6";
     }
 
     private View buildToolbar() {
@@ -3136,10 +3136,10 @@ public final class GboardPatchesSettingsActivity extends Activity
             }
         }
         if (voicePrefs != null) {
-            if (!voicePrefs.getBoolean("pref_defaults_migrated_v5_reiko", false)) {
+            if (!voicePrefs.getBoolean("pref_defaults_migrated_v6_reiko_restore_rambler", false)) {
                 voicePrefs.edit()
-                        .putBoolean(GboardAdvancedVoiceSettings.PREF_KEY_ENABLED, false)
-                        .putBoolean("pref_defaults_migrated_v5_reiko", true)
+                        .putBoolean(GboardAdvancedVoiceSettings.PREF_KEY_ENABLED, true)
+                        .putBoolean("pref_defaults_migrated_v6_reiko_restore_rambler", true)
                         .apply();
             }
         }
@@ -3257,7 +3257,9 @@ public final class GboardPatchesSettingsActivity extends Activity
         sections.add(new GboardPatchesSettingsContract.Section(
                 GboardSettingsText.get(context, R.string.gboard_patches_section_writing_tools),
                 writingToolsRows));
-        // Rambler dictation intentionally excluded — kept only for AI Writing Tools.
+        sections.add(new GboardPatchesSettingsContract.Section(
+                GboardSettingsText.get(context, R.string.gboard_patches_section_rambler_voice),
+                ramblerRows));
         boolean govorunInstalled = GboardGovorunSettings.isGovorunInstalled(context);
         boolean govorunEnabled = GboardGovorunSettings.isEnabled(context);
         List<GboardPatchesSettingsContract.Row> govorunRows =
@@ -3277,19 +3279,18 @@ public final class GboardPatchesSettingsActivity extends Activity
                     renderCurrentScreenSafely();
                 }));
         String activeVoiceEngine = GboardVoiceSelectorSettings.getActiveEngine(context);
-        String activeVoiceLabel = (govorunEnabled && govorunInstalled && !GboardVoiceSelectorSettings.ENGINE_STANDARD.equals(activeVoiceEngine))
-                ? "Говорун (офлайн, AIDL v1)"
-                : "Стандартный (системный)";
-        govorunRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Голосовой движок: " + activeVoiceLabel,
-                "Нажми для переключения: Говорун ↔ Стандартный. Нажмите и говорите, повторное нажатие останавливает запись.",
+        boolean useGovorunPrimary = govorunEnabled && govorunInstalled
+                && !GboardVoiceSelectorSettings.ENGINE_STANDARD.equals(activeVoiceEngine);
+        govorunRows.add(new GboardPatchesSettingsContract.ToggleRow(
+                "Использовать Говорун как основной",
+                "Вкл — Говорун (AIDL v1); Выкл — Rambler / стандартный голосовой ввод.",
                 govorunInstalled,
-                () -> {
-                    String current = GboardVoiceSelectorSettings.getActiveEngine(context);
-                    String next = GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(current)
-                            ? GboardVoiceSelectorSettings.ENGINE_STANDARD
-                            : GboardVoiceSelectorSettings.ENGINE_GOVORUN;
-                    GboardVoiceSelectorSettings.setActiveEngine(context, next);
+                useGovorunPrimary,
+                value -> {
+                    GboardVoiceSelectorSettings.setActiveEngine(
+                            context,
+                            value ? GboardVoiceSelectorSettings.ENGINE_GOVORUN
+                                  : GboardVoiceSelectorSettings.ENGINE_STANDARD);
                     renderCurrentScreenSafely();
                 }));
         govorunRows.add(new GboardPatchesSettingsContract.ActionRow(
@@ -4191,7 +4192,7 @@ public final class GboardPatchesSettingsActivity extends Activity
         TextView titleView = new TextView(this);
         String displayTitle = section.getTitle();
         if (displayTitle == null || displayTitle.isEmpty()) {
-            displayTitle = "Рэйко v1.5.5";
+            displayTitle = "Рэйко v1.5.6";
         }
         titleView.setText(displayTitle);
         titleView.setTextColor(palette.textPrimary);
