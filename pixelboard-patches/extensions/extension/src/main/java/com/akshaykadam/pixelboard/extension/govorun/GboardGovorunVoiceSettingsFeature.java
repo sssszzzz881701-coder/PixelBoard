@@ -63,12 +63,12 @@ public final class GboardGovorunVoiceSettingsFeature
                 enabled && installed,
                 new GboardPatchesSettingsContract.ToggleAction() {
                     @Override
-                    public void onToggle(boolean value) {
+                    public void accept(boolean value) {
                         GboardGovorunSettings.writeEnabled(context, value);
                         if (value) {
                             GboardGovorunAccessPointRuntime.syncAccessPoint(context, false);
                         }
-                        host.refresh();
+                        host.submit(GboardPatchesSettingsContract.Host::refresh);
                     }
                 }));
 
@@ -82,7 +82,7 @@ public final class GboardGovorunVoiceSettingsFeature
                         GboardGovorunRuntime.requestAuthorizationFromSettings(context, new Runnable() {
                             @Override
                             public void run() {
-                                host.refresh();
+                                host.submit(GboardPatchesSettingsContract.Host::refresh);
                             }
                         });
                     }
@@ -95,9 +95,9 @@ public final class GboardGovorunVoiceSettingsFeature
                 GboardTrackpadRuntime.isSmoothTrackpadEnabled(context),
                 new GboardPatchesSettingsContract.ToggleAction() {
                     @Override
-                    public void onToggle(boolean value) {
+                    public void accept(boolean value) {
                         GboardTrackpadRuntime.setSmoothTrackpadEnabled(context, value);
-                        host.refresh();
+                        host.submit(GboardPatchesSettingsContract.Host::refresh);
                     }
                 }));
 
@@ -108,9 +108,9 @@ public final class GboardGovorunVoiceSettingsFeature
                 GboardTrackpadRuntime.isThreeFingerUndoEnabled(context),
                 new GboardPatchesSettingsContract.ToggleAction() {
                     @Override
-                    public void onToggle(boolean value) {
+                    public void accept(boolean value) {
                         GboardTrackpadRuntime.setThreeFingerUndoEnabled(context, value);
-                        host.refresh();
+                        host.submit(GboardPatchesSettingsContract.Host::refresh);
                     }
                 }));
 
