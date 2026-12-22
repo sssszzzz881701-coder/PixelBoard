@@ -161,6 +161,9 @@ public final class GboardExpressiveLookRuntime {
                 hideTopDivider(emojiRow.get());
                 boolean layoutChanged = spaceToolbar(holder, menu, mic);
                 scaleToolbarIcons(holder, menu, mic);
+                if (holder != null && Math.abs(holder.getAlpha() - 0.82f) > 0.01f) {
+                    holder.setAlpha(0.82f);
+                }
                 return !layoutChanged;
                 // Removed per-frame applyClipboardPolish(holder) to prevent 120 Hz overdraw/jank.
             } catch (Throwable throwable) {

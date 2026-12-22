@@ -1,15 +1,15 @@
 name: Build Reiko APK
 on:
   push:
-    branches: [ main ]
+    branches: [ main, starforge-test-overlay ]
     paths-ignore:
       - '**.md'
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Release tag (e.g. v2.0.0-alpha.7-reiko-261222-0010)"
+        description: "Release tag (e.g. v1.4.2-voice-step1-261222-0800)"
         required: true
-        default: "v2.0.0-alpha.7-reiko-261222-0010"
+        default: "v1.4.2-voice-step1-261222-0800"
 permissions:
   contents: write
   packages: read
