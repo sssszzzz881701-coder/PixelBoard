@@ -52,6 +52,13 @@ import java.util.WeakHashMap;
 public final class GboardTrackpadRuntime {
     public static final String PREF_SMOOTH_TRACKPAD = "pref_smooth_trackpad_enabled";
     public static final String PREF_THREE_FINGER_UNDO = "pref_three_finger_undo_enabled";
+    public static final String PREF_TRACKPAD_SPEED = "pref_trackpad_speed_preset";
+    public static final String PREF_TRACKPAD_INERTIA = "pref_trackpad_inertia_enabled";
+
+    public static final String SPEED_SLOW = "slow";
+    public static final String SPEED_PRECISE = "precise";
+    public static final String SPEED_BALANCED = "balanced";
+    public static final String SPEED_FAST = "fast";
 
     // Activation gates: strictly spacebar only (bottom row, center band — excludes Globe/Emoji/Comma/Period)
     private static final float SPACE_MIN_REL_X = 0.29f;
@@ -65,8 +72,8 @@ public final class GboardTrackpadRuntime {
     private static final long RAPID_TYPING_COOLDOWN_MS = 120L;
 
     // Fast, crisp Apple-inspired cursor stepping & velocity curve
-    private static final float STEP_X_DP = 7.5f;
-    private static final float STEP_Y_DP = 24.0f;
+    private static final float STEP_X_DP = 9.0f;
+    private static final float STEP_Y_DP = 34.0f;
     private static final float MIN_MOVE_DP = 0.35f;
     private static final long HAPTIC_MIN_INTERVAL_MS = 38L;
 
@@ -97,6 +104,45 @@ public final class GboardTrackpadRuntime {
         if (context == null) return;
         SharedPreferences prefs = GboardPatchesSettings.preferences(context);
         if (prefs != null) prefs.edit().putBoolean(PREF_THREE_FINGER_UNDO, enabled).commit();
+    }
+
+    public static String getSpeedPreset(Context context) {
+        if (context == null) return SPEED_PRECISE;
+        SharedPreferences prefs = GboardPatchesSettings.preferences(context);
+        return prefs == null ? SPEED_PRECISE : prefs.getString(PREF_TRACKPAD_SPEED, SPEED_PRECISE);
+    }
+
+    public static void setSpeedPreset(Context context, String preset) {
+        if (context == null) return;
+        SharedPreferences prefs = GboardPatchesSettings.preferences(context);
+        if (prefs != null) prefs.edit().putString(PREF_TRACKPAD_SPEED, preset == null ? SPEED_PRECISE : preset).commit();
+    }
+
+    public static float getSpeedMultiplier(Context context) {
+        String p = getSpeedPreset(context);
+        if (SPEED_SLOW.equals(p)) return 0.55f;
+        if (SPEED_BALANCED.equals(p)) return 1.0f;
+        if (SPEED_FAST.equals(p)) return 1.3f;
+        return 0.75f; // SPEED_PRECISE (default)
+    }
+
+    public static String describeSpeedPreset(String preset) {
+        if (SPEED_SLOW.equals(preset)) return "Медленно (0.55×)";
+        if (SPEED_BALANCED.equals(preset)) return "Баланс (1.0×)";
+        if (SPEED_FAST.equals(preset)) return "Быстро (1.3×)";
+        return "Точный (0.75×)";
+    }
+
+    public static boolean isInertiaEnabled(Context context) {
+        if (context == null) return true;
+        SharedPreferences prefs = GboardPatchesSettings.preferences(context);
+        return prefs == null || prefs.getBoolean(PREF_TRACKPAD_INERTIA, true);
+    }
+
+    public static void setInertiaEnabled(Context context, boolean enabled) {
+        if (context == null) return;
+        SharedPreferences prefs = GboardPatchesSettings.preferences(context);
+        if (prefs != null) prefs.edit().putBoolean(PREF_TRACKPAD_INERTIA, enabled).commit();
     }
 
     public static void attachToService(InputMethodService service) {
@@ -660,15 +706,22 @@ public final class GboardTrackpadRuntime {
         }
 
         private float computeGain(float velocityDpPerMs) {
-            // Smooth non-linear Apple-like acceleration:
-            // slow drag = 1.0x precision; normal glide = ~1.8–2.4x; fast sweep = up to 3.8x
-            if (velocityDpPerMs < 0.35f) {
-                return 1.0f;
-            } else if (velocityDpPerMs < 1.2f) {
-                return 1.0f + ((velocityDpPerMs - 0.35f) / 0.85f) * 1.15f;
-            } else {
-                return Math.min(3.8f, 2.15f + (velocityDpPerMs - 1.2f) * 0.95f);
+            InputMethodService ime = serviceRef.get();
+            float speed = getSpeedMultiplier(ime);
+            boolean inertia = isInertiaEnabled(ime);
+            if (!inertia) {
+                return speed;
             }
+            // Calmer damped Pixel-like curve (max ~2.15x instead of jumping at 3.8x)
+            float curve;
+            if (velocityDpPerMs < 0.32f) {
+                curve = 0.85f;
+            } else if (velocityDpPerMs < 1.1f) {
+                curve = 0.85f + ((velocityDpPerMs - 0.32f) / 0.78f) * 0.70f;
+            } else {
+                curve = Math.min(2.15f, 1.55f + (velocityDpPerMs - 1.1f) * 0.45f);
+            }
+            return curve * speed;
         }
 
         private void handleTrackpadEvent(InputMethodService ime, Window w, MotionEvent event, float density) {
@@ -834,13 +887,13 @@ public final class GboardTrackpadRuntime {
             if (distDp < MIN_MOVE_DP) return;
 
             float instantVelocity = distDp / dt;
-            smoothedVelocity = smoothedVelocity * 0.50f + instantVelocity * 0.50f;
+            smoothedVelocity = smoothedVelocity * 0.68f + instantVelocity * 0.32f;
             float gain = computeGain(smoothedVelocity);
 
             if (dx * accumPrimaryX < 0f) accumPrimaryX = 0f;
             if (dy * accumPrimaryY < 0f) accumPrimaryY = 0f;
-            // Strong axis hysteresis: prevent accidental vertical line jumps during horizontal scrubbing
-            float verticalScale = Math.abs(dx) > Math.abs(dy) * 1.8f ? 0.15f : 1.0f;
+            // Strong axis hysteresis + calmer vertical damping so cursor never shoots upward
+            float verticalScale = Math.abs(dx) > Math.abs(dy) * 1.5f ? 0.12f : 0.69f;
             accumPrimaryX += dx * gain;
             accumPrimaryY += dy * gain * verticalScale;
 

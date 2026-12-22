@@ -1727,7 +1727,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                 ViewGroup.LayoutParams.WRAP_CONTENT));
 
         footerVersionView = new TextView(this);
-        footerVersionView.setText("Рэйко " + resolvePatchVersion());
+        footerVersionView.setText("PixelBoard " + resolvePatchVersion());
         footerVersionView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
         footerVersionView.setTextColor(palette.textSecondary);
         footerVersionView.setGravity(Gravity.CENTER);
@@ -1760,7 +1760,7 @@ public final class GboardPatchesSettingsActivity extends Activity
             }
         } catch (Throwable ignored) {
         }
-        return "2.0.0-alpha.7";
+        return "1.4.2-voice-step2";
     }
 
     private View buildToolbar() {
@@ -3220,6 +3220,51 @@ public final class GboardPatchesSettingsActivity extends Activity
                     renderCurrentScreenSafely();
                 }));
 
+        String curVoiceEngine = GboardVoiceSelectorSettings.getActiveEngine(context);
+        String curVoiceLabel = GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(curVoiceEngine)
+                ? "GigaAM-v4 (офлайн, Option A)"
+                : GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(curVoiceEngine)
+                ? "Говорун 2 (API v1, офлайн)"
+                : GboardVoiceSelectorSettings.ENGINE_RAMBLER.equals(curVoiceEngine)
+                ? "Rambler (диктант)"
+                : "Стандартный (Google)";
+        ramblerRows.add(new GboardPatchesSettingsContract.ActionRow(
+                "Движок микрофона: " + curVoiceLabel,
+                "Выбор активного движка прямо здесь (для тулбара отображается значок Gemini Live у Говоруна/GigaAM).",
+                true,
+                () -> showChoiceDialog(
+                        "Движок голосового ввода",
+                        new String[] {
+                                "Стандартный (Google)",
+                                "Rambler (диктант)",
+                                "Говорун 2 (API v1, офлайн)",
+                                "GigaAM-v4 (офлайн, Option A)"
+                        },
+                        new String[] {
+                                GboardVoiceSelectorSettings.ENGINE_STANDARD,
+                                GboardVoiceSelectorSettings.ENGINE_RAMBLER,
+                                GboardVoiceSelectorSettings.ENGINE_GOVORUN,
+                                GboardVoiceSelectorSettings.ENGINE_GIGAAM
+                        },
+                        GboardVoiceSelectorSettings.getActiveEngine(context),
+                        null,
+                        null,
+                        selected -> {
+                            GboardVoiceSelectorSettings.setActiveEngine(context, selected);
+                            if (GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(selected)) {
+                                GboardGovorunSettings.writeEnabled(context, true);
+                                GboardRamblerSettings.writeRamblerEnabled(context, false);
+                                GboardGovorunAccessPointRuntime.syncAccessPoint(context, false);
+                            } else if (GboardVoiceSelectorSettings.ENGINE_RAMBLER.equals(selected)) {
+                                GboardGovorunSettings.writeEnabled(context, false);
+                                GboardRamblerSettings.writeRamblerEnabled(context, true);
+                            } else {
+                                GboardGovorunSettings.writeEnabled(context, false);
+                                GboardRamblerSettings.writeRamblerEnabled(context, false);
+                            }
+                            renderCurrentScreenSafely();
+                        })));
+
         List<GboardPatchesSettingsContract.Row> uiRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
 
@@ -3341,36 +3386,49 @@ public final class GboardPatchesSettingsActivity extends Activity
                     GboardVoiceSelectorSettings.setPostProcMode(context, order[nextIdx]);
                     renderCurrentScreenSafely();
                 }));
-        String activeEngNow = GboardVoiceSelectorSettings.getActiveEngine(context);
-        govorunRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Значок микрофона: " + activeEngNow,
-                "Переключить основной движок (GigaAM-v4 / Говорун 2 / Rambler / Google).",
-                true,
-                () -> {
-                    String[] order = new String[] {
-                            GboardVoiceSelectorSettings.ENGINE_GIGAAM,
-                            GboardVoiceSelectorSettings.ENGINE_GOVORUN,
-                            GboardVoiceSelectorSettings.ENGINE_RAMBLER,
-                            GboardVoiceSelectorSettings.ENGINE_STANDARD
-                    };
-                    String cur = GboardVoiceSelectorSettings.getActiveEngine(context);
-                    int nextIdx = 0;
-                    for (int i = 0; i < order.length; i++) {
-                        if (order[i].equals(cur)) {
-                            nextIdx = (i + 1) % order.length;
-                            break;
-                        }
-                    }
-                    GboardVoiceSelectorSettings.setActiveEngine(context, order[nextIdx]);
-                    renderCurrentScreenSafely();
-                }));
+        boolean smoothTpOn = GboardTrackpadRuntime.isSmoothTrackpadEnabled(context);
         govorunRows.add(new GboardPatchesSettingsContract.ToggleRow(
-                "Своя накладка-трекпад (выкл = родной Pixel 11)",
-                "Выключено по умолчанию: работает родной трекпад PixelBoard/Gboard без квадратика поверх клавиш.",
+                "Плавный трекпад (выкл = стоковый PixelBoard)",
+                "Вкл: сглаживание и плавная скорость, двухпальцевое выделение и липкая панель «Копировать / Вырезать / Вставить».",
                 true,
-                GboardTrackpadRuntime.isSmoothTrackpadEnabled(context),
+                smoothTpOn,
                 value -> {
                     GboardTrackpadRuntime.setSmoothTrackpadEnabled(context, value);
+                    renderCurrentScreenSafely();
+                }));
+        String tpSpeedPreset = GboardTrackpadRuntime.getSpeedPreset(context);
+        govorunRows.add(new GboardPatchesSettingsContract.ActionRow(
+                "Скорость трекпада: " + GboardTrackpadRuntime.describeSpeedPreset(tpSpeedPreset),
+                "Регулировка скорости курсора (по умолчанию: Точный 0.75×, без резкого рывка вверх).",
+                smoothTpOn,
+                () -> showChoiceDialog(
+                        "Скорость курсора трекпада",
+                        new String[] {
+                                "Медленно (0.55×)",
+                                "Точный (0.75×)",
+                                "Баланс (1.0×)",
+                                "Быстро (1.3×)"
+                        },
+                        new String[] {
+                                GboardTrackpadRuntime.SPEED_SLOW,
+                                GboardTrackpadRuntime.SPEED_PRECISE,
+                                GboardTrackpadRuntime.SPEED_BALANCED,
+                                GboardTrackpadRuntime.SPEED_FAST
+                        },
+                        GboardTrackpadRuntime.getSpeedPreset(context),
+                        null,
+                        null,
+                        selected -> {
+                            GboardTrackpadRuntime.setSpeedPreset(context, selected);
+                            renderCurrentScreenSafely();
+                        })));
+        govorunRows.add(new GboardPatchesSettingsContract.ToggleRow(
+                "Инерция и сглаживание курсора",
+                "Мягкое ускорение на быстрых свайпах (ограничено 2.15×) и высокая точность на медленном движении.",
+                smoothTpOn,
+                GboardTrackpadRuntime.isInertiaEnabled(context),
+                value -> {
+                    GboardTrackpadRuntime.setInertiaEnabled(context, value);
                     renderCurrentScreenSafely();
                 }));
         govorunRows.add(new GboardPatchesSettingsContract.ToggleRow(
@@ -4257,7 +4315,7 @@ public final class GboardPatchesSettingsActivity extends Activity
         TextView titleView = new TextView(this);
         String displayTitle = section.getTitle();
         if (displayTitle == null || displayTitle.isEmpty()) {
-            displayTitle = "Рэйко v2.0.0-alpha.7";
+            displayTitle = "PixelBoard 1.4.2 (voice-step2)";
         }
         titleView.setText(displayTitle);
         titleView.setTextColor(palette.textPrimary);

@@ -4,20 +4,20 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorFilter;
+import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.RectF;
+import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
 
 import com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings;
 
 /**
- * Dynamic microphone icon factory for Reiko v2.0.0-alpha.1.
- * Changes the mic emblem depending on the active voice engine:
- * - gigaam (Рэйко Голос): dusty-rose mic with subtle original diamond-star crest.
- * - govorun (Говорун 2 API): original wave-wing mic accent (respecting BRAND_NOTICE.txt).
- * - rambler / standard: classic Google-style minimal microphone icon.
+ * Dynamic microphone badge factory for PixelBoard 1.4.2 (voice-step2):
+ * - gigaam / govorun: Gemini Live-inspired purple-pink sound-wave bars + 4-point spark crest.
+ * - rambler / standard: crisp native-style minimal microphone icon.
  */
 public final class ReikoMicBadgeFactory {
     private static final java.util.Map<String, Drawable> CACHE =
@@ -60,11 +60,31 @@ public final class ReikoMicBadgeFactory {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF rect = new RectF();
         private final Path path = new Path();
+        private Shader cachedShader;
+        private float cachedW = -1f;
+        private float cachedH = -1f;
 
         EngineMicDrawable(String engine, boolean active, float density) {
             this.engine = engine;
             this.active = active;
             this.density = density;
+        }
+
+        private Shader ensureGradient(float w, float h) {
+            if (cachedShader == null || cachedW != w || cachedH != h) {
+                cachedW = w;
+                cachedH = h;
+                cachedShader = new LinearGradient(
+                        0f, h * 0.15f, w, h * 0.85f,
+                        new int[] {
+                                Color.parseColor("#FF8B5CF6"), // violet
+                                Color.parseColor("#FFD946EF"), // magenta-pink
+                                Color.parseColor("#FFF472B6")  // dusty rose-pink
+                        },
+                        new float[] { 0f, 0.55f, 1f },
+                        Shader.TileMode.CLAMP);
+            }
+            return cachedShader;
         }
 
         @Override
@@ -77,28 +97,70 @@ public final class ReikoMicBadgeFactory {
             float cy = h * 0.5f;
             float s = Math.min(w, h);
 
-            int primaryColor;
-            int badgeColor;
-            if (GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(engine)) {
-                primaryColor = active ? Color.parseColor("#FFF2E9EC") : Color.parseColor("#FFD4A0AB");
-                badgeColor = Color.parseColor("#FFC98E9B");
-            } else if (GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(engine)) {
-                primaryColor = active ? Color.parseColor("#FFF2E9EC") : Color.parseColor("#FF7CC49A");
-                badgeColor = Color.parseColor("#FF5FB384");
-            } else {
-                // Rambler / Standard: crisp Google-style neutral mic
-                primaryColor = active ? Color.parseColor("#FF8AB4F8") : Color.parseColor("#FFE8EAED");
-                badgeColor = Color.parseColor("#FF8AB4F8");
+            boolean isGeminiLiveStyle = GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(engine)
+                    || GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(engine);
+
+            if (isGeminiLiveStyle) {
+                // Soft purple-pink ambient glow halo (stronger when active)
+                paint.setShader(null);
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(active ? Color.parseColor("#4DD946EF") : Color.parseColor("#248B5CF6"));
+                canvas.drawCircle(cx, cy, s * 0.45f, paint);
+
+                // Gemini Live-style 3 rounded sound-wave bars with violet-pink gradient
+                paint.setShader(ensureGradient(w, h));
+                paint.setStyle(Paint.Style.FILL);
+                float barW = s * 0.115f;
+                float r = barW * 0.5f;
+                float gap = s * 0.175f;
+
+                float hLeft = s * (active ? 0.34f : 0.25f);
+                float hMid  = s * (active ? 0.52f : 0.44f);
+                float hRight = s * (active ? 0.38f : 0.30f);
+
+                // Left bar
+                rect.set(cx - gap - barW * 0.5f, cy - hLeft * 0.5f + s * 0.03f,
+                        cx - gap + barW * 0.5f, cy + hLeft * 0.5f + s * 0.03f);
+                canvas.drawRoundRect(rect, r, r, paint);
+                // Center bar
+                rect.set(cx - barW * 0.5f, cy - hMid * 0.5f + s * 0.03f,
+                        cx + barW * 0.5f, cy + hMid * 0.5f + s * 0.03f);
+                canvas.drawRoundRect(rect, r, r, paint);
+                // Right bar
+                rect.set(cx + gap - barW * 0.5f, cy - hRight * 0.5f + s * 0.03f,
+                        cx + gap + barW * 0.5f, cy + hRight * 0.5f + s * 0.03f);
+                canvas.drawRoundRect(rect, r, r, paint);
+
+                // Subtle 4-point spark at top-right (Gemini Live signature)
+                float bx = cx + s * 0.26f;
+                float by = cy - s * 0.24f;
+                float sr = s * 0.125f;
+                path.reset();
+                path.moveTo(bx, by - sr);
+                path.lineTo(bx + sr * 0.32f, by - sr * 0.32f);
+                path.lineTo(bx + sr, by);
+                path.lineTo(bx + sr * 0.32f, by + sr * 0.32f);
+                path.lineTo(bx, by + sr);
+                path.lineTo(bx - sr * 0.32f, by + sr * 0.32f);
+                path.lineTo(bx - sr, by);
+                path.lineTo(bx - sr * 0.32f, by - sr * 0.32f);
+                path.close();
+                paint.setShader(null);
+                paint.setColor(GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(engine)
+                        ? Color.parseColor("#FF7CC49A") // subtle mint dot for Govorun 2 distinction
+                        : Color.parseColor("#FFF9A8D4")); // soft rose spark for GigaAM-v4
+                canvas.drawPath(path, paint);
+                return;
             }
 
-            // Soft circular glow ring when active
+            // Standard / Rambler: crisp neutral microphone icon
+            paint.setShader(null);
+            int primaryColor = active ? Color.parseColor("#FF8AB4F8") : Color.parseColor("#FFE8EAED");
             if (active) {
                 paint.setStyle(Paint.Style.FILL);
-                paint.setColor((badgeColor & 0x00FFFFFF) | 0x33000000);
-                canvas.drawCircle(cx, cy, s * 0.46f, paint);
+                paint.setColor(Color.parseColor("#338AB4F8"));
+                canvas.drawCircle(cx, cy, s * 0.45f, paint);
             }
-
-            // Microphone capsule
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(primaryColor);
             float capW = s * 0.22f;
@@ -107,7 +169,6 @@ public final class ReikoMicBadgeFactory {
             rect.set(cx - capW * 0.5f, capTop, cx + capW * 0.5f, capTop + capH);
             canvas.drawRoundRect(rect, capW * 0.5f, capW * 0.5f, paint);
 
-            // U-cradle arc & stem
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth(Math.max(1.5f, s * 0.065f));
             paint.setStrokeCap(Paint.Cap.ROUND);
@@ -115,34 +176,6 @@ public final class ReikoMicBadgeFactory {
             canvas.drawArc(rect, 0f, 180f, false, paint);
             canvas.drawLine(cx, cy + s * 0.20f, cx, cy + s * 0.31f, paint);
             canvas.drawLine(cx - s * 0.12f, cy + s * 0.31f, cx + s * 0.12f, cy + s * 0.31f, paint);
-
-            // Engine-specific emblem mark
-            if (GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(engine)) {
-                // Reiko original 4-point diamond-star crest at top-right
-                float bx = cx + s * 0.24f;
-                float by = cy - s * 0.24f;
-                float r = s * 0.11f;
-                path.reset();
-                path.moveTo(bx, by - r);
-                path.lineTo(bx + r * 0.35f, by - r * 0.35f);
-                path.lineTo(bx + r, by);
-                path.lineTo(bx + r * 0.35f, by + r * 0.35f);
-                path.lineTo(bx, by + r);
-                path.lineTo(bx - r * 0.35f, by + r * 0.35f);
-                path.lineTo(bx - r, by);
-                path.lineTo(bx - r * 0.35f, by - r * 0.35f);
-                path.close();
-                paint.setStyle(Paint.Style.FILL);
-                paint.setColor(badgeColor);
-                canvas.drawPath(path, paint);
-            } else if (GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(engine)) {
-                // Original wave-wing accent arcs referencing Govorun (no trademarked bird asset)
-                paint.setStyle(Paint.Style.STROKE);
-                paint.setStrokeWidth(Math.max(1.2f, s * 0.045f));
-                paint.setColor(badgeColor);
-                rect.set(cx + s * 0.11f, cy - s * 0.26f, cx + s * 0.35f, cy - s * 0.02f);
-                canvas.drawArc(rect, -55f, 110f, false, paint);
-            }
         }
 
         @Override
