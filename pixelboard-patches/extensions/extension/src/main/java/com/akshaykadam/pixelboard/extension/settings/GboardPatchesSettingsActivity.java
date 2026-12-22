@@ -1760,7 +1760,7 @@ public final class GboardPatchesSettingsActivity extends Activity
             }
         } catch (Throwable ignored) {
         }
-        return "1.4.2-voice-step2";
+        return "1.4.2-voice-step3";
     }
 
     private View buildToolbar() {
@@ -3386,60 +3386,42 @@ public final class GboardPatchesSettingsActivity extends Activity
                     GboardVoiceSelectorSettings.setPostProcMode(context, order[nextIdx]);
                     renderCurrentScreenSafely();
                 }));
-        boolean smoothTpOn = GboardTrackpadRuntime.isSmoothTrackpadEnabled(context);
+        boolean nativeTpScaleOn = GboardTrackpadRuntime.isNativeScaleEnabled(context);
         govorunRows.add(new GboardPatchesSettingsContract.ToggleRow(
-                "Плавный трекпад (выкл = стоковый PixelBoard)",
-                "Вкл: сглаживание и плавная скорость, двухпальцевое выделение и липкая панель «Копировать / Вырезать / Вставить».",
+                "Замедлить родной трекпад PixelBoard",
+                "Родной трекпад с замком и лупой остаётся на 100%, просто мягко уменьшается скорость свайпа.",
                 true,
-                smoothTpOn,
+                nativeTpScaleOn,
                 value -> {
-                    GboardTrackpadRuntime.setSmoothTrackpadEnabled(context, value);
+                    GboardTrackpadRuntime.setNativeScaleEnabled(context, value);
                     renderCurrentScreenSafely();
                 }));
-        String tpSpeedPreset = GboardTrackpadRuntime.getSpeedPreset(context);
+        String tpPreset = GboardTrackpadRuntime.getScalePreset(context);
         govorunRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Скорость трекпада: " + GboardTrackpadRuntime.describeSpeedPreset(tpSpeedPreset),
-                "Регулировка скорости курсора (по умолчанию: Точный 0.75×, без резкого рывка вверх).",
-                smoothTpOn,
+                "Скорость родного трекпада: " + GboardTrackpadRuntime.describeScalePreset(tpPreset),
+                "Масштаб свайпа для родного трекпада (0.50× / 0.65× / 0.80× / 1.00× сток).",
+                nativeTpScaleOn,
                 () -> showChoiceDialog(
-                        "Скорость курсора трекпада",
+                        "Скорость родного трекпада",
                         new String[] {
-                                "Медленно (0.55×)",
-                                "Точный (0.75×)",
-                                "Баланс (1.0×)",
-                                "Быстро (1.3×)"
+                                "Медленно (0.50×)",
+                                "Точный (0.65×)",
+                                "Средне (0.80×)",
+                                "Сток (1.00×)"
                         },
                         new String[] {
-                                GboardTrackpadRuntime.SPEED_SLOW,
-                                GboardTrackpadRuntime.SPEED_PRECISE,
-                                GboardTrackpadRuntime.SPEED_BALANCED,
-                                GboardTrackpadRuntime.SPEED_FAST
+                                GboardTrackpadRuntime.PRESET_50,
+                                GboardTrackpadRuntime.PRESET_65,
+                                GboardTrackpadRuntime.PRESET_80,
+                                GboardTrackpadRuntime.PRESET_100
                         },
-                        GboardTrackpadRuntime.getSpeedPreset(context),
+                        GboardTrackpadRuntime.getScalePreset(context),
                         null,
                         null,
                         selected -> {
-                            GboardTrackpadRuntime.setSpeedPreset(context, selected);
+                            GboardTrackpadRuntime.setScalePreset(context, selected);
                             renderCurrentScreenSafely();
                         })));
-        govorunRows.add(new GboardPatchesSettingsContract.ToggleRow(
-                "Инерция и сглаживание курсора",
-                "Мягкое ускорение на быстрых свайпах (ограничено 2.15×) и высокая точность на медленном движении.",
-                smoothTpOn,
-                GboardTrackpadRuntime.isInertiaEnabled(context),
-                value -> {
-                    GboardTrackpadRuntime.setInertiaEnabled(context, value);
-                    renderCurrentScreenSafely();
-                }));
-        govorunRows.add(new GboardPatchesSettingsContract.ToggleRow(
-                "Свайп 3 пальцами: Отмена / Повтор",
-                "Необязательный жест (по умолчанию выключен): влево — отмена, вправо — повтор.",
-                true,
-                GboardTrackpadRuntime.isThreeFingerUndoEnabled(context),
-                value -> {
-                    GboardTrackpadRuntime.setThreeFingerUndoEnabled(context, value);
-                    renderCurrentScreenSafely();
-                }));
         uiRows.add(new GboardPatchesSettingsContract.ActionRow(
                 "Диагностика вибрации",
                 "Читает системные флаги (haptic_feedback_enabled, vibrate_on, intensity) и тестирует виброотклик.",
@@ -4315,7 +4297,7 @@ public final class GboardPatchesSettingsActivity extends Activity
         TextView titleView = new TextView(this);
         String displayTitle = section.getTitle();
         if (displayTitle == null || displayTitle.isEmpty()) {
-            displayTitle = "PixelBoard 1.4.2 (voice-step2)";
+            displayTitle = "PixelBoard 1.4.2 (voice-step3)";
         }
         titleView.setText(displayTitle);
         titleView.setTextColor(palette.textPrimary);

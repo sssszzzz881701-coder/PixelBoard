@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Release tag (e.g. v1.4.2-voice-step2-261222-1800)"
+        description: "Release tag (e.g. v1.4.2-voice-step3-261222-1800)"
         required: true
-        default: "v1.4.2-voice-step2-261222-1800"
+        default: "v1.4.2-voice-step3-261222-1800"
 permissions:
   contents: write
   packages: read
@@ -31,7 +31,7 @@ jobs:
       - name: Resolve Release Tag
         run: |
           if [ -z "$RELEASE_TAG" ]; then
-            AUTO_TAG="v1.4.2-voice-step2-$(date -u +%y%m%d-%H%M)-${GITHUB_SHA::7}"
+            AUTO_TAG="v1.4.2-voice-step3-$(date -u +%y%m%d-%H%M)-${GITHUB_SHA::7}"
             echo "RELEASE_TAG=$AUTO_TAG" >> "$GITHUB_ENV"
             echo "Auto-generated RELEASE_TAG=$AUTO_TAG"
           fi
