@@ -29,6 +29,7 @@ import android.view.ViewTreeObserver;
 import android.widget.ImageView;
 
 import com.akshaykadam.pixelboard.extension.govorun.ReikoMicBadgeFactory;
+import com.akshaykadam.pixelboard.extension.govorun.ReikoVoiceRouter;
 import com.akshaykadam.pixelboard.extension.settings.GboardExpressiveLookSettings;
 import com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings;
 
@@ -235,6 +236,8 @@ public final class GboardExpressiveLookRuntime {
             Collections.synchronizedMap(new WeakHashMap<View, int[]>());
     private static final Map<View, Integer> originalHeaderHeights =
             Collections.synchronizedMap(new WeakHashMap<View, Integer>());
+    private static final Map<View, Boolean> govorunMicHooked =
+            Collections.synchronizedMap(new WeakHashMap<View, Boolean>());
     private static final Map<View, Integer> lockedToolbarHeights =
             Collections.synchronizedMap(new WeakHashMap<View, Integer>());
     private static volatile int lastResolvedKeyboardBg;
@@ -937,7 +940,33 @@ public final class GboardExpressiveLookRuntime {
             if (icon == null) {
                 return;
             }
-            boolean active = micButton.isActivated() || micButton.isSelected();
+            if (GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(engine)
+                    && !Boolean.TRUE.equals(govorunMicHooked.get(micButton))) {
+                govorunMicHooked.put(micButton, Boolean.TRUE);
+                micButton.setOnTouchListener((v, ev) -> {
+                    String curEng = GboardVoiceSelectorSettings.getActiveEngine(v.getContext());
+                    if (!GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(curEng)) {
+                        return false;
+                    }
+                    int act = ev.getActionMasked();
+                    if (act == android.view.MotionEvent.ACTION_DOWN) {
+                        v.setPressed(true);
+                        return true;
+                    }
+                    if (act == android.view.MotionEvent.ACTION_UP) {
+                        v.setPressed(false);
+                        ReikoVoiceRouter.toggleGovorunDictation(v.getContext());
+                        return true;
+                    }
+                    if (act == android.view.MotionEvent.ACTION_CANCEL) {
+                        v.setPressed(false);
+                        return true;
+                    }
+                    return true;
+                });
+            }
+            boolean active = micButton.isActivated() || micButton.isSelected()
+                    || ReikoVoiceRouter.isGovorunListening();
             Drawable current = icon.getDrawable();
             if (ReikoMicBadgeFactory.isCustomBadgeDrawable(current)
                     && engine.equals(ReikoMicBadgeFactory.getBadgeEngine(current))
