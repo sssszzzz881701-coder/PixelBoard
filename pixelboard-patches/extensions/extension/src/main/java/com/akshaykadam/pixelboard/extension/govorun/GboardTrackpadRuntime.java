@@ -2,8 +2,14 @@ package com.akshaykadam.pixelboard.extension.govorun;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.res.Resources;
+import android.graphics.drawable.Drawable;
 import android.inputmethodservice.InputMethodService;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
+import android.view.HapticFeedbackConstants;
+import android.widget.Toast;
 import android.view.ActionMode;
 import android.view.KeyEvent;
 import android.view.Menu;
@@ -11,22 +17,26 @@ import android.view.MenuItem;
 import android.view.MotionEvent;
 import android.view.SearchEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.inputmethod.InputConnection;
+import android.widget.ImageView;
 
 import com.akshaykadam.pixelboard.extension.settings.GboardPatchesSettings;
+import com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings;
 
 import java.lang.ref.WeakReference;
 import java.util.WeakHashMap;
 
 /**
- * PixelBoard 1.4.2-voice-step3:
- * Pure native trackpad speed scaler. NO fake overlay card, NO hijacked taps.
- * Leaves Gboard's native trackpad (lock icon, magnifier lens, selection, inertia) 100% intact
- * and smoothly scales MotionEvent deltas when dragging on the spacebar strip.
- * Also keeps a WeakReference to the active InputMethodService for direct Govorun dictation commits.
+ * PixelBoard 1.4.2-voice-step4:
+ * - Pure native trackpad speed scaler (approved in 24330.mp4 / 24333.jpg).
+ *   NO fake overlay card. Leaves Gboard's native lock icon, magnifier lens, selection & inertia 100% intact.
+ * - Window-level toolbar mic tap interception BEFORE Gboard's SoftKeyboardView processes the touch:
+ *   when Govorun 2 is selected (or actively listening), taps on the header mic button are swallowed
+ *   and routed directly to ReikoVoiceRouter.toggleGovorunDictation(ime), preventing stock Google Voice IME.
  */
 public final class GboardTrackpadRuntime {
     public static final String PREF_NATIVE_SCALE_ENABLED = "pref_native_trackpad_scale_enabled";
@@ -54,7 +64,6 @@ public final class GboardTrackpadRuntime {
     }
 
     // Compatibility shims for base repo callers (GboardGovorunVoiceSettingsFeature & migration guard).
-    // No fake overlay card is ever shown; smooth flag maps to native trackpad speed scaling.
     public static boolean isSmoothTrackpadEnabled(Context context) {
         return isNativeScaleEnabled(context);
     }
@@ -137,10 +146,182 @@ public final class GboardTrackpadRuntime {
         private float anchorY;
         private long downTimeMs;
 
+        private static final long MIC_LONG_PRESS_MS = 450L;
+        private final Handler micHandler = new Handler(Looper.getMainLooper());
+        private boolean interceptingMic;
+        private boolean micLongPressFired;
+        private float micDownX;
+        private float micDownY;
+        private WeakReference<View> lastMicView = new WeakReference<View>(null);
+        private final Runnable micLongPressRunnable = new Runnable() {
+            @Override
+            public void run() {
+                InputMethodService ime = serviceRef.get();
+                Window w = windowRef.get();
+                if (!interceptingMic || ime == null) return;
+                micLongPressFired = true;
+                String cur = GboardVoiceSelectorSettings.getActiveEngine(ime);
+                String next;
+                String label;
+                if (GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(cur)) {
+                    next = GboardVoiceSelectorSettings.ENGINE_RAMBLER;
+                    label = "Rambler (Google)";
+                } else if (GboardVoiceSelectorSettings.ENGINE_RAMBLER.equals(cur)) {
+                    next = GboardVoiceSelectorSettings.ENGINE_STANDARD;
+                    label = "Обычный (Google)";
+                } else if (GboardVoiceSelectorSettings.ENGINE_STANDARD.equals(cur)) {
+                    next = GboardVoiceSelectorSettings.ENGINE_GOVORUN;
+                    label = "Говорун 2 (API v1)";
+                } else {
+                    next = GboardVoiceSelectorSettings.ENGINE_GOVORUN;
+                    label = "Говорун 2 (API v1)";
+                }
+                GboardVoiceSelectorSettings.setActiveEngine(ime, next);
+                if (w != null && w.peekDecorView() != null) {
+                    w.peekDecorView().performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                }
+                Toast.makeText(ime.getApplicationContext(), "Движок микрофона: " + label, Toast.LENGTH_SHORT).show();
+                refreshGovorunBadge(lastMicView.get(), ime);
+            }
+        };
+
         ScalingWindowCallback(InputMethodService service, Window window, Window.Callback delegate) {
             this.serviceRef = new WeakReference<InputMethodService>(service);
             this.windowRef = new WeakReference<Window>(window);
             this.delegate = delegate;
+        }
+
+        private boolean isInTopRightMicZone(View decor, View searchRoot, int[] dLoc, int areaTop, int areaHeight, float x, float y) {
+            if (searchRoot == null || areaHeight <= 0 || searchRoot.getWidth() <= 0) return false;
+            int[] sLoc = new int[2];
+            searchRoot.getLocationInWindow(sLoc);
+            float relX = (x - (sLoc[0] - dLoc[0])) / Math.max(1f, (float) searchRoot.getWidth());
+            float relY = (y - areaTop) / Math.max(1f, (float) areaHeight);
+            // Strictly the top-right toolbar corner where Gboard/PixelBoard puts the mic button
+            return relX >= 0.80f && relX <= 1.00f && relY >= -0.02f && relY <= 0.21f;
+        }
+
+        private boolean shouldInterceptGovorunMic(Context ctx) {
+            if (ReikoVoiceRouter.isGovorunListening()) return true;
+            String engine = GboardVoiceSelectorSettings.getActiveEngine(ctx);
+            return GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(engine)
+                    || GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(engine);
+        }
+
+        private View findToolbarMicView(View root, View inputArea, int[] decorLoc, int areaTop, int areaHeight) {
+            if (root == null || !root.isShown()) return null;
+            View foundById = findMicByIdRecursive(root, decorLoc, areaTop, areaHeight);
+            if (foundById != null) return foundById;
+            return findMicByDescRecursive(root, decorLoc, areaTop, areaHeight);
+        }
+
+        private boolean isInHeaderStrip(View v, int[] decorLoc, int areaTop, int areaHeight) {
+            if (v == null || !v.isShown() || v.getWidth() <= 0 || v.getHeight() <= 0) return false;
+            if (areaHeight <= 0) return true;
+            int[] loc = new int[2];
+            v.getLocationInWindow(loc);
+            int relCenterY = (loc[1] - decorLoc[1]) + v.getHeight() / 2 - areaTop;
+            // Top toolbar strip only (never hijack keys in the letter grid)
+            return relCenterY >= -16 && relCenterY <= (int) (areaHeight * 0.34f);
+        }
+
+        private View findMicByIdRecursive(View view, int[] decorLoc, int areaTop, int areaHeight) {
+            if (view == null || view.getVisibility() != View.VISIBLE) return null;
+            int id = view.getId();
+            if (id != View.NO_ID) {
+                try {
+                    String name = view.getResources().getResourceEntryName(id);
+                    if (("key_pos_header_power_key".equals(name)
+                            || "key_pos_header_voice_input".equals(name)
+                            || "mic_button".equals(name)
+                            || "voice_input_button".equals(name))
+                            && isInHeaderStrip(view, decorLoc, areaTop, areaHeight)) {
+                        return view;
+                    }
+                } catch (Resources.NotFoundException ignored) {
+                } catch (Throwable ignored) {
+                }
+            }
+            if (view instanceof ViewGroup) {
+                ViewGroup group = (ViewGroup) view;
+                for (int i = group.getChildCount() - 1; i >= 0; i--) {
+                    View hit = findMicByIdRecursive(group.getChildAt(i), decorLoc, areaTop, areaHeight);
+                    if (hit != null) return hit;
+                }
+            }
+            return null;
+        }
+
+        private View findMicByDescRecursive(View view, int[] decorLoc, int areaTop, int areaHeight) {
+            if (view == null || view.getVisibility() != View.VISIBLE) return null;
+            CharSequence descCs = view.getContentDescription();
+            if (descCs != null && descCs.length() > 0 && isInHeaderStrip(view, decorLoc, areaTop, areaHeight)) {
+                String d = descCs.toString().toLowerCase();
+                if ((d.contains("голос") || d.contains("микроф") || d.contains("voice")
+                        || d.contains("dictat") || d.contains("mic"))
+                        && !d.contains("настрой") && !d.contains("settings")
+                        && !d.contains("удалить") && !d.contains("закрыть")) {
+                    if (view.getWidth() < 320 && view.getHeight() < 320) {
+                        return view;
+                    }
+                }
+            }
+            if (view instanceof ViewGroup) {
+                ViewGroup group = (ViewGroup) view;
+                for (int i = group.getChildCount() - 1; i >= 0; i--) {
+                    View hit = findMicByDescRecursive(group.getChildAt(i), decorLoc, areaTop, areaHeight);
+                    if (hit != null) return hit;
+                }
+            }
+            return null;
+        }
+
+        private boolean isTouchInsideView(View decor, View target, float x, float y, float slopPx) {
+            if (decor == null || target == null || !target.isShown()) return false;
+            int[] dLoc = new int[2];
+            int[] tLoc = new int[2];
+            decor.getLocationInWindow(dLoc);
+            target.getLocationInWindow(tLoc);
+            float left = (tLoc[0] - dLoc[0]) - slopPx;
+            float top = (tLoc[1] - dLoc[1]) - slopPx;
+            float right = left + target.getWidth() + slopPx * 2f;
+            float bottom = top + target.getHeight() + slopPx * 2f;
+            return x >= left && x <= right && y >= top && y <= bottom;
+        }
+
+        private void refreshGovorunBadge(View micView, Context ctx) {
+            if (micView == null || ctx == null) return;
+            try {
+                ImageView iv = findFirstImageView(micView);
+                if (iv == null) return;
+                String engine = GboardVoiceSelectorSettings.getActiveEngine(ctx);
+                if (!GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(engine)
+                        && !GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(engine)) return;
+                boolean active = ReikoVoiceRouter.isGovorunListening();
+                Drawable cur = iv.getDrawable();
+                if (ReikoMicBadgeFactory.isCustomBadgeDrawable(cur)
+                        && engine.equals(ReikoMicBadgeFactory.getBadgeEngine(cur))
+                        && ReikoMicBadgeFactory.isBadgeActive(cur) == active) {
+                    return;
+                }
+                Drawable badge = ReikoMicBadgeFactory.createMicIcon(ctx, engine, active);
+                iv.clearColorFilter();
+                iv.setImageTintList(null);
+                iv.setImageDrawable(badge);
+            } catch (Throwable ignored) {
+            }
+        }
+
+        private ImageView findFirstImageView(View view) {
+            if (view instanceof ImageView) return (ImageView) view;
+            if (view instanceof ViewGroup) {
+                ViewGroup vg = (ViewGroup) view;
+                for (int i = 0; i < vg.getChildCount(); i++) {
+                    ImageView iv = findFirstImageView(vg.getChildAt(i));
+                    if (iv != null) return iv;
+                }
+            }
+            return null;
         }
 
         private boolean isInsideBottomSpaceStrip(View decor, float x, float y) {
@@ -164,6 +345,81 @@ public final class GboardTrackpadRuntime {
             if (ime == null || w == null || event == null) {
                 return delegate.dispatchTouchEvent(event);
             }
+
+            int action = event.getActionMasked();
+            float density = ime.getResources().getDisplayMetrics().density;
+            View decor = w.peekDecorView();
+
+            // 1. Window-level Govorun 2 / GigaAM mic intercept (runs BEFORE native trackpad check & BEFORE Gboard SoftKeyboardView)
+            if (interceptingMic) {
+                if (action == MotionEvent.ACTION_MOVE) {
+                    float moveDp = (float) Math.hypot(event.getX() - micDownX, event.getY() - micDownY)
+                            / Math.max(1f, density);
+                    if (moveDp > 18f) {
+                        micHandler.removeCallbacks(micLongPressRunnable);
+                    }
+                    return true;
+                }
+                if (action == MotionEvent.ACTION_UP) {
+                    micHandler.removeCallbacks(micLongPressRunnable);
+                    interceptingMic = false;
+                    boolean wasLong = micLongPressFired;
+                    micLongPressFired = false;
+                    if (!wasLong) {
+                        float distDp = (float) Math.hypot(event.getX() - micDownX, event.getY() - micDownY)
+                                / Math.max(1f, density);
+                        if (distDp <= 28f) {
+                            ReikoVoiceRouter.toggleGovorunDictation(ime);
+                            refreshGovorunBadge(lastMicView.get(), ime);
+                        }
+                    }
+                    return true;
+                }
+                if (action == MotionEvent.ACTION_CANCEL) {
+                    micHandler.removeCallbacks(micLongPressRunnable);
+                    interceptingMic = false;
+                    micLongPressFired = false;
+                    return true;
+                }
+                return true;
+            }
+
+            if (action == MotionEvent.ACTION_DOWN && event.getPointerCount() == 1
+                    && decor != null && shouldInterceptGovorunMic(ime)) {
+                View inputArea = decor.findViewById(android.R.id.inputArea);
+                View searchRoot = (inputArea != null && inputArea.isShown() && inputArea.getHeight() > 0)
+                        ? inputArea : decor;
+                int[] dLoc = new int[2];
+                int[] aLoc = new int[2];
+                decor.getLocationInWindow(dLoc);
+                searchRoot.getLocationInWindow(aLoc);
+                int areaTop = aLoc[1] - dLoc[1];
+                int areaHeight = searchRoot.getHeight();
+
+                View mic = findToolbarMicView(searchRoot, searchRoot, dLoc, areaTop, areaHeight);
+                boolean hitMic = false;
+                if (mic != null) {
+                    lastMicView = new WeakReference<View>(mic);
+                    refreshGovorunBadge(mic, ime);
+                    hitMic = isTouchInsideView(decor, mic, event.getX(), event.getY(), 8f * density);
+                }
+                if (!hitMic && isInTopRightMicZone(decor, searchRoot, dLoc, areaTop, areaHeight, event.getX(), event.getY())) {
+                    hitMic = true;
+                }
+                if (hitMic) {
+                    interceptingMic = true;
+                    micLongPressFired = false;
+                    micDownX = event.getX();
+                    micDownY = event.getY();
+                    micHandler.removeCallbacks(micLongPressRunnable);
+                    micHandler.postDelayed(micLongPressRunnable, MIC_LONG_PRESS_MS);
+                    trackingSpace = false;
+                    scalingActive = false;
+                    return true;
+                }
+            }
+
+            // 2. Native trackpad speed scaling (untouched approved logic)
             if (!isNativeScaleEnabled(ime)) {
                 trackingSpace = false;
                 scalingActive = false;
@@ -176,11 +432,7 @@ public final class GboardTrackpadRuntime {
                 return delegate.dispatchTouchEvent(event);
             }
 
-            int action = event.getActionMasked();
-            float density = ime.getResources().getDisplayMetrics().density;
-
             if (action == MotionEvent.ACTION_DOWN) {
-                View decor = w.peekDecorView();
                 if (isInsideBottomSpaceStrip(decor, event.getX(), event.getY())) {
                     trackingSpace = true;
                     scalingActive = false;

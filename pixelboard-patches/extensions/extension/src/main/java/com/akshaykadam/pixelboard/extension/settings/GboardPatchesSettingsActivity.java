@@ -1760,7 +1760,7 @@ public final class GboardPatchesSettingsActivity extends Activity
             }
         } catch (Throwable ignored) {
         }
-        return "1.4.2-voice-step3-fix1";
+        return "1.4.2-voice-step4";
     }
 
     private View buildToolbar() {

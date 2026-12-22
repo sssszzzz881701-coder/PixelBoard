@@ -76,9 +76,16 @@ public final class ReikoVoiceRouter {
             stopGovorunDictation("Остановлено");
             return;
         }
+        String activeEngine = GboardVoiceSelectorSettings.getActiveEngine(context);
+        boolean isGigaAm = GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(activeEngine);
         if (!ReikoGovorunApiContract.isGovorunInstalled(context)) {
-            toast(context, "Говорун (com.govorun.lite) не установлен");
+            toast(context, isGigaAm
+                    ? "GigaAM-v4 инференс ещё не подключён — установи Говорун (com.govorun.lite) или выбери Rambler/Google"
+                    : "Говорун (com.govorun.lite) не установлен");
             return;
+        }
+        if (isGigaAm) {
+            toast(context, "GigaAM-v4 (встроенный) ещё в работе → запускаю через Говорун 2");
         }
         if (Build.VERSION.SDK_INT >= 23
                 && context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)
