@@ -1,4 +1,4 @@
-name: Build PixelBoard APK
+name: Build Reiko APK
 on:
   push:
     branches: [ main, starforge-test-overlay ]
@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Release tag (e.g. v1.4.2-voice-step3-261222-1800)"
+        description: "Release tag (e.g. v1.4.2-voice-step1-261222-0800)"
         required: true
-        default: "v1.4.2-voice-step3-261222-1800"
+        default: "v1.4.2-voice-step2-261222-1840"
 permissions:
   contents: write
   packages: read
@@ -31,7 +31,7 @@ jobs:
       - name: Resolve Release Tag
         run: |
           if [ -z "$RELEASE_TAG" ]; then
-            AUTO_TAG="v1.4.2-voice-step3-$(date -u +%y%m%d-%H%M)-${GITHUB_SHA::7}"
+            AUTO_TAG="v1.4.2-voice-step2-$(date -u +%y%m%d-%H%M)-${GITHUB_SHA::7}"
             echo "RELEASE_TAG=$AUTO_TAG" >> "$GITHUB_ENV"
             echo "Auto-generated RELEASE_TAG=$AUTO_TAG"
           fi
@@ -121,7 +121,7 @@ jobs:
         if: ${{ env.RELEASE_TAG != '' }}
         with:
           tag_name: ${{ env.RELEASE_TAG }}
-          name: "PixelBoard ${{ env.RELEASE_TAG }}"
+          name: "Рэйко ${{ env.RELEASE_TAG }}"
           body_path: RELEASE_NOTES.md
           generate_release_notes: false
           files: work/Reiko.apk
