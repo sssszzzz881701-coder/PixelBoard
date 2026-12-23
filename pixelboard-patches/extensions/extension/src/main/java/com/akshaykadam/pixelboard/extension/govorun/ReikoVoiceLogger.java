@@ -39,8 +39,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * Privacy: never logs typed characters, passwords, recognized speech text, or clipboard contents.
  */
 public final class ReikoVoiceLogger {
-    private static final String BUILD_CODE = "261223-1012";
-    private static final String VERSION_NAME = "1.4.2-voice-step4-eva15";
+    private static final String BUILD_CODE = "261223-0925-log";
+    private static final String VERSION_NAME = "1.4.2-voice-step4-eva14-log";
     private static final String LOG_FILE_NAME = "reiko_voice_telemetry.jsonl";
     private static final int MAX_LINES = 260;
     private static final Object LOCK = new Object();
@@ -60,6 +60,9 @@ public final class ReikoVoiceLogger {
     private static final AtomicInteger CNT_AUDIO_START = new AtomicInteger(0);
     private static final AtomicInteger CNT_FINAL_RESULT = new AtomicInteger(0);
     private static final AtomicInteger CNT_ERR = new AtomicInteger(0);
+    private static final AtomicInteger CNT_UI_TAP = new AtomicInteger(0);
+    private static final AtomicInteger CNT_UI_SLOW = new AtomicInteger(0);
+    private static final AtomicInteger CNT_UI_FREEZE = new AtomicInteger(0);
     private static final List<String> LAST_ERRORS = new ArrayList<String>();
     private static final List<String> LAST_AUDIO = new ArrayList<String>();
     private static final int MAX_STICKY = 15;
@@ -88,6 +91,10 @@ public final class ReikoVoiceLogger {
     public static void incAudioStart() { CNT_AUDIO_START.incrementAndGet(); }
     public static void incFinalResult() { CNT_FINAL_RESULT.incrementAndGet(); }
     public static void incErr() { CNT_ERR.incrementAndGet(); }
+    public static void incUiTap() { CNT_UI_TAP.incrementAndGet(); }
+    public static void incUiSlow() { CNT_UI_SLOW.incrementAndGet(); }
+    public static void incUiFreeze() { CNT_UI_FREEZE.incrementAndGet(); }
+    public static String getBuildCode() { return BUILD_CODE; }
 
     private static File resolveLogFile(Context context) {
         if (context == null) return null;
@@ -182,9 +189,10 @@ public final class ReikoVoiceLogger {
 
                 root.put("engine_resolved", GboardVoiceSelectorSettings.getActiveEngine(app));
                 root.put("engine_de_file", readDeEngineRaw(app));
-            root.put("draft_mode", GboardVoiceSelectorSettings.getDraftDisplayMode(app));
                 root.put("govorun_pref_enabled", GboardGovorunSettings.isEnabled(app));
                 root.put("listening_now", ReikoVoiceRouter.isGovorunListening());
+            root.put("audio_debug_on", ReikoAudioDebugStore.isEnabled(app));
+            root.put("audio_debug_wavs", ReikoAudioDebugStore.getSavedCount(app));
                 root.put("trackpad_scale_on", GboardTrackpadRuntime.isNativeScaleEnabled(app));
                 root.put("trackpad_preset", GboardTrackpadRuntime.getScalePreset(app));
             }
@@ -216,6 +224,9 @@ public final class ReikoVoiceLogger {
             cnt.put("audio_start", CNT_AUDIO_START.get());
             cnt.put("final_result", CNT_FINAL_RESULT.get());
             cnt.put("err", CNT_ERR.get());
+            cnt.put("ui_tap", CNT_UI_TAP.get());
+            cnt.put("ui_slow", CNT_UI_SLOW.get());
+            cnt.put("ui_freeze", CNT_UI_FREEZE.get());
             root.put("counters", cnt);
             synchronized (LOCK) {
                 JSONArray errArr = new JSONArray();
@@ -344,6 +355,9 @@ public final class ReikoVoiceLogger {
         CNT_AUDIO_START.set(0);
         CNT_FINAL_RESULT.set(0);
         CNT_ERR.set(0);
+        CNT_UI_TAP.set(0);
+        CNT_UI_SLOW.set(0);
+        CNT_UI_FREEZE.set(0);
         synchronized (LOCK) {
             LAST_ERRORS.clear();
             LAST_AUDIO.clear();

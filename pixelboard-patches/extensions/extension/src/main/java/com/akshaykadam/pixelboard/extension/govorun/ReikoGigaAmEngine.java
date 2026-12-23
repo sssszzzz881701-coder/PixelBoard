@@ -17,7 +17,6 @@ import java.lang.reflect.Method;
  */
 public final class ReikoGigaAmEngine {
     private static final Object INIT_LOCK = new Object();
-    private static final Object DECODE_LOCK = new Object();
     private static volatile Object cachedRecognizer;
     private static volatile String cachedModelDirPath;
 
@@ -94,19 +93,7 @@ public final class ReikoGigaAmEngine {
         }
     }
 
-    public static String decodePartialPcm16(Context ctx, byte[] pcmBytes, int lengthBytes) {
-        try {
-            return decodeInternal(ctx, pcmBytes, lengthBytes, false);
-        } catch (Throwable ignored) {
-            return "";
-        }
-    }
-
     public static String decodePcm16(Context ctx, byte[] pcmBytes, int lengthBytes) throws Exception {
-        return decodeInternal(ctx, pcmBytes, lengthBytes, true);
-    }
-
-    private static String decodeInternal(Context ctx, byte[] pcmBytes, int lengthBytes, boolean logTelemetry) throws Exception {
         if (pcmBytes == null || lengthBytes < 3200) {
             return "";
         }
@@ -120,38 +107,34 @@ public final class ReikoGigaAmEngine {
             samples[i] = s / 32768.0f;
         }
 
-        synchronized (DECODE_LOCK) {
-            long t0 = SystemClock.uptimeMillis();
-            Object stream = recCls.getMethod("createStream").invoke(rec);
-            try {
-                Class<?> streamCls = stream.getClass();
-                Method accept = streamCls.getMethod("acceptWaveform", float[].class, int.class);
-                accept.invoke(stream, samples, 16000);
+        long t0 = SystemClock.uptimeMillis();
+        Object stream = recCls.getMethod("createStream").invoke(rec);
+        try {
+            Class<?> streamCls = stream.getClass();
+            Method accept = streamCls.getMethod("acceptWaveform", float[].class, int.class);
+            accept.invoke(stream, samples, 16000);
 
-                recCls.getMethod("decode", streamCls).invoke(rec, stream);
-                Object result = recCls.getMethod("getResult", streamCls).invoke(rec, stream);
-                String text = "";
-                if (result != null) {
-                    Object rawText = result.getClass().getMethod("getText").invoke(result);
-                    if (rawText instanceof String) {
-                        text = ((String) rawText).trim();
-                    }
+            recCls.getMethod("decode", streamCls).invoke(rec, stream);
+            Object result = recCls.getMethod("getResult", streamCls).invoke(rec, stream);
+            String text = "";
+            if (result != null) {
+                Object rawText = result.getClass().getMethod("getText").invoke(result);
+                if (rawText instanceof String) {
+                    text = ((String) rawText).trim();
                 }
-                if (logTelemetry) {
-                    long decMs = SystemClock.uptimeMillis() - t0;
-                    double audioSec = numSamples / 16000.0;
-                    try {
-                        ReikoVoiceLogger.logEvent(ctx, "GIGAAM", "decoded",
-                                new JSONObject()
-                                        .put("dec_ms", decMs)
-                                        .put("audio_s", Math.round(audioSec * 100.0) / 100.0)
-                                        .put("len", text.length()));
-                    } catch (Throwable ignored) {}
-                }
-                return text;
-            } finally {
-                try { stream.getClass().getMethod("release").invoke(stream); } catch (Throwable ignored) {}
             }
+            long decMs = SystemClock.uptimeMillis() - t0;
+            double audioSec = numSamples / 16000.0;
+            try {
+                ReikoVoiceLogger.logEvent(ctx, "GIGAAM", "decoded",
+                        new JSONObject()
+                                .put("dec_ms", decMs)
+                                .put("audio_s", Math.round(audioSec * 100.0) / 100.0)
+                                .put("len", text.length()));
+            } catch (Throwable ignored) {}
+            return text;
+        } finally {
+            try { stream.getClass().getMethod("release").invoke(stream); } catch (Throwable ignored) {}
         }
     }
 

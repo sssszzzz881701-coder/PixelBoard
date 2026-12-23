@@ -3269,34 +3269,6 @@ public final class GboardPatchesSettingsActivity extends Activity
                             renderCurrentScreenSafely();
                         })));
 
-        String curDraftMode = GboardVoiceSelectorSettings.getDraftDisplayMode(context);
-        ramblerRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Отображение черновика: " + GboardVoiceSelectorSettings.describeDraftDisplayMode(curDraftMode),
-                "Как показывать живой текст при диктовке GigaAM-v4: поверх волны без рамок, в облачке над тулбаром или прямо у курсора.",
-                true,
-                () -> showChoiceDialog(
-                        "Отображение черновика диктовки",
-                        new String[] {
-                                "Поверх волны (магический текст без рамок)",
-                                "Облачко над тулбаром",
-                                "Прямо в тексте (у курсора)"
-                        },
-                        new String[] {
-                                GboardVoiceSelectorSettings.DRAFT_MODE_WAVE,
-                                GboardVoiceSelectorSettings.DRAFT_MODE_BUBBLE,
-                                GboardVoiceSelectorSettings.DRAFT_MODE_INLINE
-                        },
-                        GboardVoiceSelectorSettings.getDraftDisplayMode(context),
-                        null,
-                        null,
-                        selected -> {
-                            GboardVoiceSelectorSettings.setDraftDisplayMode(context, selected);
-                            Toast.makeText(context,
-                                    "Черновик: " + GboardVoiceSelectorSettings.describeDraftDisplayMode(selected),
-                                    Toast.LENGTH_SHORT).show();
-                            renderCurrentScreenSafely();
-                        })));
-
         List<GboardPatchesSettingsContract.Row> uiRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
 
@@ -3402,12 +3374,31 @@ public final class GboardPatchesSettingsActivity extends Activity
                 "Единый пакет Snapshot + JSONL (координаты, CE/DE, права, тайминги, RMS).",
                 true,
                 () -> com.akshaykadam.pixelboard.extension.govorun.ReikoVoiceLogger.shareLog(context)));
+        boolean audioDbgOn = com.akshaykadam.pixelboard.extension.govorun.ReikoAudioDebugStore.isEnabled(context);
+        int audioDbgCount = com.akshaykadam.pixelboard.extension.govorun.ReikoAudioDebugStore.getSavedCount(context);
+        govorunRows.add(new GboardPatchesSettingsContract.ToggleRow(
+                "Записывать аудио для отладки (8 кГц)",
+                "Сохраняет последние 8 диктовок (WAV 8 кГц + распознанный текст + RMS) для настройки чувствительности к стукам и шёпоту. По умолчанию выкл.",
+                true,
+                audioDbgOn,
+                value -> {
+                    com.akshaykadam.pixelboard.extension.govorun.ReikoAudioDebugStore.setEnabled(context, value);
+                    renderCurrentScreenSafely();
+                }));
         govorunRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Очистить лог и телеметрию",
-                "Сбросить накопленные события и счётчики перед новым тестом.",
+                "Экспорт диагностики + аудио (.zip) — " + audioDbgCount + " WAV",
+                "Сохраняет в Загрузки и открывает Поделиться: телеметрия нажатий/фризов, manifest.jsonl и WAV-записи.",
+                true,
+                () -> com.akshaykadam.pixelboard.extension.govorun.ReikoAudioDebugStore.exportAndShareZip(
+                        context,
+                        com.akshaykadam.pixelboard.extension.govorun.ReikoVoiceLogger.getBuildCode())));
+        govorunRows.add(new GboardPatchesSettingsContract.ActionRow(
+                "Очистить лог, телеметрию и WAV",
+                "Сбросить накопленные события, счётчики фризов и отладочные аудиозаписи перед новым тестом.",
                 true,
                 () -> {
                     com.akshaykadam.pixelboard.extension.govorun.ReikoVoiceLogger.clear(context);
+                    com.akshaykadam.pixelboard.extension.govorun.ReikoAudioDebugStore.clear(context);
                     renderCurrentScreenSafely();
                 }));
         boolean gigaReady = ReikoGigaAmManager.isModelReady(context);
