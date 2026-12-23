@@ -3361,6 +3361,27 @@ public final class GboardPatchesSettingsActivity extends Activity
                 govorunInstalled,
                 () -> ReikoVoiceRouter.requestGovorunAuthorization(
                         context, this::renderCurrentScreenSafely)));
+        govorunRows.add(new GboardPatchesSettingsContract.ActionRow(
+                "Скопировать диагностику (лог + телеметрия)",
+                com.akshaykadam.pixelboard.extension.govorun.ReikoVoiceLogger.getLastLine(context),
+                true,
+                () -> {
+                    com.akshaykadam.pixelboard.extension.govorun.ReikoVoiceLogger.copyToClipboard(context);
+                    renderCurrentScreenSafely();
+                }));
+        govorunRows.add(new GboardPatchesSettingsContract.ActionRow(
+                "Поделиться диагностикой (лог + телеметрия)",
+                "Единый пакет Snapshot + JSONL (координаты, CE/DE, права, тайминги, RMS).",
+                true,
+                () -> com.akshaykadam.pixelboard.extension.govorun.ReikoVoiceLogger.shareLog(context)));
+        govorunRows.add(new GboardPatchesSettingsContract.ActionRow(
+                "Очистить лог и телеметрию",
+                "Сбросить накопленные события и счётчики перед новым тестом.",
+                true,
+                () -> {
+                    com.akshaykadam.pixelboard.extension.govorun.ReikoVoiceLogger.clear(context);
+                    renderCurrentScreenSafely();
+                }));
         boolean gigaReady = ReikoGigaAmManager.isModelReady(context);
         long gigaMb = Math.max(0L, ReikoGigaAmManager.getInstalledBytes(context) / (1024L * 1024L));
         govorunRows.add(new GboardPatchesSettingsContract.ActionRow(

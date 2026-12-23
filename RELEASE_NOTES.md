@@ -1,12 +1,6 @@
-# Рэйко (261223-0612) — Overlay Test Build (eva7)
+# Рэйко (261223-0741)
 
-## Что исправлено после разбора видео 24502.mp4 и 24510.mp4
-1. **Железобетонный перехват кнопки микрофона для Говоруна 2**:
-   - `GboardGovorunVoicePatch.kt` хукает все подклассы `InputMethodService` с `onStartInputView`.
-   - `GboardExpressiveLookRuntime.applyReikoMicBadge` регистрирует живую кнопку в `GboardTrackpadRuntime.registerLiveMicView`, разворачивает `InputMethodService` из контекста и вешает прямой `OnTouchListener`.
-   - `isTouchInsideView` переведён на экранные координаты (`getLocationOnScreen` + `getRawX/getRawY`).
-2. **Единый короткий код `261223-0612` везде**:
-   - ZIP: `ReiPixelBoard (261223-0612).zip`
-   - APK: `Reiko (261223-0612).apk`
-   - Имя программы: `Рэйко (261223-0612)`
-   - Заголовок настроек: `Настройки Рэйко (261223-0612)`
+- **Чёрный ящик: коррелированный лог + телеметрия (`reiko_voice_telemetry.jsonl`)**: единый пакет со сквозными `seq`, `trace_id`, `uptime_ms`, `dt_ms`.
+- **Снимок телеметрии (Snapshot)**: устройство/SDK, `RECORD_AUDIO`, видимость сервиса `com.govorun.lite` через `queryIntentServices`, сравнение CE vs DE движка, состояние `IME`/`Window`/`InputConnection`, геометрия кнопки микрофона (`rect_screen`), координаты касаний (`rawX/rawY`), задержки `bind_ms` и громкость микрофона `RMS` (без записи вводимого текста).
+- **Экспорт в 1 тап** в `Расширенные настройки` → `Голос и Тихий трекпад`: «Скопировать диагностику (лог + телеметрия)», «Поделиться диагностикой» и «Очистить».
+- Единый короткий код сборки `(261223-0741)` в ZIP, APK, имени приложения и заголовке настроек.

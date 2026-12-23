@@ -28,6 +28,9 @@ import android.widget.ImageView;
 import com.akshaykadam.pixelboard.extension.settings.GboardPatchesSettings;
 import com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.lang.ref.WeakReference;
 import java.util.WeakHashMap;
 
@@ -53,9 +56,49 @@ public final class GboardTrackpadRuntime {
     private static volatile WeakReference<View> LIVE_MIC_VIEW =
             new WeakReference<View>(null);
 
+    private static volatile long lastMicRegLogMs = 0L;
+
+    public static boolean isWindowHooked() {
+        return !HOOKED_WINDOWS.isEmpty();
+    }
+
+    public static JSONObject describeLiveMicView() {
+        JSONObject o = new JSONObject();
+        try {
+            View v = LIVE_MIC_VIEW.get();
+            if (v == null) {
+                o.put("present", false);
+                return o;
+            }
+            o.put("present", true);
+            o.put("class", v.getClass().getSimpleName());
+            o.put("shown", v.isShown());
+            o.put("attached", v.isAttachedToWindow());
+            o.put("w", v.getWidth());
+            o.put("h", v.getHeight());
+            int id = v.getId();
+            if (id != View.NO_ID) {
+                try { o.put("res", v.getResources().getResourceEntryName(id)); } catch (Throwable ignored) {}
+            }
+            int[] loc = new int[2];
+            v.getLocationOnScreen(loc);
+            JSONArray r = new JSONArray();
+            r.put(loc[0]).put(loc[1]).put(loc[0] + v.getWidth()).put(loc[1] + v.getHeight());
+            o.put("rect_screen", r);
+        } catch (Throwable ignored) {}
+        return o;
+    }
+
     public static void registerLiveMicView(View micView) {
         if (micView == null) return;
+        View prev = LIVE_MIC_VIEW.get();
         LIVE_MIC_VIEW = new WeakReference<View>(micView);
+        long now = SystemClock.uptimeMillis();
+        if (prev != micView || now - lastMicRegLogMs > 15000L) {
+            lastMicRegLogMs = now;
+            ReikoVoiceLogger.incMicReg();
+            ReikoVoiceLogger.logEvent(micView.getContext(), "MIC_REG", "registered", describeLiveMicView());
+        }
         InputMethodService existing = CURRENT_IME.get();
         if (existing != null) {
             tryAttachWindowNow(existing);
@@ -162,6 +205,10 @@ public final class GboardTrackpadRuntime {
         ScalingWindowCallback wrapped = new ScalingWindowCallback(service, window, current);
         HOOKED_WINDOWS.put(window, wrapped);
         window.setCallback(wrapped);
+        ReikoVoiceLogger.incWinHook();
+        try {
+            ReikoVoiceLogger.logEvent(service, "WIN_HOOK", "attached", new JSONObject().put("ime", service.getClass().getSimpleName()));
+        } catch (Throwable ignored) {}
         return true;
     }
 
@@ -462,6 +509,9 @@ public final class GboardTrackpadRuntime {
                     if (!wasLong) {
                         float distDp = (float) Math.hypot(event.getX() - micDownX, event.getY() - micDownY)
                                 / Math.max(1f, density);
+                        try {
+                            ReikoVoiceLogger.logEvent(ime, "WIN_UP", "mic_up", new JSONObject().put("dist_dp", Math.round(distDp)));
+                        } catch (Throwable ignored) {}
                         if (distDp <= 28f) {
                             ReikoVoiceRouter.toggleGovorunDictation(ime);
                             refreshGovorunBadge(lastMicView.get(), ime);

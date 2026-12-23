@@ -945,6 +945,16 @@ public final class GboardExpressiveLookRuntime {
                         || GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(eng);
                 int action = event.getActionMasked();
                 if (action == MotionEvent.ACTION_DOWN) {
+                    com.akshaykadam.pixelboard.extension.govorun.ReikoVoiceLogger.startTrace("view");
+                    com.akshaykadam.pixelboard.extension.govorun.ReikoVoiceLogger.incViewDown();
+                    try {
+                        org.json.JSONObject vd = new org.json.JSONObject()
+                                .put("eng", eng)
+                                .put("intercept", intercept)
+                                .put("rawX", Math.round(event.getRawX()))
+                                .put("rawY", Math.round(event.getRawY()));
+                        com.akshaykadam.pixelboard.extension.govorun.ReikoVoiceLogger.logEvent(ctx, "VIEW_DOWN", "mic_view_down", vd);
+                    } catch (Throwable ignored) {}
                     if (!intercept) {
                         swallowed = false;
                         return false;
@@ -959,6 +969,9 @@ public final class GboardExpressiveLookRuntime {
                     swallowed = false;
                     float density = ctx.getResources().getDisplayMetrics().density;
                     float distDp = (float) Math.hypot(event.getRawX() - downX, event.getRawY() - downY) / Math.max(1f, density);
+                    try {
+                        com.akshaykadam.pixelboard.extension.govorun.ReikoVoiceLogger.logEvent(ctx, "VIEW_UP", "mic_view_up", new org.json.JSONObject().put("dist_dp", Math.round(distDp)));
+                    } catch (Throwable ignored) {}
                     if (distDp <= 28f) {
                         ReikoVoiceRouter.toggleGovorunDictation(ctx);
                         applyReikoMicBadge(v);
@@ -966,6 +979,7 @@ public final class GboardExpressiveLookRuntime {
                     return true;
                 }
                 if (action == MotionEvent.ACTION_CANCEL) {
+                    com.akshaykadam.pixelboard.extension.govorun.ReikoVoiceLogger.log(ctx, "VIEW_CANCEL", "canceled");
                     swallowed = false;
                     return true;
                 }
