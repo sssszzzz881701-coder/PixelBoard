@@ -48,6 +48,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class ReikoVoiceRouter {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final AtomicBoolean LISTENING = new AtomicBoolean(false);
+    private static final AtomicBoolean CANCELLED = new AtomicBoolean(false);
     private static volatile IRecognitionService activeService;
     private static volatile ServiceConnection activeConnection;
     private static volatile Context activeAppContext;
@@ -244,9 +245,9 @@ public final class ReikoVoiceRouter {
         activeSessionId = sessionId;
         activeInAppGigaAm = true;
         activeOneShotMode = false;
-        activeInAppGigaAm = false;
+        CANCELLED.set(false);
         LISTENING.set(true);
-        toast(appCtx, "GigaAM-v4: слушаю… (нажми ещё раз для стопа)");
+        ReikoVoicePillOverlay.showListening(appCtx);
 
         Thread t = new Thread(new Runnable() {
             @Override
@@ -275,15 +276,27 @@ public final class ReikoVoiceRouter {
                                 new JSONObject().put("buf", bufSize).put("mode", "gigaam_local"));
                     } catch (Throwable ignored) {}
 
+                    long lastRmsPushMs = 0L;
                     while (LISTENING.get() && sessionId.equals(activeSessionId)) {
                         int read = rec.read(chunk, 0, chunk.length);
                         if (read > 0) {
                             pcm.write(chunk, 0, read);
                             totalBytes += read;
+                            double chunkSumSq = 0.0;
+                            int chunkSamples = 0;
                             for (int i = 0; i + 1 < read; i += 2) {
                                 short s = (short) ((chunk[i] & 0xff) | (chunk[i + 1] << 8));
-                                sumSq += (double) s * (double) s;
+                                double ds = (double) s;
+                                sumSq += ds * ds;
+                                chunkSumSq += ds * ds;
                                 sampleCount++;
+                                chunkSamples++;
+                            }
+                            long nowMs = SystemClock.uptimeMillis();
+                            if (chunkSamples > 0 && nowMs - lastRmsPushMs >= 45L) {
+                                lastRmsPushMs = nowMs;
+                                int chunkRms = (int) Math.sqrt(chunkSumSq / chunkSamples);
+                                ReikoVoicePillOverlay.updateRms(chunkRms);
                             }
                         } else if (read < 0) {
                             break;
@@ -299,10 +312,15 @@ public final class ReikoVoiceRouter {
                                         .put("dur_ms", durMs).put("mode", "gigaam_local"));
                     } catch (Throwable ignored) {}
 
-                    if (totalBytes >= 3200L) {
+                    if (CANCELLED.get()) {
+                        ReikoVoiceLogger.log(appCtx, "GIGAAM", "cancelled_skip_decode");
+                    } else if (totalBytes >= 3200L) {
+                        ReikoVoicePillOverlay.showDecoding(appCtx);
                         byte[] raw = pcm.toByteArray();
                         String text = ReikoGigaAmEngine.decodePcm16(appCtx, raw, raw.length);
-                        if (text != null && !text.isEmpty()) {
+                        if (CANCELLED.get()) {
+                            ReikoVoiceLogger.log(appCtx, "GIGAAM", "cancelled_skip_commit");
+                        } else if (text != null && !text.isEmpty()) {
                             ReikoVoiceLogger.incFinalResult();
                             commitTextOrToast(appCtx, text);
                         } else {
@@ -317,7 +335,9 @@ public final class ReikoVoiceRouter {
                     try { if (rec != null) { rec.stop(); rec.release(); } } catch (Throwable ignored) {}
                     activeInAppGigaAm = false;
                     activeSessionId = null;
+                    CANCELLED.set(false);
                     LISTENING.set(false);
+                    ReikoVoicePillOverlay.hide();
                 }
             }
         }, "GigaAmLocalAudio");
@@ -335,16 +355,33 @@ public final class ReikoVoiceRouter {
         }
     }
 
+    private static boolean startsWithClosingPunct(String s) {
+        if (s == null || s.isEmpty()) return false;
+        char c = s.charAt(0);
+        return c == '.' || c == ',' || c == '!' || c == '?' || c == ':' || c == ';' || c == ')' || c == ']' || c == '\u00BB';
+    }
+
     private static void commitTextOrToast(final Context appCtx, final String text) {
         if (text == null || text.trim().isEmpty()) return;
+        final String trimmed = text.trim();
         MAIN.post(new Runnable() {
             @Override
             public void run() {
                 InputConnection ic = GboardTrackpadRuntime.getCurrentInputConnection();
                 if (ic != null) {
-                    ic.commitText(text.trim() + " ", 1);
+                    String prefix = "";
+                    try {
+                        CharSequence before = ic.getTextBeforeCursor(4, 0);
+                        if (before != null && before.length() > 0) {
+                            char last = before.charAt(before.length() - 1);
+                            if (!Character.isWhitespace(last) && !startsWithClosingPunct(trimmed)) {
+                                prefix = " ";
+                            }
+                        }
+                    } catch (Throwable ignored) {}
+                    ic.commitText(prefix + trimmed, 1);
                 } else {
-                    toast(appCtx, "Говорун: " + text.trim());
+                    toast(appCtx, "GigaAM-v4: " + trimmed);
                 }
             }
         });
@@ -630,17 +667,37 @@ public final class ReikoVoiceRouter {
         stopGovorunDictation(statusMsg, true);
     }
 
+    public static void cancelActiveDictation() {
+        CANCELLED.set(true);
+        boolean wasListening = LISTENING.getAndSet(false);
+        Context ctx = activeAppContext;
+        if (ctx != null) {
+            ReikoVoicePillOverlay.haptic(ctx, ReikoVoicePillOverlay.HAPTIC_CANCEL);
+            ReikoVoiceLogger.log(ctx, "TOGGLE", "cancelled wasListening=" + wasListening);
+        }
+        ReikoVoicePillOverlay.hide();
+        stopGovorunDictation(null, true);
+    }
+
     public static void stopGovorunDictation(final String statusMsg, final boolean immediateCancel) {
         boolean wasListening = LISTENING.getAndSet(false);
-        if (activeAppContext != null && statusMsg != null) {
-            ReikoVoiceLogger.log(activeAppContext, "STOP",
-                    "wasListening=" + wasListening + " cancel=" + immediateCancel + " oneshot=" + activeOneShotMode + " msg=" + statusMsg);
-        }
         final Context ctx = activeAppContext;
-        if (statusMsg != null && (wasListening || statusMsg.contains("Ошибка") || statusMsg.contains("разрешен"))) {
+        if (wasListening && ctx != null && !CANCELLED.get()) {
+            ReikoVoicePillOverlay.haptic(ctx, ReikoVoicePillOverlay.HAPTIC_STOP);
+        }
+        if (ctx != null && statusMsg != null) {
+            ReikoVoiceLogger.log(ctx, "STOP",
+                    "wasListening=" + wasListening + " cancel=" + immediateCancel + " oneshot=" + activeOneShotMode + " gigaam=" + activeInAppGigaAm + " msg=" + statusMsg);
+        }
+        if (immediateCancel || !activeInAppGigaAm) {
+            ReikoVoicePillOverlay.hide();
+        } else if (wasListening && activeInAppGigaAm && !CANCELLED.get()) {
+            ReikoVoicePillOverlay.showDecoding(ctx);
+        }
+        if (statusMsg != null && !activeInAppGigaAm && (wasListening || statusMsg.contains("Ошибка") || statusMsg.contains("разрешен"))) {
             if (ctx != null) toast(ctx, statusMsg);
         }
-        // In normal one-shot stop, keep service bound until audioThread sends api.recognize() and gets callback
+        // In normal one-shot/GigaAM stop, keep session alive until audioThread finishes decoding
         if (!immediateCancel && (activeOneShotMode || activeInAppGigaAm)) {
             return;
         }

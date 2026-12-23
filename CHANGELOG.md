@@ -1,3 +1,13 @@
+# (261223-0925) Рэйко
+
+- **Живая плашка диктовки (`ReikoVoicePillOverlay`)** прямо внутри окна клавиатуры (без лишнего разрешения поверх всех окон):
+  - реальная **осциллограмма (RMS)**, плавно реагирующая на голос;
+  - **таймер записи** (`0:00`, `0:01`...), на этапе декодирования сменяется на `Распознаю…`;
+  - кнопка отмены **`×`** (пропускает расшифровку и вставку) и кнопка стопа **`■`**.
+- **Виброотклик (haptic)** на старт, стоп и отмену записи.
+- **Умный пробел при цепочке диктовок**: проверяет символ перед курсором (`getTextBeforeCursor`) и не оставляет лишний пробел в конце.
+- **Фикс индикации GigaAM-v4**: исправлен сброс `activeInAppGigaAm` в `ReikoVoiceRouter.java` (из-за которого в `eva13` не показывался статус `Распознаю…`).
+
 ## v1.4.2-voice-step4-eva6 (2026-12-23 05:46 МСК)
 - **DIRECT BYTECODE HOOK (`GboardGovorunVoicePatch.kt`):** Injected direct call to `GboardTrackpadRuntime.attachToService(InputMethodService)` at the start of `InputMethodService.onStartInputView`. Previously `GboardGovorunVoicePatch` only called base-repo `GboardGovorunRuntime.onStartInputView`, which did not know about `GboardTrackpadRuntime`, so `attachToService` was never invoked.
 - **Window attach retry (`GboardTrackpadRuntime.java`):** Added MainLooper retry in `attachToService` if `service.getWindow()` is null on first `onStartInputView`.
