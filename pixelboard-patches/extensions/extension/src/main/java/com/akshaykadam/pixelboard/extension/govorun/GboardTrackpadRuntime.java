@@ -234,47 +234,7 @@ public final class GboardTrackpadRuntime {
         private final Runnable micLongPressRunnable = new Runnable() {
             @Override
             public void run() {
-                InputMethodService ime = serviceRef.get();
-                Window w = windowRef.get();
-                if ((!interceptingMic && !micPassThroughLongPress) || ime == null) return;
-                micLongPressFired = true;
-                if (micPassThroughLongPress) {
-                    micPassThroughLongPress = false;
-                    long now = SystemClock.uptimeMillis();
-                    MotionEvent cancelEv = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, micDownX, micDownY, 0);
-                    try {
-                        delegate.dispatchTouchEvent(cancelEv);
-                    } finally {
-                        cancelEv.recycle();
-                    }
-                }
-                String cur = GboardVoiceSelectorSettings.getActiveEngine(ime);
-                String next;
-                String label;
-                if (GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(cur)) {
-                    next = GboardVoiceSelectorSettings.ENGINE_RAMBLER;
-                    label = "Rambler (Google)";
-                } else if (GboardVoiceSelectorSettings.ENGINE_RAMBLER.equals(cur)) {
-                    next = GboardVoiceSelectorSettings.ENGINE_STANDARD;
-                    label = "Обычный (Google)";
-                } else if (GboardVoiceSelectorSettings.ENGINE_STANDARD.equals(cur)) {
-                    next = GboardVoiceSelectorSettings.ENGINE_GOVORUN;
-                    label = "Говорун 2 (API v1)";
-                } else {
-                    next = GboardVoiceSelectorSettings.ENGINE_GOVORUN;
-                    label = "Говорун 2 (API v1)";
-                }
-                GboardVoiceSelectorSettings.setActiveEngine(ime, next);
-                try {
-                    GboardGovorunSettings.writeEnabled(ime, GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(next));
-                    com.akshaykadam.pixelboard.extension.rambler.GboardRamblerSettings.writeRamblerEnabled(
-                            ime, GboardVoiceSelectorSettings.ENGINE_RAMBLER.equals(next));
-                } catch (Throwable ignored) {}
-                if (w != null && w.peekDecorView() != null) {
-                    w.peekDecorView().performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-                }
-                Toast.makeText(ime.getApplicationContext(), "Движок микрофона: " + label, Toast.LENGTH_SHORT).show();
-                refreshGovorunBadge(lastMicView.get(), ime);
+                // Engine cycling on long-press disabled per user feedback (24548.mp4); engine is chosen in Settings.
             }
         };
 
@@ -464,18 +424,46 @@ public final class GboardTrackpadRuntime {
             return null;
         }
 
+        private boolean isTouchOnSoftKeyView(View root, int[] dLoc, float x, float y) {
+            if (root == null || !root.isShown() || root.getWidth() <= 0 || root.getHeight() <= 0) return false;
+            int[] loc = new int[2];
+            root.getLocationInWindow(loc);
+            float left = loc[0] - dLoc[0];
+            float top = loc[1] - dLoc[1];
+            if (x < left || x > left + root.getWidth() || y < top || y > top + root.getHeight()) {
+                return false;
+            }
+            String cls = root.getClass().getSimpleName();
+            if (cls != null && cls.contains("SoftKeyView")) {
+                return true;
+            }
+            if (root instanceof ViewGroup) {
+                ViewGroup vg = (ViewGroup) root;
+                for (int i = vg.getChildCount() - 1; i >= 0; i--) {
+                    if (isTouchOnSoftKeyView(vg.getChildAt(i), dLoc, x, y)) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
         private boolean isInsideBottomSpaceStrip(View decor, float x, float y) {
             if (decor == null || decor.getWidth() <= 0 || decor.getHeight() <= 0) return false;
             View inputArea = decor.findViewById(android.R.id.inputArea);
-            View target = (inputArea != null && inputArea.isShown() && inputArea.getHeight() > 0)
-                    ? inputArea : decor;
+            if (inputArea == null || !inputArea.isShown() || inputArea.getHeight() <= 0) return false;
             int[] dLoc = new int[2];
             int[] tLoc = new int[2];
             decor.getLocationInWindow(dLoc);
-            target.getLocationInWindow(tLoc);
-            float relX = (x - (tLoc[0] - dLoc[0])) / Math.max(1f, target.getWidth());
-            float relY = (y - (tLoc[1] - dLoc[1])) / Math.max(1f, target.getHeight());
-            return relX >= 0.16f && relX <= 0.84f && relY >= 0.72f && relY <= 1.02f;
+            inputArea.getLocationInWindow(tLoc);
+            float relX = (x - (tLoc[0] - dLoc[0])) / Math.max(1f, inputArea.getWidth());
+            float relY = (y - (tLoc[1] - dLoc[1])) / Math.max(1f, inputArea.getHeight());
+            if (!(relX >= 0.18f && relX <= 0.82f && relY >= 0.78f && relY <= 1.02f)) {
+                return false;
+            }
+            // Only activate trackpad slowdown on an actual typing SoftKeyView (spacebar),
+            // never on Hold-and-drag-to-customize tiles (Theme/GIF/One-handed/etc.).
+            return isTouchOnSoftKeyView(inputArea, dLoc, x, y);
         }
 
         @Override

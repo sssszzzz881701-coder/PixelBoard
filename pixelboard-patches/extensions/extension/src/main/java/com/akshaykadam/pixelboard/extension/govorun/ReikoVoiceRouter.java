@@ -7,6 +7,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.ServiceConnection;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.graphics.drawable.Drawable;
 import android.media.AudioFormat;
@@ -24,21 +25,24 @@ import android.widget.Toast;
 
 import com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings;
 import com.govorun.api.v1.IContinuousRecognitionCallback;
+import com.govorun.api.v1.IRecognitionCallback;
 import com.govorun.api.v1.IRecognitionService;
+
+import org.json.JSONObject;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.util.UUID;
-import org.json.JSONObject;
-
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * PixelBoard 1.4.2-voice-step3 unified voice router:
- * - Real live Govorun 2 AIDL v1 continuous dictation (AudioRecord PCM 16kHz mono 16-bit -> Pipe -> InputConnection).
- * - BAL-safe authorization flow for Govorun 2 (com.govorun.lite).
- * - Download/status wiring for GigaAM-v4 (Option A).
- * - Dynamic mic emblem lookup via ReikoMicBadgeFactory.
+ * PixelBoard 1.4.2-voice-step4-eva11 unified voice router:
+ * - Queries Govorun 2 capabilities & version before starting recognition.
+ * - Uses plain recognizeContinuous (without experimental profile bitmask).
+ * - Automatically falls back to one-shot file recognition (api.recognize) if continuous
+ *   is unsupported or closes the pipe immediately (EPIPE at 0 bytes).
+ * - Clean EOF-first stop so final results are never killed by premature cancel().
  */
 public final class ReikoVoiceRouter {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
@@ -48,6 +52,7 @@ public final class ReikoVoiceRouter {
     private static volatile Context activeAppContext;
     private static volatile String activeSessionId;
     private static volatile Thread audioThread;
+    private static volatile boolean activeOneShotMode;
     private static volatile long lastToggleUptimeMs = 0L;
 
     private ReikoVoiceRouter() {}
@@ -88,7 +93,7 @@ public final class ReikoVoiceRouter {
         ReikoVoiceLogger.incToggle();
         if (LISTENING.get()) {
             ReikoVoiceLogger.log(context, "TOGGLE", "stop_requested");
-            stopGovorunDictation("Остановлено");
+            stopGovorunDictation(activeOneShotMode ? "Распознаю…" : "Остановлено", false);
             return;
         }
         String activeEngine = GboardVoiceSelectorSettings.getActiveEngine(context);
@@ -124,6 +129,7 @@ public final class ReikoVoiceRouter {
         }
         final Context appCtx = context.getApplicationContext();
         activeAppContext = appCtx;
+        activeOneShotMode = false;
         LISTENING.set(true);
         final long bindStartMs = SystemClock.uptimeMillis();
         toast(appCtx, "Говорун 2: слушаю… (нажми ещё раз для стопа)");
@@ -139,7 +145,7 @@ public final class ReikoVoiceRouter {
                 try {
                     IRecognitionService api = IRecognitionService.Stub.asInterface(binder);
                     if (api == null) {
-                        stopGovorunDictation("Не удалось подключить AIDL Говоруна");
+                        stopGovorunDictation("Не удалось подключить AIDL Говоруна", true);
                         return;
                     }
                     activeService = api;
@@ -150,7 +156,7 @@ public final class ReikoVoiceRouter {
                     } catch (Throwable ignored) {}
                     if (proto != ReikoGovorunApiContract.PROTOCOL_VERSION) {
                         stopGovorunDictation(ReikoGovorunApiContract.formatError(
-                                ReikoGovorunApiContract.ERROR_UNSUPPORTED_VERSION, "v" + proto));
+                                ReikoGovorunApiContract.ERROR_UNSUPPORTED_VERSION, "v" + proto), true);
                         return;
                     }
                     String pkg = appCtx.getPackageName();
@@ -162,23 +168,35 @@ public final class ReikoVoiceRouter {
                     if (auth != ReikoGovorunApiContract.AUTHORIZATION_GRANTED) {
                         PendingIntent pi = api.createAuthorizationRequest(pkg);
                         ReikoVoiceLogger.log(appCtx, "AIDL", "unauthorized_pi=" + (pi != null));
-                        stopGovorunDictation("Требуется разрешение в Говоруне");
+                        stopGovorunDictation("Требуется разрешение в Говоруне", true);
                         if (pi != null) {
                             launchAuthIntent(context, pi);
                         }
                         return;
                     }
-                    startContinuousPipeSession(appCtx, api, pkg);
+                    int caps = -1;
+                    boolean contSupported = false;
+                    try { caps = api.getCapabilities(); } catch (Throwable ignored) {}
+                    try { contSupported = api.supportsContinuousRecognition(); } catch (Throwable ignored) {}
+                    String govVer = getGovorunVersion(appCtx);
+                    try {
+                        JSONObject d = new JSONObject()
+                                .put("gov_ver", govVer)
+                                .put("caps", caps)
+                                .put("cont", contSupported);
+                        ReikoVoiceLogger.logEvent(appCtx, "AIDL", "caps", d);
+                    } catch (Throwable ignored) {}
+                    startAdaptiveSession(appCtx, api, this, pkg, contSupported);
                 } catch (Throwable t) {
                     ReikoVoiceLogger.incErr();
                     ReikoVoiceLogger.log(appCtx, "ERR", "onServiceConnected: " + t.getClass().getSimpleName() + ": " + t.getMessage());
-                    stopGovorunDictation("Ошибка старта Говоруна: " + t.getMessage());
+                    stopGovorunDictation("Ошибка старта Говоруна: " + t.getMessage(), true);
                 }
             }
 
             @Override
             public void onServiceDisconnected(ComponentName name) {
-                stopGovorunDictation(null);
+                stopGovorunDictation(null, true);
             }
         };
         activeConnection = conn;
@@ -197,83 +215,131 @@ public final class ReikoVoiceRouter {
             ReikoVoiceLogger.log(appCtx, "ERR", "bindService_ex: " + t.getClass().getSimpleName() + ": " + t.getMessage());
         }
         if (!bound) {
-            stopGovorunDictation("bindService к Говоруну не удался");
+            stopGovorunDictation("bindService к Говоруну не удался", true);
         }
     }
 
-    private static void startContinuousPipeSession(final Context appCtx, final IRecognitionService api, final String pkg)
-            throws Exception {
+    private static String getGovorunVersion(Context ctx) {
+        try {
+            PackageInfo pi = ctx.getPackageManager().getPackageInfo(ReikoGovorunApiContract.GOVORUN_PACKAGE, 0);
+            long code = Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode;
+            return (pi.versionName != null ? pi.versionName : "?") + " (" + code + ")";
+        } catch (Throwable t) {
+            return "unknown";
+        }
+    }
+
+    private static void commitTextOrToast(final Context appCtx, final String text) {
+        if (text == null || text.trim().isEmpty()) return;
+        MAIN.post(new Runnable() {
+            @Override
+            public void run() {
+                InputConnection ic = GboardTrackpadRuntime.getCurrentInputConnection();
+                if (ic != null) {
+                    ic.commitText(text.trim() + " ", 1);
+                } else {
+                    toast(appCtx, "Говорун: " + text.trim());
+                }
+            }
+        });
+    }
+
+    private static void startAdaptiveSession(
+            final Context appCtx,
+            final IRecognitionService api,
+            final ServiceConnection conn,
+            final String pkg,
+            final boolean tryContinuous) throws Exception {
         final String sessionId = "pb-" + UUID.randomUUID().toString();
         activeSessionId = sessionId;
-        final ParcelFileDescriptor[] pipe = ParcelFileDescriptor.createPipe();
-        final ParcelFileDescriptor readEnd = pipe[0];
-        final ParcelFileDescriptor writeEnd = pipe[1];
 
-        final IContinuousRecognitionCallback.Stub cb = new IContinuousRecognitionCallback.Stub() {
-            @Override public void onReady(String sid) {
-                ReikoVoiceLogger.log(appCtx, "CB", "onReady");
-            }
-            @Override public void onSpeechStateChanged(String sid, boolean active) {
-                try {
-                    ReikoVoiceLogger.logEvent(appCtx, "CB", "speech", new JSONObject().put("active", active));
-                } catch (Throwable ignored) {}
-            }
-            @Override
-            public void onFinalResult(String sid, long sequence, final String text) {
-                ReikoVoiceLogger.incFinalResult();
-                try {
-                    JSONObject d = new JSONObject()
-                            .put("seq_cb", sequence)
-                            .put("len", text == null ? 0 : text.length())
-                            .put("ic", GboardTrackpadRuntime.getCurrentInputConnection() != null);
-                    ReikoVoiceLogger.logEvent(appCtx, "CB", "onFinalResult", d);
-                } catch (Throwable ignored) {}
-                if (text == null || text.trim().isEmpty()) return;
-                MAIN.post(new Runnable() {
-                    @Override
-                    public void run() {
-                        InputConnection ic = GboardTrackpadRuntime.getCurrentInputConnection();
-                        if (ic != null) {
-                            String out = text.trim() + " ";
-                            ic.commitText(out, 1);
-                        } else {
-                            toast(appCtx, "Говорун: " + text.trim());
-                        }
+        ParcelFileDescriptor readEndLocal = null;
+        ParcelFileDescriptor writeEndLocal = null;
+        boolean continuousStarted = false;
+
+        if (tryContinuous) {
+            final IContinuousRecognitionCallback.Stub cb = new IContinuousRecognitionCallback.Stub() {
+                @Override public void onReady(String sid) {
+                    ReikoVoiceLogger.log(appCtx, "CB", "onReady");
+                }
+                @Override public void onSpeechStateChanged(String sid, boolean active) {
+                    try {
+                        ReikoVoiceLogger.logEvent(appCtx, "CB", "speech", new JSONObject().put("active", active));
+                    } catch (Throwable ignored) {}
+                }
+                @Override
+                public void onFinalResult(String sid, long sequence, final String text) {
+                    ReikoVoiceLogger.incFinalResult();
+                    try {
+                        JSONObject d = new JSONObject()
+                                .put("seq_cb", sequence)
+                                .put("len", text == null ? 0 : text.length())
+                                .put("ic", GboardTrackpadRuntime.getCurrentInputConnection() != null);
+                        ReikoVoiceLogger.logEvent(appCtx, "CB", "onFinalResult", d);
+                    } catch (Throwable ignored) {}
+                    commitTextOrToast(appCtx, text);
+                }
+                @Override
+                public void onStopped(String sid) {
+                    ReikoVoiceLogger.log(appCtx, "CB", "onStopped");
+                    if (!activeOneShotMode) {
+                        stopGovorunDictation(null, false);
                     }
-                });
-            }
-            @Override
-            public void onStopped(String sid) {
-                stopGovorunDictation(null);
-            }
-            @Override
-            public void onError(String sid, int code, String safeMessage) {
-                ReikoVoiceLogger.incErr();
-                try {
-                    JSONObject d = new JSONObject().put("code", code).put("safe_msg", safeMessage);
-                    ReikoVoiceLogger.logEvent(appCtx, "ERR", "aidl_onError", d);
-                } catch (Throwable ignored) {}
-                stopGovorunDictation(ReikoGovorunApiContract.formatError(code, safeMessage));
-            }
-            @Override
-            public void onFinalResultTimed(String sid, long seq, String text, long[] s, long[] e, String[] w) {
-                onFinalResult(sid, seq, text);
-            }
-            @Override public void onPrimaryDictation(String sid, boolean active, long elapsed) {}
-        };
+                }
+                @Override
+                public void onError(String sid, int code, String safeMessage) {
+                    ReikoVoiceLogger.incErr();
+                    try {
+                        JSONObject d = new JSONObject().put("code", code).put("safe_msg", safeMessage);
+                        ReikoVoiceLogger.logEvent(appCtx, "ERR", "aidl_onError", d);
+                    } catch (Throwable ignored) {}
+                    if (!activeOneShotMode) {
+                        stopGovorunDictation(ReikoGovorunApiContract.formatError(code, safeMessage), true);
+                    }
+                }
+                @Override
+                public void onFinalResultTimed(String sid, long seq, String text, long[] s, long[] e, String[] w) {
+                    onFinalResult(sid, seq, text);
+                }
+                @Override public void onPrimaryDictation(String sid, boolean active, long elapsed) {}
+            };
 
-        int profile = 1 | (1 << 17);
-        try {
-            api.recognizeContinuousWithProfile(pkg, sessionId, readEnd, 16000, 1, 16, profile, cb);
-        } finally {
-            try { readEnd.close(); } catch (Throwable ignored) {}
+            try {
+                ParcelFileDescriptor[] pipe = ParcelFileDescriptor.createPipe();
+                readEndLocal = pipe[0];
+                writeEndLocal = pipe[1];
+                api.recognizeContinuous(pkg, sessionId, readEndLocal, 16000, 1, 16, cb);
+                continuousStarted = true;
+                ReikoVoiceLogger.log(appCtx, "AIDL", "mode=continuous");
+            } catch (Throwable t) {
+                ReikoVoiceLogger.log(appCtx, "ERR", "continuous_start_fail: " + t.getClass().getSimpleName() + ": " + t.getMessage());
+                try { if (writeEndLocal != null) writeEndLocal.close(); } catch (Throwable ignored) {}
+                writeEndLocal = null;
+                continuousStarted = false;
+            } finally {
+                try { if (readEndLocal != null) readEndLocal.close(); } catch (Throwable ignored) {}
+            }
+        }
+
+        final boolean initialContinuous = continuousStarted;
+        final ParcelFileDescriptor pipeWriteEnd = writeEndLocal;
+        if (!initialContinuous) {
+            activeOneShotMode = true;
+            ReikoVoiceLogger.log(appCtx, "AIDL", "mode=oneshot_file");
         }
 
         Thread t = new Thread(new Runnable() {
             @Override
             public void run() {
                 AudioRecord rec = null;
-                FileOutputStream fos = null;
+                FileOutputStream pipeOut = null;
+                FileOutputStream fileOut = null;
+                File pcmFile = null;
+                boolean usingFile = !initialContinuous;
+                long totalBytes = 0L;
+                double sumSq = 0.0;
+                long sampleCount = 0L;
+                long audioStartMs = 0L;
                 try {
                     int minBuf = AudioRecord.getMinBufferSize(
                             16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
@@ -281,24 +347,53 @@ public final class ReikoVoiceRouter {
                     rec = new AudioRecord(MediaRecorder.AudioSource.MIC,
                             16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufSize);
                     if (rec.getState() != AudioRecord.STATE_INITIALIZED) {
-                        stopGovorunDictation("Не удалось открыть микрофон (AudioRecord)");
+                        stopGovorunDictation("Не удалось открыть микрофон (AudioRecord)", true);
                         return;
                     }
-                    fos = new FileOutputStream(writeEnd.getFileDescriptor());
+                    if (!usingFile && pipeWriteEnd != null) {
+                        pipeOut = new FileOutputStream(pipeWriteEnd.getFileDescriptor());
+                    } else {
+                        usingFile = true;
+                        activeOneShotMode = true;
+                        pcmFile = new File(appCtx.getCacheDir(), "reiko_pcm_" + sessionId + ".pcm");
+                        fileOut = new FileOutputStream(pcmFile);
+                    }
                     byte[] chunk = new byte[1024];
                     rec.startRecording();
                     ReikoVoiceLogger.incAudioStart();
-                    long audioStartMs = SystemClock.uptimeMillis();
+                    audioStartMs = SystemClock.uptimeMillis();
                     try {
-                        ReikoVoiceLogger.logEvent(appCtx, "AUDIO", "started", new JSONObject().put("buf", bufSize));
+                        JSONObject d = new JSONObject()
+                                .put("buf", bufSize)
+                                .put("mode", usingFile ? "oneshot_file" : "continuous");
+                        ReikoVoiceLogger.logEvent(appCtx, "AUDIO", "started", d);
                     } catch (Throwable ignored) {}
-                    long totalBytes = 0L;
-                    double sumSq = 0.0;
-                    long sampleCount = 0L;
+
                     while (LISTENING.get() && sessionId.equals(activeSessionId)) {
                         int read = rec.read(chunk, 0, chunk.length);
                         if (read > 0) {
-                            fos.write(chunk, 0, read);
+                            if (!usingFile && pipeOut != null) {
+                                try {
+                                    pipeOut.write(chunk, 0, read);
+                                } catch (IOException pipeErr) {
+                                    if (totalBytes == 0L) {
+                                        // Govorun closed continuous pipe before first write -> seamless one-shot fallback
+                                        ReikoVoiceLogger.log(appCtx, "ERR", "continuous_epipe_fallback_oneshot: " + pipeErr.getMessage());
+                                        try { pipeOut.close(); } catch (Throwable ignored) {}
+                                        pipeOut = null;
+                                        try { if (pipeWriteEnd != null) pipeWriteEnd.close(); } catch (Throwable ignored) {}
+                                        usingFile = true;
+                                        activeOneShotMode = true;
+                                        pcmFile = new File(appCtx.getCacheDir(), "reiko_pcm_" + sessionId + ".pcm");
+                                        fileOut = new FileOutputStream(pcmFile);
+                                        fileOut.write(chunk, 0, read);
+                                    } else {
+                                        throw pipeErr;
+                                    }
+                                }
+                            } else if (fileOut != null) {
+                                fileOut.write(chunk, 0, read);
+                            }
                             totalBytes += read;
                             for (int i = 0; i + 1 < read; i += 2) {
                                 short s = (short) ((chunk[i] & 0xff) | (chunk[i + 1] << 8));
@@ -309,25 +404,43 @@ public final class ReikoVoiceRouter {
                             break;
                         }
                     }
-                    try { fos.flush(); } catch (Throwable ignored) {}
+
+                    if (pipeOut != null) {
+                        try { pipeOut.flush(); } catch (Throwable ignored) {}
+                    }
+                    if (fileOut != null) {
+                        try { fileOut.flush(); } catch (Throwable ignored) {}
+                        try { fileOut.close(); } catch (Throwable ignored) {}
+                        fileOut = null;
+                    }
                     int rms = sampleCount > 0L ? (int) Math.sqrt(sumSq / sampleCount) : 0;
+                    long durMs = audioStartMs > 0L ? (SystemClock.uptimeMillis() - audioStartMs) : 0L;
                     try {
                         JSONObject d = new JSONObject()
                                 .put("bytes", totalBytes)
                                 .put("rms", rms)
-                                .put("dur_ms", SystemClock.uptimeMillis() - audioStartMs);
+                                .put("dur_ms", durMs)
+                                .put("mode", usingFile ? "oneshot_file" : "continuous");
                         ReikoVoiceLogger.logEvent(appCtx, "AUDIO", "finished", d);
                     } catch (Throwable ignored) {}
+
+                    if (usingFile && pcmFile != null && pcmFile.exists() && totalBytes > 0L) {
+                        submitOneShotFile(appCtx, api, conn, pkg, sessionId + "-os", pcmFile);
+                    }
                 } catch (Throwable err) {
                     ReikoVoiceLogger.incErr();
                     ReikoVoiceLogger.log(appCtx, "ERR", "audio_pipe: " + err.getClass().getSimpleName() + ": " + err.getMessage());
+                    if (pcmFile != null) {
+                        try { pcmFile.delete(); } catch (Throwable ignored) {}
+                    }
                     if (LISTENING.get()) {
-                        stopGovorunDictation("Ошибка записи Говоруна: " + err.getMessage());
+                        stopGovorunDictation("Ошибка записи Говоруна: " + err.getMessage(), true);
                     }
                 } finally {
                     try { if (rec != null) { rec.stop(); rec.release(); } } catch (Throwable ignored) {}
-                    try { if (fos != null) fos.close(); } catch (Throwable ignored) {}
-                    try { writeEnd.close(); } catch (Throwable ignored) {}
+                    try { if (pipeOut != null) pipeOut.close(); } catch (Throwable ignored) {}
+                    try { if (fileOut != null) fileOut.close(); } catch (Throwable ignored) {}
+                    try { if (pipeWriteEnd != null) pipeWriteEnd.close(); } catch (Throwable ignored) {}
                 }
             }
         }, "GovorunAudioPipe");
@@ -335,29 +448,112 @@ public final class ReikoVoiceRouter {
         t.start();
     }
 
+    private static void submitOneShotFile(
+            final Context appCtx,
+            final IRecognitionService api,
+            final ServiceConnection conn,
+            final String pkg,
+            final String oneShotSessionId,
+            final File pcmFile) {
+        ParcelFileDescriptor pfd = null;
+        try {
+            pfd = ParcelFileDescriptor.open(pcmFile, ParcelFileDescriptor.MODE_READ_ONLY);
+            final IRecognitionCallback.Stub oneShotCb = new IRecognitionCallback.Stub() {
+                @Override
+                public void onFinalResult(String sid, final String text) {
+                    ReikoVoiceLogger.incFinalResult();
+                    try {
+                        JSONObject d = new JSONObject()
+                                .put("mode", "oneshot")
+                                .put("len", text == null ? 0 : text.length())
+                                .put("ic", GboardTrackpadRuntime.getCurrentInputConnection() != null);
+                        ReikoVoiceLogger.logEvent(appCtx, "CB", "onFinalResult", d);
+                    } catch (Throwable ignored) {}
+                    commitTextOrToast(appCtx, text);
+                    cleanupOneShot(appCtx, conn, pcmFile);
+                }
+
+                @Override
+                public void onError(String sid, int code, String safeMessage) {
+                    ReikoVoiceLogger.incErr();
+                    try {
+                        JSONObject d = new JSONObject()
+                                .put("mode", "oneshot")
+                                .put("code", code)
+                                .put("safe_msg", safeMessage);
+                        ReikoVoiceLogger.logEvent(appCtx, "ERR", "aidl_oneshot_onError", d);
+                    } catch (Throwable ignored) {}
+                    toast(appCtx, ReikoGovorunApiContract.formatError(code, safeMessage));
+                    cleanupOneShot(appCtx, conn, pcmFile);
+                }
+
+                @Override
+                public void onFinalResultTimed(String sid, String text, long[] s, long[] e, String[] w) {
+                    onFinalResult(sid, text);
+                }
+            };
+            api.recognize(pkg, oneShotSessionId, pfd, 16000, 1, 16, oneShotCb);
+            ReikoVoiceLogger.log(appCtx, "AIDL", "recognize_oneshot_sent len=" + pcmFile.length());
+        } catch (Throwable t) {
+            ReikoVoiceLogger.incErr();
+            ReikoVoiceLogger.log(appCtx, "ERR", "oneshot_send: " + t.getClass().getSimpleName() + ": " + t.getMessage());
+            toast(appCtx, "Ошибка отправки аудио в Говорун: " + t.getMessage());
+            cleanupOneShot(appCtx, conn, pcmFile);
+        } finally {
+            try { if (pfd != null) pfd.close(); } catch (Throwable ignored) {}
+        }
+    }
+
+    private static void cleanupOneShot(final Context appCtx, final ServiceConnection conn, final File pcmFile) {
+        activeOneShotMode = false;
+        activeService = null;
+        activeSessionId = null;
+        activeConnection = null;
+        if (pcmFile != null) {
+            try { pcmFile.delete(); } catch (Throwable ignored) {}
+        }
+        if (conn != null && appCtx != null) {
+            MAIN.postDelayed(new Runnable() {
+                @Override
+                public void run() { safeUnbind(appCtx, conn); }
+            }, 300L);
+        }
+    }
+
     public static void stopGovorunDictation(final String statusMsg) {
+        stopGovorunDictation(statusMsg, true);
+    }
+
+    public static void stopGovorunDictation(final String statusMsg, final boolean immediateCancel) {
         boolean wasListening = LISTENING.getAndSet(false);
         if (activeAppContext != null && statusMsg != null) {
-            ReikoVoiceLogger.log(activeAppContext, "STOP", "wasListening=" + wasListening + " msg=" + statusMsg);
+            ReikoVoiceLogger.log(activeAppContext, "STOP",
+                    "wasListening=" + wasListening + " cancel=" + immediateCancel + " oneshot=" + activeOneShotMode + " msg=" + statusMsg);
+        }
+        final Context ctx = activeAppContext;
+        if (statusMsg != null && (wasListening || statusMsg.contains("Ошибка") || statusMsg.contains("разрешен"))) {
+            if (ctx != null) toast(ctx, statusMsg);
+        }
+        // In normal one-shot stop, keep service bound until audioThread sends api.recognize() and gets callback
+        if (!immediateCancel && activeOneShotMode) {
+            return;
         }
         final IRecognitionService svc = activeService;
         final String sid = activeSessionId;
-        final Context ctx = activeAppContext;
         final ServiceConnection conn = activeConnection;
         activeService = null;
         activeSessionId = null;
         activeConnection = null;
-        if (svc != null && sid != null && ctx != null) {
+        activeOneShotMode = false;
+        if (immediateCancel && svc != null && sid != null && ctx != null) {
             try { svc.cancel(ctx.getPackageName(), sid); } catch (RemoteException ignored) {}
         }
         if (conn != null && ctx != null) {
+            long delayMs = immediateCancel ? 300L : 2000L;
             MAIN.postDelayed(new Runnable() {
                 @Override
                 public void run() { safeUnbind(ctx, conn); }
-            }, 300L);
-        }
-        if (statusMsg != null && (wasListening || statusMsg.contains("Ошибка") || statusMsg.contains("разрешен"))) {
-            if (ctx != null) toast(ctx, statusMsg);
+            }, delayMs);
         }
     }
 
