@@ -149,6 +149,7 @@ public final class GboardTrackpadRuntime {
         private static final long MIC_LONG_PRESS_MS = 450L;
         private final Handler micHandler = new Handler(Looper.getMainLooper());
         private boolean interceptingMic;
+        private boolean micPassThroughLongPress;
         private boolean micLongPressFired;
         private float micDownX;
         private float micDownY;
@@ -158,8 +159,18 @@ public final class GboardTrackpadRuntime {
             public void run() {
                 InputMethodService ime = serviceRef.get();
                 Window w = windowRef.get();
-                if (!interceptingMic || ime == null) return;
+                if ((!interceptingMic && !micPassThroughLongPress) || ime == null) return;
                 micLongPressFired = true;
+                if (micPassThroughLongPress) {
+                    micPassThroughLongPress = false;
+                    long now = SystemClock.uptimeMillis();
+                    MotionEvent cancelEv = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, micDownX, micDownY, 0);
+                    try {
+                        delegate.dispatchTouchEvent(cancelEv);
+                    } finally {
+                        cancelEv.recycle();
+                    }
+                }
                 String cur = GboardVoiceSelectorSettings.getActiveEngine(ime);
                 String next;
                 String label;
@@ -177,6 +188,9 @@ public final class GboardTrackpadRuntime {
                     label = "Говорун 2 (API v1)";
                 }
                 GboardVoiceSelectorSettings.setActiveEngine(ime, next);
+                try {
+                    GboardGovorunSettings.writeEnabled(ime, GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(next));
+                } catch (Throwable ignored) {}
                 if (w != null && w.peekDecorView() != null) {
                     w.peekDecorView().performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
                 }
@@ -198,7 +212,7 @@ public final class GboardTrackpadRuntime {
             float relX = (x - (sLoc[0] - dLoc[0])) / Math.max(1f, (float) searchRoot.getWidth());
             float relY = (y - areaTop) / Math.max(1f, (float) areaHeight);
             // Strictly the top-right toolbar corner where Gboard/PixelBoard puts the mic button
-            return relX >= 0.80f && relX <= 1.00f && relY >= -0.02f && relY <= 0.21f;
+            return relX >= 0.80f && relX <= 1.00f && relY >= -0.02f && relY <= 0.26f;
         }
 
         private boolean shouldInterceptGovorunMic(Context ctx) {
@@ -384,8 +398,25 @@ public final class GboardTrackpadRuntime {
                 return true;
             }
 
-            if (action == MotionEvent.ACTION_DOWN && event.getPointerCount() == 1
-                    && decor != null && shouldInterceptGovorunMic(ime)) {
+            if (micPassThroughLongPress) {
+                if (action == MotionEvent.ACTION_MOVE) {
+                    float moveDp = (float) Math.hypot(event.getX() - micDownX, event.getY() - micDownY)
+                            / Math.max(1f, density);
+                    if (moveDp > 18f) {
+                        micPassThroughLongPress = false;
+                        micHandler.removeCallbacks(micLongPressRunnable);
+                    }
+                } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                    micPassThroughLongPress = false;
+                    micHandler.removeCallbacks(micLongPressRunnable);
+                    if (micLongPressFired) {
+                        micLongPressFired = false;
+                        return true;
+                    }
+                }
+            }
+
+            if (action == MotionEvent.ACTION_DOWN && event.getPointerCount() == 1 && decor != null) {
                 View inputArea = decor.findViewById(android.R.id.inputArea);
                 View searchRoot = (inputArea != null && inputArea.isShown() && inputArea.getHeight() > 0)
                         ? inputArea : decor;
@@ -407,15 +438,20 @@ public final class GboardTrackpadRuntime {
                     hitMic = true;
                 }
                 if (hitMic) {
-                    interceptingMic = true;
                     micLongPressFired = false;
                     micDownX = event.getX();
                     micDownY = event.getY();
                     micHandler.removeCallbacks(micLongPressRunnable);
                     micHandler.postDelayed(micLongPressRunnable, MIC_LONG_PRESS_MS);
-                    trackingSpace = false;
-                    scalingActive = false;
-                    return true;
+                    if (shouldInterceptGovorunMic(ime)) {
+                        interceptingMic = true;
+                        micPassThroughLongPress = false;
+                        trackingSpace = false;
+                        scalingActive = false;
+                        return true;
+                    } else {
+                        micPassThroughLongPress = true;
+                    }
                 }
             }
 

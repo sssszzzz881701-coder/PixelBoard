@@ -3333,7 +3333,8 @@ public final class GboardPatchesSettingsActivity extends Activity
                 }));
         String activeVoiceEngine = GboardVoiceSelectorSettings.getActiveEngine(context);
         boolean useGovorunPrimary = govorunEnabled && govorunInstalled
-                && !GboardVoiceSelectorSettings.ENGINE_STANDARD.equals(activeVoiceEngine);
+                && (GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(activeVoiceEngine)
+                    || GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(activeVoiceEngine));
         govorunRows.add(new GboardPatchesSettingsContract.ToggleRow(
                 "Использовать Говорун как основной",
                 "Вкл — Говорун (AIDL v1); Выкл — Rambler / стандартный голосовой ввод.",
@@ -3344,6 +3345,10 @@ public final class GboardPatchesSettingsActivity extends Activity
                             context,
                             value ? GboardVoiceSelectorSettings.ENGINE_GOVORUN
                                   : GboardVoiceSelectorSettings.ENGINE_STANDARD);
+                    GboardGovorunSettings.writeEnabled(context, value);
+                    if (value) {
+                        GboardRamblerSettings.writeRamblerEnabled(context, false);
+                    }
                     renderCurrentScreenSafely();
                 }));
         govorunRows.add(new GboardPatchesSettingsContract.ActionRow(

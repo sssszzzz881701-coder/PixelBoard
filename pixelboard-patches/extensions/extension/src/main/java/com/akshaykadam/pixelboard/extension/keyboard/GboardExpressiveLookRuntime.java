@@ -940,31 +940,6 @@ public final class GboardExpressiveLookRuntime {
             if (icon == null) {
                 return;
             }
-            if (GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(engine)
-                    && !Boolean.TRUE.equals(govorunMicHooked.get(micButton))) {
-                govorunMicHooked.put(micButton, Boolean.TRUE);
-                micButton.setOnTouchListener((v, ev) -> {
-                    String curEng = GboardVoiceSelectorSettings.getActiveEngine(v.getContext());
-                    if (!GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(curEng)) {
-                        return false;
-                    }
-                    int act = ev.getActionMasked();
-                    if (act == android.view.MotionEvent.ACTION_DOWN) {
-                        v.setPressed(true);
-                        return true;
-                    }
-                    if (act == android.view.MotionEvent.ACTION_UP) {
-                        v.setPressed(false);
-                        ReikoVoiceRouter.toggleGovorunDictation(v.getContext());
-                        return true;
-                    }
-                    if (act == android.view.MotionEvent.ACTION_CANCEL) {
-                        v.setPressed(false);
-                        return true;
-                    }
-                    return true;
-                });
-            }
             boolean active = micButton.isActivated() || micButton.isSelected()
                     || ReikoVoiceRouter.isGovorunListening();
             Drawable current = icon.getDrawable();
