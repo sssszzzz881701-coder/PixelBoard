@@ -424,7 +424,7 @@ public final class GboardTrackpadRuntime {
             return null;
         }
 
-        private boolean isTouchOnSoftKeyView(View root, int[] dLoc, float x, float y) {
+        private boolean isTouchOnRealSpacebar(View root, int[] dLoc, float x, float y) {
             if (root == null || !root.isShown() || root.getWidth() <= 0 || root.getHeight() <= 0) return false;
             int[] loc = new int[2];
             root.getLocationInWindow(loc);
@@ -433,14 +433,26 @@ public final class GboardTrackpadRuntime {
             if (x < left || x > left + root.getWidth() || y < top || y > top + root.getHeight()) {
                 return false;
             }
-            String cls = root.getClass().getSimpleName();
-            if (cls != null && cls.contains("SoftKeyView")) {
-                return true;
+            int id = root.getId();
+            if (id != View.NO_ID) {
+                try {
+                    String name = root.getResources().getResourceEntryName(id);
+                    if (name != null && (name.contains("space") || name.equals("key_pos_space"))) {
+                        return true;
+                    }
+                } catch (Throwable ignored) {}
+            }
+            CharSequence desc = root.getContentDescription();
+            if (desc != null) {
+                String s = desc.toString().toLowerCase();
+                if (s.equals("space") || s.equals("пробел") || s.contains("space bar")) {
+                    return true;
+                }
             }
             if (root instanceof ViewGroup) {
                 ViewGroup vg = (ViewGroup) root;
                 for (int i = vg.getChildCount() - 1; i >= 0; i--) {
-                    if (isTouchOnSoftKeyView(vg.getChildAt(i), dLoc, x, y)) {
+                    if (isTouchOnRealSpacebar(vg.getChildAt(i), dLoc, x, y)) {
                         return true;
                     }
                 }
@@ -453,17 +465,10 @@ public final class GboardTrackpadRuntime {
             View inputArea = decor.findViewById(android.R.id.inputArea);
             if (inputArea == null || !inputArea.isShown() || inputArea.getHeight() <= 0) return false;
             int[] dLoc = new int[2];
-            int[] tLoc = new int[2];
             decor.getLocationInWindow(dLoc);
-            inputArea.getLocationInWindow(tLoc);
-            float relX = (x - (tLoc[0] - dLoc[0])) / Math.max(1f, inputArea.getWidth());
-            float relY = (y - (tLoc[1] - dLoc[1])) / Math.max(1f, inputArea.getHeight());
-            if (!(relX >= 0.18f && relX <= 0.82f && relY >= 0.78f && relY <= 1.02f)) {
-                return false;
-            }
-            // Only activate trackpad slowdown on an actual typing SoftKeyView (spacebar),
-            // never on Hold-and-drag-to-customize tiles (Theme/GIF/One-handed/etc.).
-            return isTouchOnSoftKeyView(inputArea, dLoc, x, y);
+            // Strictly match ONLY the actual spacebar key (id contains "space" or contentDescription "space"/"пробел").
+            // Never matches Hold-and-drag-to-customize tiles (Theme/Undo/Settings/Resize/etc.).
+            return isTouchOnRealSpacebar(inputArea, dLoc, x, y);
         }
 
         @Override
