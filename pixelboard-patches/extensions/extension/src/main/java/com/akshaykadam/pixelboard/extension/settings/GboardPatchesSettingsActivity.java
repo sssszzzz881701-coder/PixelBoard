@@ -1760,7 +1760,7 @@ public final class GboardPatchesSettingsActivity extends Activity
             }
         } catch (Throwable ignored) {
         }
-        return "1.4.2-voice-step4-eva4";
+        return "1.4.2-voice-step4-eva5";
     }
 
     private View buildToolbar() {
@@ -3255,7 +3255,9 @@ public final class GboardPatchesSettingsActivity extends Activity
                             if (GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(selected)) {
                                 GboardGovorunSettings.writeEnabled(context, true);
                                 GboardRamblerSettings.writeRamblerEnabled(context, false);
-                                GboardGovorunAccessPointRuntime.syncAccessPoint(context, false);
+                                try {
+                                    GboardGovorunAccessPointRuntime.syncAccessPoint(context, false);
+                                } catch (Throwable ignored) {}
                             } else if (GboardVoiceSelectorSettings.ENGINE_RAMBLER.equals(selected)) {
                                 GboardGovorunSettings.writeEnabled(context, false);
                                 GboardRamblerSettings.writeRamblerEnabled(context, true);
@@ -3263,6 +3265,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                                 GboardGovorunSettings.writeEnabled(context, false);
                                 GboardRamblerSettings.writeRamblerEnabled(context, false);
                             }
+                            Toast.makeText(context, "Движок микрофона: " + selected, Toast.LENGTH_SHORT).show();
                             renderCurrentScreenSafely();
                         })));
 

@@ -1,3 +1,8 @@
+## v1.4.2-voice-step4-eva5 (2026-12-23 05:26 МСК)
+- **CRITICAL FIX (`GboardPatchesSettingsPatch.kt`):** Added missing `gboardGovorunVoicePatch` and `gboardGovorunManifestPatch` to `dependsOn(...)` of `gboardPatchesSettingsPatch`. Previously both internal patches were skipped by `patcher.jar`, so `InputMethodService.onStartInputView` never called `GboardTrackpadRuntime.attachToService(ime)` and toolbar mic interception never attached.
+- **Visible BuildConfig version (`gradle.properties`):** Bumped `version = 1.4.2-voice-step4-eva5` so the settings footer visibly confirms `PixelBoard 1.4.2-voice-step4-eva5`.
+- **Safe engine selection (`GboardPatchesSettingsActivity.java`):** Wrapped `syncAccessPoint` in `try/catch` and added confirmation toast on engine selection.
+
 ## v1.4.2-voice-step4-eva4 (2026-12-23 05:15 МСК)
 - **Root-cause fix (CE vs DE storage split):** `GboardVoiceSelectorSettings` now stores a Device-Protected Storage file mirror (`reiko_voice_engine.txt`) in addition to `GboardPatchesSettings.preferences(context)`, and auto-migrates any legacy CE `pixelboard_prefs` / `GboardGovorunSettings` flag on startup (`ensureSyncedToDeviceStorage`). Eliminates the bug where `GboardPatchesSettingsActivity` showed «Говорун 2» while `InputMethodService` (directBootAware DE context) fell back to `ENGINE_RAMBLER`.
 - **Visible mic badge fix:** `findFirstImageView` in both `GboardExpressiveLookRuntime` and `GboardTrackpadRuntime` now skips `GONE`/`INVISIBLE`/empty helper `ImageView`s and targets the actual visible mic icon `ImageView`.
