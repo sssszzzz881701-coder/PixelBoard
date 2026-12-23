@@ -39,8 +39,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * Privacy: never logs typed characters, passwords, recognized speech text, or clipboard contents.
  */
 public final class ReikoVoiceLogger {
-    private static final String BUILD_CODE = "261223-0752";
-    private static final String VERSION_NAME = "1.4.2-voice-step4-eva10";
+    private static final String BUILD_CODE = "261223-0800";
+    private static final String VERSION_NAME = "1.4.2-voice-step4-eva10.1";
     private static final String LOG_FILE_NAME = "reiko_voice_telemetry.jsonl";
     private static final int MAX_LINES = 260;
     private static final Object LOCK = new Object();
@@ -279,13 +279,6 @@ public final class ReikoVoiceLogger {
 
     public static String getLastLine(Context context) {
         synchronized (LOCK) {
-            if ("ERR".equals(tag)) {
-                LAST_ERRORS.add(line);
-                if (LAST_ERRORS.size() > MAX_STICKY) LAST_ERRORS.remove(0);
-            } else if ("AUDIO".equals(tag) || "AIDL".equals(tag) || "CB".equals(tag)) {
-                LAST_AUDIO.add(line);
-                if (LAST_AUDIO.size() > MAX_STICKY) LAST_AUDIO.remove(0);
-            }
             try {
                 File f = resolveLogFile(context);
                 if (f == null || !f.exists()) {
@@ -314,13 +307,6 @@ public final class ReikoVoiceLogger {
         sb.append(buildSnapshot(context).toString()).append("\n");
         sb.append("=== CORRELATED LOG & TELEMETRY (JSONL) ===\n");
         synchronized (LOCK) {
-            if ("ERR".equals(tag)) {
-                LAST_ERRORS.add(line);
-                if (LAST_ERRORS.size() > MAX_STICKY) LAST_ERRORS.remove(0);
-            } else if ("AUDIO".equals(tag) || "AIDL".equals(tag) || "CB".equals(tag)) {
-                LAST_AUDIO.add(line);
-                if (LAST_AUDIO.size() > MAX_STICKY) LAST_AUDIO.remove(0);
-            }
             try {
                 File f = resolveLogFile(context);
                 if (f == null || !f.exists()) {
@@ -358,13 +344,8 @@ public final class ReikoVoiceLogger {
         CNT_FINAL_RESULT.set(0);
         CNT_ERR.set(0);
         synchronized (LOCK) {
-            if ("ERR".equals(tag)) {
-                LAST_ERRORS.add(line);
-                if (LAST_ERRORS.size() > MAX_STICKY) LAST_ERRORS.remove(0);
-            } else if ("AUDIO".equals(tag) || "AIDL".equals(tag) || "CB".equals(tag)) {
-                LAST_AUDIO.add(line);
-                if (LAST_AUDIO.size() > MAX_STICKY) LAST_AUDIO.remove(0);
-            }
+            LAST_ERRORS.clear();
+            LAST_AUDIO.clear();
             try {
                 File f = resolveLogFile(context);
                 if (f != null && f.exists()) {
