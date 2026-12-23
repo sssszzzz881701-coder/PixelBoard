@@ -73,6 +73,10 @@ internal val gboardGovorunVoicePatch = bytecodePatch(
                 m.parameterTypes == listOf("Landroid/view/inputmethod/EditorInfo;", "Z") &&
                 m.returnType == "V"
         }
+        val trackpadAttachRef = "Lcom/akshaykadam/pixelboard/extension/govorun/GboardTrackpadRuntime;->attachToService(Landroid/inputmethodservice/InputMethodService;)V"
+        if (startMethod.implementation?.instructions?.none { it.isMethodReference(trackpadAttachRef) } == true) {
+            startMethod.addInstructions(0, "invoke-static/range {p0 .. p0}, $trackpadAttachRef")
+        }
         if (startMethod.implementation?.instructions?.none { it.isMethodReference(startRef) } == true) {
             startMethod.addInstructions(0, "invoke-static/range {p0 .. p0}, $startRef")
         }

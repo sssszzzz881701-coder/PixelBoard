@@ -961,9 +961,36 @@ public final class GboardExpressiveLookRuntime {
     }
 
     private static ImageView findFirstImageView(View view) {
+        ImageView named = findIconImageViewByName(view);
+        if (named != null) return named;
         ImageView withDrawable = findVisibleImageView(view, true);
         if (withDrawable != null) return withDrawable;
         return findVisibleImageView(view, false);
+    }
+
+    private static ImageView findIconImageViewByName(View view) {
+        if (view == null || view.getVisibility() != View.VISIBLE) {
+            return null;
+        }
+        if (view instanceof ImageView) {
+            int id = view.getId();
+            if (id != View.NO_ID) {
+                try {
+                    String name = view.getResources().getResourceEntryName(id);
+                    if ("icon".equals(name) || (name != null && name.contains("icon"))) {
+                        return (ImageView) view;
+                    }
+                } catch (Throwable ignored) {}
+            }
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) view;
+            for (int i = g.getChildCount() - 1; i >= 0; i--) {
+                ImageView found = findIconImageViewByName(g.getChildAt(i));
+                if (found != null) return found;
+            }
+        }
+        return null;
     }
 
     private static ImageView findVisibleImageView(View view, boolean requireDrawable) {
@@ -979,7 +1006,7 @@ public final class GboardExpressiveLookRuntime {
         }
         if (view instanceof ViewGroup) {
             ViewGroup g = (ViewGroup) view;
-            for (int i = 0; i < g.getChildCount(); i++) {
+            for (int i = g.getChildCount() - 1; i >= 0; i--) {
                 ImageView found = findVisibleImageView(g.getChildAt(i), requireDrawable);
                 if (found != null) return found;
             }

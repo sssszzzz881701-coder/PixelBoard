@@ -1760,7 +1760,7 @@ public final class GboardPatchesSettingsActivity extends Activity
             }
         } catch (Throwable ignored) {
         }
-        return "1.4.2-voice-step4-eva5";
+        return "1.4.2-voice-step4-eva6";
     }
 
     private View buildToolbar() {

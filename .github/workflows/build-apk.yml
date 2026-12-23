@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Release tag (e.g. v1.4.2-voice-step4-eva5-261222-1800)"
+        description: "Release tag (e.g. v1.4.2-voice-step4-eva6-261222-1800)"
         required: true
-        default: "v1.4.2-voice-step4-eva5-261222-1800"
+        default: "v1.4.2-voice-step4-eva6-261222-1800"
 permissions:
   contents: write
   packages: read
@@ -28,10 +28,18 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
-      - name: Resolve Release Tag
+      - name: Resolve Release Tag & APK Filename
         run: |
+          MSK_STAMP="$(TZ=Europe/Moscow date +%y%m%d-%H%M)"
+          PATCH_VERSION="$(grep -E '^version\s*=' pixelboard-patches/gradle.properties | cut -d'=' -f2 | tr -d ' ')"
+          APK_FILENAME="Reiko_v${PATCH_VERSION}_${MSK_STAMP}.apk"
+          echo "MSK_STAMP=$MSK_STAMP" >> "$GITHUB_ENV"
+          echo "PATCH_VERSION=$PATCH_VERSION" >> "$GITHUB_ENV"
+          echo "APK_FILENAME=$APK_FILENAME" >> "$GITHUB_ENV"
+          echo "APK_PATH=work/${APK_FILENAME}" >> "$GITHUB_ENV"
+          echo "APK_FILENAME=$APK_FILENAME"
           if [ -z "$RELEASE_TAG" ]; then
-            AUTO_TAG="v1.4.2-voice-step4-eva5-$(date -u +%y%m%d-%H%M)-${GITHUB_SHA::7}"
+            AUTO_TAG="v${PATCH_VERSION}-${MSK_STAMP}-${GITHUB_SHA::7}"
             echo "RELEASE_TAG=$AUTO_TAG" >> "$GITHUB_ENV"
             echo "Auto-generated RELEASE_TAG=$AUTO_TAG"
           fi
@@ -109,13 +117,13 @@ jobs:
             echo "::error::Missing PIXELBOARD_KEYSTORE_BASE64 or PIXELBOARD_KEYSTORE_PASSWORD — refusing to build with a throwaway key."
             exit 1
           fi
-          java -Dpixelboard.includeUpdater=true -jar tools/patcher.jar patch --patches="$MPP_FILE" --options-file=options.json --striplibs=arm64-v8a "${SIGN_ARGS[@]}" --out=work/Reiko.apk --result-file=work/patching-result.json work/gboard-merged.apk
-          ls -lh work/Reiko.apk
-      - name: Upload Reiko.apk Artifact
+          java -Dpixelboard.includeUpdater=true -jar tools/patcher.jar patch --patches="$MPP_FILE" --options-file=options.json --striplibs=arm64-v8a "${SIGN_ARGS[@]}" --out="$APK_PATH" --result-file=work/patching-result.json work/gboard-merged.apk
+          ls -lh "$APK_PATH"
+      - name: Upload Reiko APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: Reiko-apk
-          path: work/Reiko.apk
+          path: ${{ env.APK_PATH }}
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
         if: ${{ env.RELEASE_TAG != '' }}
@@ -124,6 +132,6 @@ jobs:
           name: "PixelBoard ${{ env.RELEASE_TAG }}"
           body_path: RELEASE_NOTES.md
           generate_release_notes: false
-          files: work/Reiko.apk
+          files: ${{ env.APK_PATH }}
           fail_on_unmatched_files: true
           overwrite_files: true

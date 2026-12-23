@@ -121,17 +121,26 @@ public final class GboardTrackpadRuntime {
         return "Точный (0.65×)";
     }
 
-    public static void attachToService(InputMethodService service) {
+    public static void attachToService(final InputMethodService service) {
         if (service == null) return;
         CURRENT_IME = new WeakReference<InputMethodService>(service);
-        if (service.getWindow() == null) return;
+        if (!tryAttachWindowNow(service)) {
+            new Handler(Looper.getMainLooper()).post(new Runnable() {
+                @Override public void run() { tryAttachWindowNow(service); }
+            });
+        }
+    }
+
+    private static boolean tryAttachWindowNow(InputMethodService service) {
+        if (service == null || service.getWindow() == null) return false;
         Window window = service.getWindow().getWindow();
-        if (window == null) return;
+        if (window == null) return false;
         Window.Callback current = window.getCallback();
-        if (current instanceof ScalingWindowCallback) return;
+        if (current instanceof ScalingWindowCallback) return true;
         ScalingWindowCallback wrapped = new ScalingWindowCallback(service, window, current);
         HOOKED_WINDOWS.put(window, wrapped);
         window.setCallback(wrapped);
+        return true;
     }
 
     private static final class ScalingWindowCallback implements Window.Callback {
@@ -329,9 +338,34 @@ public final class GboardTrackpadRuntime {
         }
 
         private ImageView findFirstImageView(View view) {
+            ImageView named = findIconImageViewByName(view);
+            if (named != null) return named;
             ImageView withDrawable = findVisibleImageView(view, true);
             if (withDrawable != null) return withDrawable;
             return findVisibleImageView(view, false);
+        }
+
+        private ImageView findIconImageViewByName(View view) {
+            if (view == null || view.getVisibility() != View.VISIBLE) return null;
+            if (view instanceof ImageView) {
+                int id = view.getId();
+                if (id != View.NO_ID) {
+                    try {
+                        String name = view.getResources().getResourceEntryName(id);
+                        if ("icon".equals(name) || (name != null && name.contains("icon"))) {
+                            return (ImageView) view;
+                        }
+                    } catch (Throwable ignored) {}
+                }
+            }
+            if (view instanceof ViewGroup) {
+                ViewGroup vg = (ViewGroup) view;
+                for (int i = vg.getChildCount() - 1; i >= 0; i--) {
+                    ImageView iv = findIconImageViewByName(vg.getChildAt(i));
+                    if (iv != null) return iv;
+                }
+            }
+            return null;
         }
 
         private ImageView findVisibleImageView(View view, boolean requireDrawable) {
@@ -343,7 +377,7 @@ public final class GboardTrackpadRuntime {
             }
             if (view instanceof ViewGroup) {
                 ViewGroup vg = (ViewGroup) view;
-                for (int i = 0; i < vg.getChildCount(); i++) {
+                for (int i = vg.getChildCount() - 1; i >= 0; i--) {
                     ImageView iv = findVisibleImageView(vg.getChildAt(i), requireDrawable);
                     if (iv != null) return iv;
                 }

@@ -1,3 +1,8 @@
+## v1.4.2-voice-step4-eva6 (2026-12-23 05:46 МСК)
+- **DIRECT BYTECODE HOOK (`GboardGovorunVoicePatch.kt`):** Injected direct call to `GboardTrackpadRuntime.attachToService(InputMethodService)` at the start of `InputMethodService.onStartInputView`. Previously `GboardGovorunVoicePatch` only called base-repo `GboardGovorunRuntime.onStartInputView`, which did not know about `GboardTrackpadRuntime`, so `attachToService` was never invoked.
+- **Window attach retry (`GboardTrackpadRuntime.java`):** Added MainLooper retry in `attachToService` if `service.getWindow()` is null on first `onStartInputView`.
+- **Topmost icon lookup (`GboardExpressiveLookRuntime.java`, `GboardTrackpadRuntime.java`):** `findFirstImageView` now prefers `ImageView` named `icon` (or topmost visible `ImageView` in reverse Z-order) to avoid hitting background `ImageView`s inside `SoftKeyView`.
+
 ## v1.4.2-voice-step4-eva5 (2026-12-23 05:26 МСК)
 - **CRITICAL FIX (`GboardPatchesSettingsPatch.kt`):** Added missing `gboardGovorunVoicePatch` and `gboardGovorunManifestPatch` to `dependsOn(...)` of `gboardPatchesSettingsPatch`. Previously both internal patches were skipped by `patcher.jar`, so `InputMethodService.onStartInputView` never called `GboardTrackpadRuntime.attachToService(ime)` and toolbar mic interception never attached.
 - **Visible BuildConfig version (`gradle.properties`):** Bumped `version = 1.4.2-voice-step4-eva5` so the settings footer visibly confirms `PixelBoard 1.4.2-voice-step4-eva5`.
