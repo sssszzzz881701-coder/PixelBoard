@@ -1,6 +1,7 @@
 package com.akshaykadam.pixelboard.extension.govorun;
 
 import android.content.Context;
+import android.content.ContextWrapper;
 import android.content.SharedPreferences;
 import android.content.res.Resources;
 import android.graphics.drawable.Drawable;
@@ -49,6 +50,27 @@ public final class GboardTrackpadRuntime {
 
     private static volatile WeakReference<InputMethodService> CURRENT_IME =
             new WeakReference<InputMethodService>(null);
+    private static volatile WeakReference<View> LIVE_MIC_VIEW =
+            new WeakReference<View>(null);
+
+    public static void registerLiveMicView(View micView) {
+        if (micView == null) return;
+        LIVE_MIC_VIEW = new WeakReference<View>(micView);
+        InputMethodService existing = CURRENT_IME.get();
+        if (existing != null) {
+            tryAttachWindowNow(existing);
+            return;
+        }
+        Context c = micView.getContext();
+        int guard = 0;
+        while (c instanceof ContextWrapper && guard++ < 12) {
+            if (c instanceof InputMethodService) {
+                attachToService((InputMethodService) c);
+                return;
+            }
+            c = ((ContextWrapper) c).getBaseContext();
+        }
+    }
     private static final WeakHashMap<Window, ScalingWindowCallback> HOOKED_WINDOWS =
             new WeakHashMap<Window, ScalingWindowCallback>();
 
@@ -301,8 +323,17 @@ public final class GboardTrackpadRuntime {
             return null;
         }
 
-        private boolean isTouchInsideView(View decor, View target, float x, float y, float slopPx) {
-            if (decor == null || target == null || !target.isShown()) return false;
+        private boolean isTouchInsideView(View decor, View target, MotionEvent event, float slopPx) {
+            if (target == null || !target.isShown() || event == null) return false;
+            int[] sLoc = new int[2];
+            target.getLocationOnScreen(sLoc);
+            float rx = event.getRawX();
+            float ry = event.getRawY();
+            if (rx >= sLoc[0] - slopPx && rx <= sLoc[0] + target.getWidth() + slopPx
+                    && ry >= sLoc[1] - slopPx && ry <= sLoc[1] + target.getHeight() + slopPx) {
+                return true;
+            }
+            if (decor == null) return false;
             int[] dLoc = new int[2];
             int[] tLoc = new int[2];
             decor.getLocationInWindow(dLoc);
@@ -311,6 +342,8 @@ public final class GboardTrackpadRuntime {
             float top = (tLoc[1] - dLoc[1]) - slopPx;
             float right = left + target.getWidth() + slopPx * 2f;
             float bottom = top + target.getHeight() + slopPx * 2f;
+            float x = event.getX();
+            float y = event.getY();
             return x >= left && x <= right && y >= top && y <= bottom;
         }
 
@@ -474,12 +507,15 @@ public final class GboardTrackpadRuntime {
                 int areaTop = aLoc[1] - dLoc[1];
                 int areaHeight = searchRoot.getHeight();
 
-                View mic = findToolbarMicView(searchRoot, searchRoot, dLoc, areaTop, areaHeight);
+                View mic = LIVE_MIC_VIEW.get();
+                if (mic == null || !mic.isAttachedToWindow() || !mic.isShown()) {
+                    mic = findToolbarMicView(searchRoot, searchRoot, dLoc, areaTop, areaHeight);
+                }
                 boolean hitMic = false;
                 if (mic != null) {
                     lastMicView = new WeakReference<View>(mic);
                     refreshGovorunBadge(mic, ime);
-                    hitMic = isTouchInsideView(decor, mic, event.getX(), event.getY(), 8f * density);
+                    hitMic = isTouchInsideView(decor, mic, event, 10f * density);
                 }
                 if (!hitMic && isInTopRightMicZone(decor, searchRoot, dLoc, areaTop, areaHeight, event.getX(), event.getY())) {
                     hitMic = true;

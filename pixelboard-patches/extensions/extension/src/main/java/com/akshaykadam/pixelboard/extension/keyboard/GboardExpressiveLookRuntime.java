@@ -23,12 +23,14 @@ import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
 import android.util.Log;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.widget.ImageView;
 
 import com.akshaykadam.pixelboard.extension.govorun.ReikoMicBadgeFactory;
+import com.akshaykadam.pixelboard.extension.govorun.GboardTrackpadRuntime;
 import com.akshaykadam.pixelboard.extension.govorun.ReikoVoiceRouter;
 import com.akshaykadam.pixelboard.extension.settings.GboardExpressiveLookSettings;
 import com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings;
@@ -923,12 +925,63 @@ public final class GboardExpressiveLookRuntime {
      * Gboard rebinds these keys (for example on ?123), so it only touches what
      * Gboard has reset; unchanged views are left alone to avoid redraw loops.
      */
+    private static void ensureGovorunMicTouchHook(final View micButton) {
+        if (micButton == null || Boolean.TRUE.equals(govorunMicHooked.get(micButton))) {
+            return;
+        }
+        govorunMicHooked.put(micButton, Boolean.TRUE);
+        micButton.setOnTouchListener(new View.OnTouchListener() {
+            private float downX;
+            private float downY;
+            private boolean swallowed;
+
+            @Override
+            public boolean onTouch(View v, MotionEvent event) {
+                if (v == null || event == null) return false;
+                Context ctx = v.getContext();
+                String eng = GboardVoiceSelectorSettings.getActiveEngine(ctx);
+                boolean intercept = ReikoVoiceRouter.isGovorunListening()
+                        || GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(eng)
+                        || GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(eng);
+                int action = event.getActionMasked();
+                if (action == MotionEvent.ACTION_DOWN) {
+                    if (!intercept) {
+                        swallowed = false;
+                        return false;
+                    }
+                    downX = event.getRawX();
+                    downY = event.getRawY();
+                    swallowed = true;
+                    return true;
+                }
+                if (!swallowed) return false;
+                if (action == MotionEvent.ACTION_UP) {
+                    swallowed = false;
+                    float density = ctx.getResources().getDisplayMetrics().density;
+                    float distDp = (float) Math.hypot(event.getRawX() - downX, event.getRawY() - downY) / Math.max(1f, density);
+                    if (distDp <= 28f) {
+                        ReikoVoiceRouter.toggleGovorunDictation(ctx);
+                        applyReikoMicBadge(v);
+                    }
+                    return true;
+                }
+                if (action == MotionEvent.ACTION_CANCEL) {
+                    swallowed = false;
+                    return true;
+                }
+                return true;
+            }
+        });
+    }
+
     private static void applyReikoMicBadge(View micButton) {
         if (micButton == null || !micButton.isAttachedToWindow()
                 || micButton.getVisibility() != View.VISIBLE) {
             return;
         }
         try {
+            GboardTrackpadRuntime.registerLiveMicView(micButton);
+            ensureGovorunMicTouchHook(micButton);
             Context ctx = micButton.getContext();
             String engine = GboardVoiceSelectorSettings.getActiveEngine(ctx);
             if (GboardVoiceSelectorSettings.ENGINE_STANDARD.equals(engine)

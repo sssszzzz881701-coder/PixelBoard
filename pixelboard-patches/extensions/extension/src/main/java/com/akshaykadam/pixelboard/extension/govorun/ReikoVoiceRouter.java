@@ -18,6 +18,7 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.os.RemoteException;
+import android.os.SystemClock;
 import android.view.inputmethod.InputConnection;
 import android.widget.Toast;
 
@@ -45,6 +46,7 @@ public final class ReikoVoiceRouter {
     private static volatile Context activeAppContext;
     private static volatile String activeSessionId;
     private static volatile Thread audioThread;
+    private static volatile long lastToggleUptimeMs = 0L;
 
     private ReikoVoiceRouter() {}
 
@@ -72,6 +74,9 @@ public final class ReikoVoiceRouter {
 
     public static void toggleGovorunDictation(final Context context) {
         if (context == null) return;
+        long now = SystemClock.uptimeMillis();
+        if (now - lastToggleUptimeMs < 350L) return;
+        lastToggleUptimeMs = now;
         if (LISTENING.get()) {
             stopGovorunDictation("Остановлено");
             return;

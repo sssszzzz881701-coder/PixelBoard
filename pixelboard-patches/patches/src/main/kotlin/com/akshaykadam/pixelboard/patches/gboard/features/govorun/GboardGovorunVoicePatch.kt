@@ -40,55 +40,61 @@ internal val gboardGovorunVoicePatch = bytecodePatch(
             return false
         }
 
-        val imeClass = classDefByOrNull { classDef ->
+        val imeClasses = allClassesByType.values.filter { classDef ->
             extendsInputMethodService(classDef) &&
                 classDef.methods.any { m ->
                     m.name == "onStartInputView" &&
                         m.parameterTypes == listOf("Landroid/view/inputmethod/EditorInfo;", "Z") &&
-                        m.returnType == "V"
-                } &&
-                classDef.methods.any { m ->
-                    m.name == "onFinishInputView" &&
-                        m.parameterTypes == listOf("Z") &&
-                        m.returnType == "V"
+                        m.returnType == "V" &&
+                        m.implementation != null
                 }
-        } ?: classDefByOrNull { classDef ->
-            classDef.methods.any { m ->
-                m.name == "onStartInputView" &&
-                    m.parameterTypes == listOf("Landroid/view/inputmethod/EditorInfo;", "Z") &&
-                    m.returnType == "V"
-            } &&
-                classDef.methods.any { m ->
-                    m.name == "onFinishInputView" &&
-                        m.parameterTypes == listOf("Z") &&
-                        m.returnType == "V"
+        }.ifEmpty {
+            listOfNotNull(
+                classDefByOrNull { classDef ->
+                    classDef.methods.any { m ->
+                        m.name == "onStartInputView" &&
+                            m.parameterTypes == listOf("Landroid/view/inputmethod/EditorInfo;", "Z") &&
+                            m.returnType == "V" &&
+                            m.implementation != null
+                    }
                 }
-        } ?: error("GboardGovorunVoicePatch: could not find InputMethodService class with both lifecycle methods")
-
-        val mutableClass = mutableClassDefBy(imeClass)
+            )
+        }
+        if (imeClasses.isEmpty()) {
+            error("GboardGovorunVoicePatch: could not find any InputMethodService class with onStartInputView")
+        }
 
         val startRef = RuntimeAbiCatalog.abi(RuntimeCallId.GOVORUN_RUNTIME_ON_START_INPUT_VIEW).reference
-        val startMethod = mutableClass.methods.first { m ->
-            m.name == "onStartInputView" &&
-                m.parameterTypes == listOf("Landroid/view/inputmethod/EditorInfo;", "Z") &&
-                m.returnType == "V"
-        }
-        val trackpadAttachRef = "Lcom/akshaykadam/pixelboard/extension/govorun/GboardTrackpadRuntime;->attachToService(Landroid/inputmethodservice/InputMethodService;)V"
-        if (startMethod.implementation?.instructions?.none { it.isMethodReference(trackpadAttachRef) } == true) {
-            startMethod.addInstructions(0, "invoke-static/range {p0 .. p0}, $trackpadAttachRef")
-        }
-        if (startMethod.implementation?.instructions?.none { it.isMethodReference(startRef) } == true) {
-            startMethod.addInstructions(0, "invoke-static/range {p0 .. p0}, $startRef")
-        }
-
         val finishRef = RuntimeAbiCatalog.abi(RuntimeCallId.GOVORUN_RUNTIME_ON_FINISH_INPUT_VIEW).reference
-        val finishMethod = mutableClass.methods.first { m ->
-            m.name == "onFinishInputView" &&
-                m.parameterTypes == listOf("Z") &&
-                m.returnType == "V"
-        }
-        if (finishMethod.implementation?.instructions?.none { it.isMethodReference(finishRef) } == true) {
-            finishMethod.addInstructions(0, "invoke-static/range {p0 .. p0}, $finishRef")
+        val trackpadAttachRef = "Lcom/akshaykadam/pixelboard/extension/govorun/GboardTrackpadRuntime;->attachToService(Landroid/inputmethodservice/InputMethodService;)V"
+
+        for (imeClass in imeClasses) {
+            val mutableClass = mutableClassDefBy(imeClass)
+            val startMethod = mutableClass.methods.firstOrNull { m ->
+                m.name == "onStartInputView" &&
+                    m.parameterTypes == listOf("Landroid/view/inputmethod/EditorInfo;", "Z") &&
+                    m.returnType == "V" &&
+                    m.implementation != null
+            }
+            if (startMethod != null) {
+                if (startMethod.implementation?.instructions?.none { it.isMethodReference(trackpadAttachRef) } == true) {
+                    startMethod.addInstructions(0, "invoke-static/range {p0 .. p0}, $trackpadAttachRef")
+                }
+                if (startMethod.implementation?.instructions?.none { it.isMethodReference(startRef) } == true) {
+                    startMethod.addInstructions(0, "invoke-static/range {p0 .. p0}, $startRef")
+                }
+            }
+            val finishMethod = mutableClass.methods.firstOrNull { m ->
+                m.name == "onFinishInputView" &&
+                    m.parameterTypes == listOf("Z") &&
+                    m.returnType == "V" &&
+                    m.implementation != null
+            }
+            if (finishMethod != null) {
+                if (finishMethod.implementation?.instructions?.none { it.isMethodReference(finishRef) } == true) {
+                    finishMethod.addInstructions(0, "invoke-static/range {p0 .. p0}, $finishRef")
+                }
+            }
         }
     }
 }
