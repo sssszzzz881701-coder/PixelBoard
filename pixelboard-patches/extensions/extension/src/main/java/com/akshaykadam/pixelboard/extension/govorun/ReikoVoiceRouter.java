@@ -30,6 +30,7 @@ import com.govorun.api.v1.IRecognitionService;
 
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -53,6 +54,7 @@ public final class ReikoVoiceRouter {
     private static volatile String activeSessionId;
     private static volatile Thread audioThread;
     private static volatile boolean activeOneShotMode;
+    private static volatile boolean activeInAppGigaAm;
     private static volatile long lastToggleUptimeMs = 0L;
 
     private ReikoVoiceRouter() {}
@@ -93,7 +95,7 @@ public final class ReikoVoiceRouter {
         ReikoVoiceLogger.incToggle();
         if (LISTENING.get()) {
             ReikoVoiceLogger.log(context, "TOGGLE", "stop_requested");
-            stopGovorunDictation(activeOneShotMode ? "Распознаю…" : "Остановлено", false);
+            stopGovorunDictation((activeOneShotMode || activeInAppGigaAm) ? "Распознаю…" : "Остановлено", false);
             return;
         }
         String activeEngine = GboardVoiceSelectorSettings.getActiveEngine(context);
@@ -110,16 +112,21 @@ public final class ReikoVoiceRouter {
             d.put("ic", GboardTrackpadRuntime.getCurrentInputConnection() != null);
             ReikoVoiceLogger.logEvent(context, "TOGGLE", "start", d);
         } catch (Throwable ignored) {}
+        if (isGigaAm) {
+            if (!recAudioOk) {
+                ReikoVoiceLogger.incErr();
+                ReikoVoiceLogger.log(context, "ERR", "no_record_audio_permission");
+                toast(context, "Нет разрешения на микрофон (RECORD_AUDIO)");
+                return;
+            }
+            startInAppGigaAmDictation(context);
+            return;
+        }
         if (!govInstalled) {
             ReikoVoiceLogger.incErr();
             ReikoVoiceLogger.log(context, "ERR", "govorun_not_installed");
-            toast(context, isGigaAm
-                    ? "GigaAM-v4 инференс ещё не подключён — установи Говорун (com.govorun.lite) или выбери Rambler/Google"
-                    : "Говорун (com.govorun.lite) не установлен");
+            toast(context, "Говорун (com.govorun.lite) не установлен");
             return;
-        }
-        if (isGigaAm) {
-            toast(context, "GigaAM-v4 (встроенный) ещё в работе → запускаю через Говорун 2");
         }
         if (!recAudioOk) {
             ReikoVoiceLogger.incErr();
@@ -130,6 +137,7 @@ public final class ReikoVoiceRouter {
         final Context appCtx = context.getApplicationContext();
         activeAppContext = appCtx;
         activeOneShotMode = false;
+        activeInAppGigaAm = false;
         LISTENING.set(true);
         final long bindStartMs = SystemClock.uptimeMillis();
         toast(appCtx, "Говорун 2: слушаю… (нажми ещё раз для стопа)");
@@ -217,6 +225,104 @@ public final class ReikoVoiceRouter {
         if (!bound) {
             stopGovorunDictation("bindService к Говоруну не удался", true);
         }
+    }
+
+    private static void startInAppGigaAmDictation(final Context context) {
+        final Context appCtx = context.getApplicationContext();
+        activeAppContext = appCtx;
+        if (!ReikoGigaAmManager.isModelReady(appCtx)) {
+            toast(appCtx, "GigaAM-v4 не скачана — нажми загрузку в настройках Рэйко");
+            return;
+        }
+        if (!ReikoGigaAmEngine.isRuntimeAvailable()) {
+            ReikoVoiceLogger.incErr();
+            ReikoVoiceLogger.log(appCtx, "ERR", "gigaam_sherpa_missing");
+            toast(appCtx, "Не подключён sherpa-onnx в APK — проверь сборку GitHub Actions");
+            return;
+        }
+        final String sessionId = "ga-" + UUID.randomUUID().toString();
+        activeSessionId = sessionId;
+        activeInAppGigaAm = true;
+        activeOneShotMode = false;
+        activeInAppGigaAm = false;
+        LISTENING.set(true);
+        toast(appCtx, "GigaAM-v4: слушаю… (нажми ещё раз для стопа)");
+
+        Thread t = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                AudioRecord rec = null;
+                ByteArrayOutputStream pcm = new ByteArrayOutputStream(64 * 1024);
+                long totalBytes = 0L;
+                double sumSq = 0.0;
+                long sampleCount = 0L;
+                long startMs = SystemClock.uptimeMillis();
+                try {
+                    int minBuf = AudioRecord.getMinBufferSize(
+                            16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+                    int bufSize = Math.max(minBuf, 4096);
+                    rec = new AudioRecord(MediaRecorder.AudioSource.MIC,
+                            16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufSize);
+                    if (rec.getState() != AudioRecord.STATE_INITIALIZED) {
+                        stopGovorunDictation("Не удалось открыть микрофон (AudioRecord)", true);
+                        return;
+                    }
+                    byte[] chunk = new byte[1024];
+                    rec.startRecording();
+                    ReikoVoiceLogger.incAudioStart();
+                    try {
+                        ReikoVoiceLogger.logEvent(appCtx, "AUDIO", "started",
+                                new JSONObject().put("buf", bufSize).put("mode", "gigaam_local"));
+                    } catch (Throwable ignored) {}
+
+                    while (LISTENING.get() && sessionId.equals(activeSessionId)) {
+                        int read = rec.read(chunk, 0, chunk.length);
+                        if (read > 0) {
+                            pcm.write(chunk, 0, read);
+                            totalBytes += read;
+                            for (int i = 0; i + 1 < read; i += 2) {
+                                short s = (short) ((chunk[i] & 0xff) | (chunk[i + 1] << 8));
+                                sumSq += (double) s * (double) s;
+                                sampleCount++;
+                            }
+                        } else if (read < 0) {
+                            break;
+                        }
+                    }
+                    try { rec.stop(); rec.release(); rec = null; } catch (Throwable ignored) {}
+
+                    int rms = sampleCount > 0L ? (int) Math.sqrt(sumSq / sampleCount) : 0;
+                    long durMs = SystemClock.uptimeMillis() - startMs;
+                    try {
+                        ReikoVoiceLogger.logEvent(appCtx, "AUDIO", "finished",
+                                new JSONObject().put("bytes", totalBytes).put("rms", rms)
+                                        .put("dur_ms", durMs).put("mode", "gigaam_local"));
+                    } catch (Throwable ignored) {}
+
+                    if (totalBytes >= 3200L) {
+                        byte[] raw = pcm.toByteArray();
+                        String text = ReikoGigaAmEngine.decodePcm16(appCtx, raw, raw.length);
+                        if (text != null && !text.isEmpty()) {
+                            ReikoVoiceLogger.incFinalResult();
+                            commitTextOrToast(appCtx, text);
+                        } else {
+                            toast(appCtx, "GigaAM-v4: речь не распознана (rms=" + rms + ")");
+                        }
+                    }
+                } catch (Throwable err) {
+                    ReikoVoiceLogger.incErr();
+                    ReikoVoiceLogger.log(appCtx, "ERR", "gigaam: " + err.getClass().getSimpleName() + ": " + err.getMessage());
+                    toast(appCtx, "Ошибка GigaAM-v4: " + err.getMessage());
+                } finally {
+                    try { if (rec != null) { rec.stop(); rec.release(); } } catch (Throwable ignored) {}
+                    activeInAppGigaAm = false;
+                    activeSessionId = null;
+                    LISTENING.set(false);
+                }
+            }
+        }, "GigaAmLocalAudio");
+        audioThread = t;
+        t.start();
     }
 
     private static String getGovorunVersion(Context ctx) {
@@ -535,7 +641,7 @@ public final class ReikoVoiceRouter {
             if (ctx != null) toast(ctx, statusMsg);
         }
         // In normal one-shot stop, keep service bound until audioThread sends api.recognize() and gets callback
-        if (!immediateCancel && activeOneShotMode) {
+        if (!immediateCancel && (activeOneShotMode || activeInAppGigaAm)) {
             return;
         }
         final IRecognitionService svc = activeService;

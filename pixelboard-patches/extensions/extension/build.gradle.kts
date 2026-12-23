@@ -102,7 +102,9 @@ android {
 }
 
 dependencies {
-    if (file("libs/sherpa-onnx-2.0.4.aar").exists()) {
+    if (file("libs/sherpa-onnx-classes.jar").exists()) {
+        implementation(files("libs/sherpa-onnx-classes.jar"))
+    } else if (file("libs/sherpa-onnx-2.0.4.aar").exists()) {
         compileOnly(files("libs/sherpa-onnx-2.0.4.aar"))
     }
     testImplementation("junit:junit:4.13.2")

@@ -30,7 +30,7 @@ jobs:
         uses: actions/checkout@v4
       - name: Resolve Release Tag & APK Filename
         run: |
-          BUILD_CODE="261223-0853"
+          BUILD_CODE="261223-0857"
           PATCH_VERSION="$(grep -E '^version\s*=' pixelboard-patches/gradle.properties | cut -d'=' -f2 | tr -d ' ')"
           APK_FILENAME="(${BUILD_CODE}) Reiko.apk"
           echo "BUILD_CODE=$BUILD_CODE" >> "$GITHUB_ENV"
@@ -67,12 +67,30 @@ jobs:
           curl -fsSL -L -o work/APKEditor.jar "https://github.com/REAndroid/APKEditor/releases/download/V1.4.9/APKEditor-1.4.9.jar"
           java -jar work/APKEditor.jar m -i work/gboard.apkm -o work/gboard-merged.apk -validate-modules
           ls -lh work/gboard-merged.apk
-      - name: Download sherpa-onnx-2.0.4.aar for GigaAM-v4
-        timeout-minutes: 3
+      - name: Download sherpa-onnx AAR & extract classes.jar + arm64-v8a .so for GigaAM-v4
+        timeout-minutes: 4
         run: |
-          mkdir -p pixelboard-patches/extensions/extension/libs
-          curl -fsSL -L -o pixelboard-patches/extensions/extension/libs/sherpa-onnx-2.0.4.aar "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-2.0.4.aar" || echo "::warning::Could not download sherpa-onnx-2.0.4.aar; continuing build without bundled AAR."
-          ls -lh pixelboard-patches/extensions/extension/libs/ || true
+          mkdir -p pixelboard-patches/extensions/extension/libs work/sherpa-extract work/sherpa-jni/lib/arm64-v8a
+          AAR_PATH="pixelboard-patches/extensions/extension/libs/sherpa-onnx-2.0.4.aar"
+          if ! curl -fsSL -L -o "$AAR_PATH" "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-2.0.4.aar"; then
+            LATEST_AAR_URL="$(curl -fsSL https://api.github.com/repos/k2-fsa/sherpa-onnx/releases/latest | python3 -c "import sys,json; d=json.load(sys.stdin); print(next((a['browser_download_url'] for a in d.get('assets',[]) if a['name'].endswith('.aar')), ''))" || true)"
+            if [ -n "$LATEST_AAR_URL" ]; then
+              echo "Fallback downloading sherpa-onnx AAR: $LATEST_AAR_URL"
+              curl -fsSL -L -o "$AAR_PATH" "$LATEST_AAR_URL" || true
+            fi
+          fi
+          if [ -s "$AAR_PATH" ]; then
+            unzip -o "$AAR_PATH" classes.jar -d work/sherpa-extract
+            cp work/sherpa-extract/classes.jar pixelboard-patches/extensions/extension/libs/sherpa-onnx-classes.jar
+            unzip -o -j "$AAR_PATH" "jni/arm64-v8a/*.so" -d work/sherpa-jni/lib/arm64-v8a || true
+            if ls work/sherpa-jni/lib/arm64-v8a/*.so >/dev/null 2>&1; then
+              (cd work/sherpa-jni && zip -u -0 -r "$GITHUB_WORKSPACE/work/gboard-merged.apk" lib/arm64-v8a/*.so)
+              echo "Injected sherpa-onnx arm64-v8a native libs into gboard-merged.apk:"
+              ls -lh work/sherpa-jni/lib/arm64-v8a/
+            fi
+          else
+            echo "::warning::sherpa-onnx AAR could not be downloaded; GigaAM-v4 runtime will be unavailable."
+          fi
       - name: Build Reiko Patch Bundle (.mpp)
         timeout-minutes: 10
         env:
