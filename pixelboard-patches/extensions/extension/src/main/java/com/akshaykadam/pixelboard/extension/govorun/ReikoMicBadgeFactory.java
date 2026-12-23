@@ -15,15 +15,29 @@ import android.graphics.drawable.Drawable;
 import com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings;
 
 /**
- * Dynamic microphone badge factory for PixelBoard 1.4.2 (voice-step2):
- * - gigaam / govorun: Gemini Live-inspired purple-pink sound-wave bars + 4-point spark crest.
- * - rambler / standard: crisp native-style minimal microphone icon.
+ * Dynamic microphone badge factory for PixelBoard 1.4.2-voice-step4-eva15:
+ * - Bright, high-contrast luminous violet-magenta Gemini Live icon (never dim).
+ * - Pulses smoothly in sync with live RMS audio level during active recording.
  */
 public final class ReikoMicBadgeFactory {
     private static final java.util.Map<String, Drawable> CACHE =
             new java.util.HashMap<String, Drawable>();
+    private static volatile float liveRmsNorm = 0f;
+    private static volatile float livePhase = 0f;
 
     private ReikoMicBadgeFactory() {}
+
+    public static void updateLivePulse(int rms) {
+        float target = Math.min(1f, Math.max(0f, (float) Math.sqrt(Math.max(0, rms) / 2200.0)));
+        liveRmsNorm = liveRmsNorm * 0.55f + target * 0.45f;
+        livePhase += 0.38f;
+        if (livePhase > 628.3f) livePhase -= 628.3f;
+    }
+
+    public static void resetLivePulse() {
+        liveRmsNorm = 0f;
+        livePhase = 0f;
+    }
 
     public static boolean isCustomBadgeDrawable(Drawable d) {
         return d instanceof EngineMicDrawable;
@@ -75,12 +89,18 @@ public final class ReikoMicBadgeFactory {
                 cachedW = w;
                 cachedH = h;
                 cachedShader = new LinearGradient(
-                        0f, h * 0.15f, w, h * 0.85f,
-                        new int[] {
-                                Color.parseColor("#FF8B5CF6"), // violet
-                                Color.parseColor("#FFD946EF"), // magenta-pink
-                                Color.parseColor("#FFF472B6")  // dusty rose-pink
-                        },
+                        0f, h * 0.10f, w, h * 0.90f,
+                        active
+                                ? new int[] {
+                                        Color.parseColor("#FFC084FC"), // luminous lavender
+                                        Color.parseColor("#FFF472B6"), // vivid pink
+                                        Color.parseColor("#FFFCE7F3")  // bright pearl highlight
+                                }
+                                : new int[] {
+                                        Color.parseColor("#FFA78BFA"), // bright violet
+                                        Color.parseColor("#FFE879F9"), // vibrant fuchsia
+                                        Color.parseColor("#FFF9A8D4")  // bright rose
+                                },
                         new float[] { 0f, 0.55f, 1f },
                         Shader.TileMode.CLAMP);
             }
@@ -101,64 +121,95 @@ public final class ReikoMicBadgeFactory {
                     || GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(engine);
 
             if (isGeminiLiveStyle) {
-                // Soft purple-pink ambient glow halo (stronger when active)
-                paint.setShader(null);
-                paint.setStyle(Paint.Style.FILL);
-                paint.setColor(active ? Color.parseColor("#4DD946EF") : Color.parseColor("#248B5CF6"));
-                canvas.drawCircle(cx, cy, s * 0.45f, paint);
+                float rms = active ? liveRmsNorm : 0f;
+                float ph = active ? livePhase : 0f;
 
-                // Gemini Live-style 3 rounded sound-wave bars with violet-pink gradient
+                // Bright luminous circular backdrop + pulsing outer ring when active
+                paint.setShader(null);
+                if (active) {
+                    float pulseR = s * (0.44f + 0.06f * rms + 0.02f * (float) Math.sin(ph));
+                    paint.setStyle(Paint.Style.FILL);
+                    paint.setColor(Color.parseColor("#5CE879F9"));
+                    canvas.drawCircle(cx, cy, Math.min(s * 0.49f, pulseR), paint);
+
+                    paint.setStyle(Paint.Style.STROKE);
+                    paint.setStrokeWidth(Math.max(1.5f, s * 0.055f));
+                    paint.setColor(Color.parseColor("#CCF472B6"));
+                    canvas.drawCircle(cx, cy, s * 0.43f, paint);
+                } else {
+                    paint.setStyle(Paint.Style.FILL);
+                    paint.setColor(Color.parseColor("#389333EA"));
+                    canvas.drawCircle(cx, cy, s * 0.45f, paint);
+
+                    paint.setStyle(Paint.Style.STROKE);
+                    paint.setStrokeWidth(Math.max(1.2f, s * 0.038f));
+                    paint.setColor(Color.parseColor("#66C084FC"));
+                    canvas.drawCircle(cx, cy, s * 0.44f, paint);
+                }
+
+                // Crisp thick 3 rounded sound-wave bars with bright gradient
                 paint.setShader(ensureGradient(w, h));
                 paint.setStyle(Paint.Style.FILL);
-                float barW = s * 0.115f;
+                float barW = s * 0.132f;
                 float r = barW * 0.5f;
-                float gap = s * 0.175f;
+                float gap = s * 0.185f;
 
-                float hLeft = s * (active ? 0.34f : 0.25f);
-                float hMid  = s * (active ? 0.52f : 0.44f);
-                float hRight = s * (active ? 0.38f : 0.30f);
+                float hLeft;
+                float hMid;
+                float hRight;
+                if (active) {
+                    float w1 = (float) Math.abs(Math.sin(ph * 1.1f));
+                    float w2 = (float) Math.abs(Math.sin(ph * 1.3f + 1.1f));
+                    float w3 = (float) Math.abs(Math.sin(ph * 0.9f + 2.2f));
+                    hLeft = s * (0.28f + 0.24f * (0.35f + 0.65f * rms) * w1);
+                    hMid = s * (0.42f + 0.24f * (0.35f + 0.65f * rms) * w2);
+                    hRight = s * (0.30f + 0.24f * (0.35f + 0.65f * rms) * w3);
+                } else {
+                    hLeft = s * 0.29f;
+                    hMid = s * 0.48f;
+                    hRight = s * 0.34f;
+                }
 
-                // Left bar
-                rect.set(cx - gap - barW * 0.5f, cy - hLeft * 0.5f + s * 0.03f,
-                        cx - gap + barW * 0.5f, cy + hLeft * 0.5f + s * 0.03f);
-                canvas.drawRoundRect(rect, r, r, paint);
-                // Center bar
-                rect.set(cx - barW * 0.5f, cy - hMid * 0.5f + s * 0.03f,
-                        cx + barW * 0.5f, cy + hMid * 0.5f + s * 0.03f);
-                canvas.drawRoundRect(rect, r, r, paint);
-                // Right bar
-                rect.set(cx + gap - barW * 0.5f, cy - hRight * 0.5f + s * 0.03f,
-                        cx + gap + barW * 0.5f, cy + hRight * 0.5f + s * 0.03f);
+                rect.set(cx - gap - barW * 0.5f, cy - hLeft * 0.5f + s * 0.02f,
+                        cx - gap + barW * 0.5f, cy + hLeft * 0.5f + s * 0.02f);
                 canvas.drawRoundRect(rect, r, r, paint);
 
-                // Subtle 4-point spark at top-right (Gemini Live signature)
-                float bx = cx + s * 0.26f;
-                float by = cy - s * 0.24f;
-                float sr = s * 0.125f;
+                rect.set(cx - barW * 0.5f, cy - hMid * 0.5f + s * 0.02f,
+                        cx + barW * 0.5f, cy + hMid * 0.5f + s * 0.02f);
+                canvas.drawRoundRect(rect, r, r, paint);
+
+                rect.set(cx + gap - barW * 0.5f, cy - hRight * 0.5f + s * 0.02f,
+                        cx + gap + barW * 0.5f, cy + hRight * 0.5f + s * 0.02f);
+                canvas.drawRoundRect(rect, r, r, paint);
+
+                // Crisp bright 4-point spark at top-right
+                float bx = cx + s * 0.25f;
+                float by = cy - s * 0.23f;
+                float sr = s * (active ? 0.145f : 0.132f);
                 path.reset();
                 path.moveTo(bx, by - sr);
-                path.lineTo(bx + sr * 0.32f, by - sr * 0.32f);
+                path.lineTo(bx + sr * 0.30f, by - sr * 0.30f);
                 path.lineTo(bx + sr, by);
-                path.lineTo(bx + sr * 0.32f, by + sr * 0.32f);
+                path.lineTo(bx + sr * 0.30f, by + sr * 0.30f);
                 path.lineTo(bx, by + sr);
-                path.lineTo(bx - sr * 0.32f, by + sr * 0.32f);
+                path.lineTo(bx - sr * 0.30f, by + sr * 0.30f);
                 path.lineTo(bx - sr, by);
-                path.lineTo(bx - sr * 0.32f, by - sr * 0.32f);
+                path.lineTo(bx - sr * 0.30f, by - sr * 0.30f);
                 path.close();
                 paint.setShader(null);
                 paint.setColor(GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(engine)
-                        ? Color.parseColor("#FF7CC49A") // subtle mint dot for Govorun 2 distinction
-                        : Color.parseColor("#FFF9A8D4")); // soft rose spark for GigaAM-v4
+                        ? Color.parseColor("#FF86EFAC")
+                        : Color.parseColor("#FFFDF2F8"));
                 canvas.drawPath(path, paint);
                 return;
             }
 
             // Standard / Rambler: crisp neutral microphone icon
             paint.setShader(null);
-            int primaryColor = active ? Color.parseColor("#FF8AB4F8") : Color.parseColor("#FFE8EAED");
+            int primaryColor = active ? Color.parseColor("#FF93C5FD") : Color.parseColor("#FFF1F5F9");
             if (active) {
                 paint.setStyle(Paint.Style.FILL);
-                paint.setColor(Color.parseColor("#338AB4F8"));
+                paint.setColor(Color.parseColor("#408AB4F8"));
                 canvas.drawCircle(cx, cy, s * 0.45f, paint);
             }
             paint.setStyle(Paint.Style.FILL);
@@ -180,12 +231,12 @@ public final class ReikoMicBadgeFactory {
 
         @Override
         public int getIntrinsicWidth() {
-            return Math.round(24f * density);
+            return Math.round(26f * density);
         }
 
         @Override
         public int getIntrinsicHeight() {
-            return Math.round(24f * density);
+            return Math.round(26f * density);
         }
 
         @Override

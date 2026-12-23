@@ -122,6 +122,85 @@ public final class GboardTrackpadRuntime {
         return CURRENT_IME.get();
     }
 
+    public static View getLiveMicView() {
+        return LIVE_MIC_VIEW.get();
+    }
+
+    public static View findMicViewInDecor(View decor) {
+        if (decor == null) return null;
+        return findMicByIdSimple(decor);
+    }
+
+    private static View findMicByIdSimple(View view) {
+        if (view == null || view.getVisibility() != View.VISIBLE) return null;
+        int id = view.getId();
+        if (id != View.NO_ID) {
+            try {
+                String name = view.getResources().getResourceEntryName(id);
+                if ("key_pos_header_power_key".equals(name)
+                        || "key_pos_header_voice_input".equals(name)
+                        || "mic_button".equals(name)
+                        || "voice_input_button".equals(name)) {
+                    return view;
+                }
+            } catch (Throwable ignored) {}
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) view;
+            for (int i = g.getChildCount() - 1; i >= 0; i--) {
+                View hit = findMicByIdSimple(g.getChildAt(i));
+                if (hit != null) return hit;
+            }
+        }
+        return null;
+    }
+
+    public static void invalidateLiveMic() {
+        try {
+            View mic = LIVE_MIC_VIEW.get();
+            if (mic != null && mic.isAttachedToWindow()) {
+                mic.invalidate();
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    public static void refreshLiveMicDrawable(final Context ctx) {
+        if (ctx == null) return;
+        new Handler(Looper.getMainLooper()).post(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    View mic = LIVE_MIC_VIEW.get();
+                    if (mic == null || !mic.isAttachedToWindow()) return;
+                    ImageView iv = findFirstImageViewStatic(mic);
+                    if (iv == null) return;
+                    String engine = GboardVoiceSelectorSettings.getActiveEngine(ctx);
+                    if (!GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(engine)
+                            && !GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(engine)) return;
+                    boolean active = ReikoVoiceRouter.isGovorunListening();
+                    Drawable badge = ReikoMicBadgeFactory.createMicIcon(ctx, engine, active);
+                    iv.clearColorFilter();
+                    iv.setImageTintList(null);
+                    iv.setImageDrawable(badge);
+                    iv.invalidate();
+                } catch (Throwable ignored) {}
+            }
+        });
+    }
+
+    private static ImageView findFirstImageViewStatic(View view) {
+        if (view == null || view.getVisibility() != View.VISIBLE) return null;
+        if (view instanceof ImageView) return (ImageView) view;
+        if (view instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) view;
+            for (int i = vg.getChildCount() - 1; i >= 0; i--) {
+                ImageView iv = findFirstImageViewStatic(vg.getChildAt(i));
+                if (iv != null) return iv;
+            }
+        }
+        return null;
+    }
+
     public static InputConnection getCurrentInputConnection() {
         InputMethodService ime = CURRENT_IME.get();
         return ime != null ? ime.getCurrentInputConnection() : null;
@@ -330,7 +409,7 @@ public final class GboardTrackpadRuntime {
         }
 
         private boolean isTouchInsideView(View decor, View target, MotionEvent event, float slopPx) {
-            if (target == null || !target.isShown() || event == null) return false;
+            if (target == null || !target.isAttachedToWindow() || target.getWidth() <= 0 || target.getHeight() <= 0 || event == null) return false;
             int[] sLoc = new int[2];
             target.getLocationOnScreen(sLoc);
             float rx = event.getRawX();
@@ -483,6 +562,12 @@ public final class GboardTrackpadRuntime {
             float density = ime.getResources().getDisplayMetrics().density;
             View decor = w.peekDecorView();
 
+            // 0. If the user is tapping our integrated toolbar dictation pill (Cancel x / Stop square),
+            // let the event pass straight to the pill's OnClickListeners without mic/trackpad interception.
+            if (ReikoVoicePillOverlay.isTouchOnPill(decor, event)) {
+                return delegate.dispatchTouchEvent(event);
+            }
+
             // 1. Window-level Govorun 2 / GigaAM mic intercept (runs BEFORE native trackpad check & BEFORE Gboard SoftKeyboardView)
             if (interceptingMic) {
                 if (action == MotionEvent.ACTION_MOVE) {
@@ -550,14 +635,15 @@ public final class GboardTrackpadRuntime {
                 int areaHeight = searchRoot.getHeight();
 
                 View mic = LIVE_MIC_VIEW.get();
-                if (mic == null || !mic.isAttachedToWindow() || !mic.isShown()) {
+                if (mic == null || !mic.isAttachedToWindow() || mic.getWidth() <= 0 || mic.getHeight() <= 0) {
                     mic = findToolbarMicView(searchRoot, searchRoot, dLoc, areaTop, areaHeight);
                 }
                 boolean hitMic = false;
+                float micSlop = ReikoVoiceRouter.isGovorunListening() ? (16f * density) : (12f * density);
                 if (mic != null) {
                     lastMicView = new WeakReference<View>(mic);
                     refreshGovorunBadge(mic, ime);
-                    hitMic = isTouchInsideView(decor, mic, event, 10f * density);
+                    hitMic = isTouchInsideView(decor, mic, event, micSlop);
                 }
                 if (!hitMic && isInTopRightMicZone(decor, searchRoot, dLoc, areaTop, areaHeight, event.getX(), event.getY())) {
                     hitMic = true;

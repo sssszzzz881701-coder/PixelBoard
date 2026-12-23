@@ -35,6 +35,8 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -49,6 +51,15 @@ public final class ReikoVoiceRouter {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final AtomicBoolean LISTENING = new AtomicBoolean(false);
     private static final AtomicBoolean CANCELLED = new AtomicBoolean(false);
+    private static final AtomicBoolean INLINE_COMPOSING = new AtomicBoolean(false);
+    private static final ExecutorService PARTIAL_EXEC = Executors.newSingleThreadExecutor(new java.util.concurrent.ThreadFactory() {
+        @Override
+        public Thread newThread(Runnable r) {
+            Thread t = new Thread(r, "ReikoGigaAmPartial");
+            t.setDaemon(true);
+            return t;
+        }
+    });
     private static volatile IRecognitionService activeService;
     private static volatile ServiceConnection activeConnection;
     private static volatile Context activeAppContext;
@@ -249,11 +260,16 @@ public final class ReikoVoiceRouter {
         LISTENING.set(true);
         ReikoVoicePillOverlay.showListening(appCtx);
 
+        final String draftMode = GboardVoiceSelectorSettings.getDraftDisplayMode(appCtx);
+        INLINE_COMPOSING.set(false);
+
         Thread t = new Thread(new Runnable() {
             @Override
             public void run() {
                 AudioRecord rec = null;
-                ByteArrayOutputStream pcm = new ByteArrayOutputStream(64 * 1024);
+                final Object pcmLock = new Object();
+                final ByteArrayOutputStream pcm = new ByteArrayOutputStream(64 * 1024);
+                final AtomicBoolean partialBusy = new AtomicBoolean(false);
                 long totalBytes = 0L;
                 double sumSq = 0.0;
                 long sampleCount = 0L;
@@ -273,14 +289,21 @@ public final class ReikoVoiceRouter {
                     ReikoVoiceLogger.incAudioStart();
                     try {
                         ReikoVoiceLogger.logEvent(appCtx, "AUDIO", "started",
-                                new JSONObject().put("buf", bufSize).put("mode", "gigaam_local"));
+                                new JSONObject().put("buf", bufSize).put("mode", "gigaam_local")
+                                        .put("draft_mode", draftMode));
                     } catch (Throwable ignored) {}
 
                     long lastRmsPushMs = 0L;
+                    long lastPartialMs = SystemClock.uptimeMillis();
+                    long lastPartialBytes = 0L;
+                    int recentPeakRms = 0;
+
                     while (LISTENING.get() && sessionId.equals(activeSessionId)) {
                         int read = rec.read(chunk, 0, chunk.length);
                         if (read > 0) {
-                            pcm.write(chunk, 0, read);
+                            synchronized (pcmLock) {
+                                pcm.write(chunk, 0, read);
+                            }
                             totalBytes += read;
                             double chunkSumSq = 0.0;
                             int chunkSamples = 0;
@@ -296,7 +319,53 @@ public final class ReikoVoiceRouter {
                             if (chunkSamples > 0 && nowMs - lastRmsPushMs >= 45L) {
                                 lastRmsPushMs = nowMs;
                                 int chunkRms = (int) Math.sqrt(chunkSumSq / chunkSamples);
+                                if (chunkRms > recentPeakRms) recentPeakRms = chunkRms;
                                 ReikoVoicePillOverlay.updateRms(chunkRms);
+                            }
+                            // Trigger live offline partial preview every ~1.05s when speech is present
+                            if (nowMs - lastPartialMs >= 1050L
+                                    && totalBytes >= 16000L
+                                    && totalBytes - lastPartialBytes >= 8000L
+                                    && recentPeakRms >= 35
+                                    && partialBusy.compareAndSet(false, true)) {
+                                lastPartialMs = nowMs;
+                                lastPartialBytes = totalBytes;
+                                recentPeakRms = 0;
+                                final byte[] snap;
+                                synchronized (pcmLock) {
+                                    byte[] all = pcm.toByteArray();
+                                    // Keep last 10s (320000 bytes) for ultra-fast <150ms live preview
+                                    int maxWindow = 320000;
+                                    if (all.length > maxWindow) {
+                                        int offset = (all.length - maxWindow) & ~1;
+                                        snap = new byte[all.length - offset];
+                                        System.arraycopy(all, offset, snap, 0, snap.length);
+                                    } else {
+                                        snap = all;
+                                    }
+                                }
+                                PARTIAL_EXEC.execute(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        try {
+                                            if (!LISTENING.get() || CANCELLED.get() || !sessionId.equals(activeSessionId)) {
+                                                return;
+                                            }
+                                            String partial = ReikoGigaAmEngine.decodePartialPcm16(appCtx, snap, snap.length);
+                                            if (!LISTENING.get() || CANCELLED.get() || !sessionId.equals(activeSessionId)) {
+                                                return;
+                                            }
+                                            if (partial != null && !partial.isEmpty()) {
+                                                ReikoVoicePillOverlay.updatePartialText(partial);
+                                                if (GboardVoiceSelectorSettings.DRAFT_MODE_INLINE.equals(draftMode)) {
+                                                    updateInlineComposing(partial);
+                                                }
+                                            }
+                                        } finally {
+                                            partialBusy.set(false);
+                                        }
+                                    }
+                                });
                             }
                         } else if (read < 0) {
                             break;
@@ -313,21 +382,30 @@ public final class ReikoVoiceRouter {
                     } catch (Throwable ignored) {}
 
                     if (CANCELLED.get()) {
+                        clearInlineComposing();
                         ReikoVoiceLogger.log(appCtx, "GIGAAM", "cancelled_skip_decode");
                     } else if (totalBytes >= 3200L) {
                         ReikoVoicePillOverlay.showDecoding(appCtx);
-                        byte[] raw = pcm.toByteArray();
+                        final byte[] raw;
+                        synchronized (pcmLock) {
+                            raw = pcm.toByteArray();
+                        }
                         String text = ReikoGigaAmEngine.decodePcm16(appCtx, raw, raw.length);
                         if (CANCELLED.get()) {
+                            clearInlineComposing();
                             ReikoVoiceLogger.log(appCtx, "GIGAAM", "cancelled_skip_commit");
                         } else if (text != null && !text.isEmpty()) {
                             ReikoVoiceLogger.incFinalResult();
                             commitTextOrToast(appCtx, text);
                         } else {
+                            clearInlineComposing();
                             toast(appCtx, "GigaAM-v4: речь не распознана (rms=" + rms + ")");
                         }
+                    } else {
+                        clearInlineComposing();
                     }
                 } catch (Throwable err) {
+                    clearInlineComposing();
                     ReikoVoiceLogger.incErr();
                     ReikoVoiceLogger.log(appCtx, "ERR", "gigaam: " + err.getClass().getSimpleName() + ": " + err.getMessage());
                     toast(appCtx, "Ошибка GigaAM-v4: " + err.getMessage());
@@ -361,6 +439,58 @@ public final class ReikoVoiceRouter {
         return c == '.' || c == ',' || c == '!' || c == '?' || c == ':' || c == ';' || c == ')' || c == ']' || c == '\u00BB';
     }
 
+    private static void updateInlineComposing(final String partial) {
+        if (partial == null || partial.trim().isEmpty()) return;
+        final String trimmed = partial.trim();
+        MAIN.post(new Runnable() {
+            @Override
+            public void run() {
+                if (!LISTENING.get() || CANCELLED.get()) return;
+                InputConnection ic = GboardTrackpadRuntime.getCurrentInputConnection();
+                if (ic == null) return;
+                try {
+                    String prefix = "";
+                    if (!INLINE_COMPOSING.get()) {
+                        CharSequence before = ic.getTextBeforeCursor(4, 0);
+                        if (before != null && before.length() > 0) {
+                            char last = before.charAt(before.length() - 1);
+                            if (!Character.isWhitespace(last) && !startsWithClosingPunct(trimmed)) {
+                                prefix = " ";
+                            }
+                        }
+                    } else {
+                        ic.setComposingText("", 1);
+                        CharSequence before = ic.getTextBeforeCursor(4, 0);
+                        if (before != null && before.length() > 0) {
+                            char last = before.charAt(before.length() - 1);
+                            if (!Character.isWhitespace(last) && !startsWithClosingPunct(trimmed)) {
+                                prefix = " ";
+                            }
+                        }
+                    }
+                    ic.setComposingText(prefix + trimmed, 1);
+                    INLINE_COMPOSING.set(true);
+                } catch (Throwable ignored) {}
+            }
+        });
+    }
+
+    private static void clearInlineComposing() {
+        if (!INLINE_COMPOSING.getAndSet(false)) return;
+        MAIN.post(new Runnable() {
+            @Override
+            public void run() {
+                InputConnection ic = GboardTrackpadRuntime.getCurrentInputConnection();
+                if (ic != null) {
+                    try {
+                        ic.setComposingText("", 1);
+                        ic.finishComposingText();
+                    } catch (Throwable ignored) {}
+                }
+            }
+        });
+    }
+
     private static void commitTextOrToast(final Context appCtx, final String text) {
         if (text == null || text.trim().isEmpty()) return;
         final String trimmed = text.trim();
@@ -369,6 +499,11 @@ public final class ReikoVoiceRouter {
             public void run() {
                 InputConnection ic = GboardTrackpadRuntime.getCurrentInputConnection();
                 if (ic != null) {
+                    try {
+                        if (INLINE_COMPOSING.getAndSet(false)) {
+                            ic.setComposingText("", 1);
+                        }
+                    } catch (Throwable ignored) {}
                     String prefix = "";
                     try {
                         CharSequence before = ic.getTextBeforeCursor(4, 0);
@@ -675,6 +810,7 @@ public final class ReikoVoiceRouter {
             ReikoVoicePillOverlay.haptic(ctx, ReikoVoicePillOverlay.HAPTIC_CANCEL);
             ReikoVoiceLogger.log(ctx, "TOGGLE", "cancelled wasListening=" + wasListening);
         }
+        clearInlineComposing();
         ReikoVoicePillOverlay.hide();
         stopGovorunDictation(null, true);
     }

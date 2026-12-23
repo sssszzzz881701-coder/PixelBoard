@@ -26,8 +26,14 @@ public final class GboardVoiceSelectorSettings {
     public static final String PREF_VOICE_MODE = "pref_reiko_voice_mode";
     public static final String PREF_ENABLED_ENGINES = "pref_reiko_enabled_engines";
     public static final String PREF_POSTPROC_MODE = "pref_reiko_postproc_mode";
+    public static final String PREF_DRAFT_DISPLAY_MODE = "pref_reiko_draft_display_mode";
     public static final String LEGACY_PREF_GOVORUN = "pref_govorun_voice_enabled";
     private static final String ENGINE_MIRROR_FILE = "reiko_voice_engine.txt";
+    private static final String DRAFT_MODE_MIRROR_FILE = "reiko_draft_mode.txt";
+
+    public static final String DRAFT_MODE_WAVE = "wave";
+    public static final String DRAFT_MODE_BUBBLE = "bubble";
+    public static final String DRAFT_MODE_INLINE = "inline";
 
     public static final String ENGINE_GIGAAM = "gigaam";
     public static final String ENGINE_GOVORUN = "govorun";
@@ -45,6 +51,8 @@ public final class GboardVoiceSelectorSettings {
 
     private static volatile String cachedMirrorEngine;
     private static volatile long cachedMirrorMtime = -1L;
+    private static volatile String cachedDraftMode;
+    private static volatile long cachedDraftModeMtime = -1L;
 
     private GboardVoiceSelectorSettings() {}
 
@@ -270,5 +278,96 @@ public final class GboardVoiceSelectorSettings {
         if (p != null) {
             p.edit().putString(PREF_POSTPROC_MODE, safe).commit();
         }
+    }
+
+    private static File draftMirrorFile(Context context) {
+        Context de = deviceProtectedContext(context);
+        if (de == null) return null;
+        File dir = de.getFilesDir();
+        return dir != null ? new File(dir, DRAFT_MODE_MIRROR_FILE) : null;
+    }
+
+    private static boolean isValidDraftMode(String value) {
+        return DRAFT_MODE_WAVE.equals(value)
+                || DRAFT_MODE_BUBBLE.equals(value)
+                || DRAFT_MODE_INLINE.equals(value);
+    }
+
+    private static String readMirrorDraftMode(Context context) {
+        try {
+            File f = draftMirrorFile(context);
+            if (f == null || !f.exists() || !f.isFile()) return null;
+            long mtime = f.lastModified();
+            if (mtime == cachedDraftModeMtime && isValidDraftMode(cachedDraftMode)) {
+                return cachedDraftMode;
+            }
+            byte[] buf = new byte[32];
+            int n;
+            FileInputStream fis = new FileInputStream(f);
+            try {
+                n = fis.read(buf);
+            } finally {
+                try { fis.close(); } catch (Throwable ignored) {}
+            }
+            if (n > 0) {
+                String raw = new String(buf, 0, n, StandardCharsets.UTF_8).trim();
+                if (isValidDraftMode(raw)) {
+                    cachedDraftMode = raw;
+                    cachedDraftModeMtime = mtime;
+                    return raw;
+                }
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private static void writeMirrorDraftMode(Context context, String mode) {
+        if (!isValidDraftMode(mode)) return;
+        try {
+            File f = draftMirrorFile(context);
+            if (f == null) return;
+            FileOutputStream fos = new FileOutputStream(f, false);
+            try {
+                fos.write(mode.getBytes(StandardCharsets.UTF_8));
+                fos.flush();
+            } finally {
+                try { fos.close(); } catch (Throwable ignored) {}
+            }
+            cachedDraftMode = mode;
+            cachedDraftModeMtime = f.lastModified();
+        } catch (Throwable ignored) {}
+    }
+
+    public static String getDraftDisplayMode(Context context) {
+        if (context == null) return DRAFT_MODE_WAVE;
+        String mirror = readMirrorDraftMode(context);
+        if (isValidDraftMode(mirror)) {
+            return mirror;
+        }
+        SharedPreferences p = prefs(context);
+        if (p != null && p.contains(PREF_DRAFT_DISPLAY_MODE)) {
+            String v = p.getString(PREF_DRAFT_DISPLAY_MODE, DRAFT_MODE_WAVE);
+            if (isValidDraftMode(v)) {
+                writeMirrorDraftMode(context, v);
+                return v;
+            }
+        }
+        return DRAFT_MODE_WAVE;
+    }
+
+    public static void setDraftDisplayMode(Context context, String mode) {
+        if (context == null) return;
+        String safe = isValidDraftMode(mode) ? mode : DRAFT_MODE_WAVE;
+        writeMirrorDraftMode(context, safe);
+        SharedPreferences p = prefs(context);
+        if (p != null) {
+            p.edit().putString(PREF_DRAFT_DISPLAY_MODE, safe).commit();
+        }
+    }
+
+    public static String describeDraftDisplayMode(String mode) {
+        if (DRAFT_MODE_BUBBLE.equals(mode)) return "Облачко над тулбаром";
+        if (DRAFT_MODE_INLINE.equals(mode)) return "Прямо в тексте (у курсора)";
+        return "Поверх волны (магический текст)";
     }
 }

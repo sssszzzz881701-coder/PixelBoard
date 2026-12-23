@@ -3269,6 +3269,34 @@ public final class GboardPatchesSettingsActivity extends Activity
                             renderCurrentScreenSafely();
                         })));
 
+        String curDraftMode = GboardVoiceSelectorSettings.getDraftDisplayMode(context);
+        ramblerRows.add(new GboardPatchesSettingsContract.ActionRow(
+                "Отображение черновика: " + GboardVoiceSelectorSettings.describeDraftDisplayMode(curDraftMode),
+                "Как показывать живой текст при диктовке GigaAM-v4: поверх волны без рамок, в облачке над тулбаром или прямо у курсора.",
+                true,
+                () -> showChoiceDialog(
+                        "Отображение черновика диктовки",
+                        new String[] {
+                                "Поверх волны (магический текст без рамок)",
+                                "Облачко над тулбаром",
+                                "Прямо в тексте (у курсора)"
+                        },
+                        new String[] {
+                                GboardVoiceSelectorSettings.DRAFT_MODE_WAVE,
+                                GboardVoiceSelectorSettings.DRAFT_MODE_BUBBLE,
+                                GboardVoiceSelectorSettings.DRAFT_MODE_INLINE
+                        },
+                        GboardVoiceSelectorSettings.getDraftDisplayMode(context),
+                        null,
+                        null,
+                        selected -> {
+                            GboardVoiceSelectorSettings.setDraftDisplayMode(context, selected);
+                            Toast.makeText(context,
+                                    "Черновик: " + GboardVoiceSelectorSettings.describeDraftDisplayMode(selected),
+                                    Toast.LENGTH_SHORT).show();
+                            renderCurrentScreenSafely();
+                        })));
+
         List<GboardPatchesSettingsContract.Row> uiRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
 
