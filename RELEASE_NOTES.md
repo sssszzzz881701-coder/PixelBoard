@@ -1,6 +1,7 @@
-# PixelBoard v1.4.2-voice-step4-eva3 (2026-12-23)
+# PixelBoard v1.4.2-voice-step4-eva4 (Overlay Test Build)
 
-- **Исправлена главная причина игнорирования микрофона (Device-Protected Storage):** `GboardVoiceSelectorSettings` переведён с сырого `pixelboard_prefs` на единое хранилище `GboardPatchesSettings.preferences(context)` с синхронным `.commit()` — теперь IME-сервис мгновенно видит выбранный движок (`Говорун 2` / `GigaAM-v4` / `Rambler` / `Стандартный`), меняет иконку микрофона и перехватывает нажатия.
-- **Чистый перехват тапа и долгого нажатия (450 мс) из любого движка:** короткий тап при Говоруне/GigaAM запускает `ReikoVoiceRouter.toggleGovorunDictation`, при Rambler/Google — работает штатно; долгое удержание (450 мс) переключает движок по кругу даже из Rambler/Google. Убран дублирующий `setOnTouchListener` в `GboardExpressiveLookRuntime`.
-- **Синхронизация тумблера «Использовать Говорун как основной»** с `Движок микрофона` и `GboardGovorunSettings`.
-- **Родной трекпад `step3-fix1` / `step4` не тронут** (`0.50× / 0.65× / 0.80× / 1.00×`, замок, лупа, вертикаль `×0.72`).
+## Что исправлено после анализа 24457.mp4
+1. **Единое хранилище движка (DE file mirror + автомиграция):** в `step4-eva3` экран настроек (CE-контекст) показывал «Говорун 2» через фолбэк `GboardGovorunSettings`, тогда как сама клавиатура (`InputMethodService`, `directBootAware` DE-контекст) не видела этот ключ и падала в `Rambler`. Теперь активный движок зеркалится в файл `reiko_voice_engine.txt` внутри Device-Protected Storage и автоматически мигрирует при открытии настроек — без повторного переключения.
+2. **Иконка микрофона (Gemini Live badge):** `findFirstImageView` в `GboardExpressiveLookRuntime` и `GboardTrackpadRuntime` теперь пропускает скрытые (`GONE`/`INVISIBLE`) и пустые `ImageView` внутри `SoftKeyView`, заменяя именно видимую иконку микрофона.
+3. **Синхронизация Rambler при долгом нажатии:** долгое удержание микрофона на тулбаре теперь также синхронизирует флаг `GboardRamblerSettings`.
+4. **Метка версии и StarForge v0.4.6:** внизу настроек отображается `PixelBoard 1.4.2-voice-step4-eva4`, а `starforge.json` содержит `"mode": "overlay"`.

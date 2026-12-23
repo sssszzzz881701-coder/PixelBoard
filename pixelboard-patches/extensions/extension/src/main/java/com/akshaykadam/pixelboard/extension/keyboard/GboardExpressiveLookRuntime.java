@@ -961,13 +961,26 @@ public final class GboardExpressiveLookRuntime {
     }
 
     private static ImageView findFirstImageView(View view) {
+        ImageView withDrawable = findVisibleImageView(view, true);
+        if (withDrawable != null) return withDrawable;
+        return findVisibleImageView(view, false);
+    }
+
+    private static ImageView findVisibleImageView(View view, boolean requireDrawable) {
+        if (view == null || view.getVisibility() != View.VISIBLE) {
+            return null;
+        }
         if (view instanceof ImageView) {
-            return (ImageView) view;
+            ImageView iv = (ImageView) view;
+            if (!requireDrawable || iv.getDrawable() != null) {
+                return iv;
+            }
+            return null;
         }
         if (view instanceof ViewGroup) {
             ViewGroup g = (ViewGroup) view;
             for (int i = 0; i < g.getChildCount(); i++) {
-                ImageView found = findFirstImageView(g.getChildAt(i));
+                ImageView found = findVisibleImageView(g.getChildAt(i), requireDrawable);
                 if (found != null) return found;
             }
         }

@@ -1,3 +1,9 @@
+## v1.4.2-voice-step4-eva4 (2026-12-23 05:15 МСК)
+- **Root-cause fix (CE vs DE storage split):** `GboardVoiceSelectorSettings` now stores a Device-Protected Storage file mirror (`reiko_voice_engine.txt`) in addition to `GboardPatchesSettings.preferences(context)`, and auto-migrates any legacy CE `pixelboard_prefs` / `GboardGovorunSettings` flag on startup (`ensureSyncedToDeviceStorage`). Eliminates the bug where `GboardPatchesSettingsActivity` showed «Говорун 2» while `InputMethodService` (directBootAware DE context) fell back to `ENGINE_RAMBLER`.
+- **Visible mic badge fix:** `findFirstImageView` in both `GboardExpressiveLookRuntime` and `GboardTrackpadRuntime` now skips `GONE`/`INVISIBLE`/empty helper `ImageView`s and targets the actual visible mic icon `ImageView`.
+- **Long-press sync:** Long-pressing the toolbar mic now also syncs `GboardRamblerSettings.writeRamblerEnabled(...)`.
+- **Build visibility & StarForge v0.4.6:** Footer version bumped to `PixelBoard 1.4.2-voice-step4-eva4`; `starforge.json` updated to `{"repo": "PixelBoard", "mode": "overlay"}`.
+
 # PixelBoard v1.4.2-voice-step4-eva3 (2026-12-23)
 
 - **Исправлена главная причина игнорирования микрофона (Device-Protected Storage):** `GboardVoiceSelectorSettings` переведён с сырого `pixelboard_prefs` на единое хранилище `GboardPatchesSettings.preferences(context)` с синхронным `.commit()` — теперь IME-сервис мгновенно видит выбранный движок (`Говорун 2` / `GigaAM-v4` / `Rambler` / `Стандартный`), меняет иконку микрофона и перехватывает нажатия.

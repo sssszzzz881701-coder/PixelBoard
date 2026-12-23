@@ -2,17 +2,23 @@ package com.akshaykadam.pixelboard.extension.settings;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Build;
 
 import com.akshaykadam.pixelboard.extension.govorun.GboardGovorunSettings;
 
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Set;
 
 /**
- * Reiko v2.0.0-alpha.1 hybrid voice & post-processing engine preference model.
- * Uses GboardPatchesSettings.preferences(context) (Device-Protected Storage safe)
- * so InputMethodService and GboardPatchesSettingsActivity always read/write the exact same prefs.
+ * Reiko v2.0.0-alpha.1 hybrid voice & post-processing engine preference model (step4-eva4).
+ * Uses Device-Protected Storage file mirror (reiko_voice_engine.txt) + GboardPatchesSettings.preferences(context)
+ * so InputMethodService (directBootAware DE context) and GboardPatchesSettingsActivity (CE context)
+ * ALWAYS read/write the exact same engine even across process/cache boundaries.
  */
 public final class GboardVoiceSelectorSettings {
     public static final String PREFS_NAME = "pixelboard_prefs";
@@ -21,6 +27,7 @@ public final class GboardVoiceSelectorSettings {
     public static final String PREF_ENABLED_ENGINES = "pref_reiko_enabled_engines";
     public static final String PREF_POSTPROC_MODE = "pref_reiko_postproc_mode";
     public static final String LEGACY_PREF_GOVORUN = "pref_govorun_voice_enabled";
+    private static final String ENGINE_MIRROR_FILE = "reiko_voice_engine.txt";
 
     public static final String ENGINE_GIGAAM = "gigaam";
     public static final String ENGINE_GOVORUN = "govorun";
@@ -36,28 +43,151 @@ public final class GboardVoiceSelectorSettings {
     public static final String POSTPROC_GEMMA = "gemma";
     public static final String POSTPROC_OPENAI = "openai";
 
+    private static volatile String cachedMirrorEngine;
+    private static volatile long cachedMirrorMtime = -1L;
+
     private GboardVoiceSelectorSettings() {}
+
+    private static Context deviceProtectedContext(Context context) {
+        if (context == null) return null;
+        Context app = context.getApplicationContext();
+        Context base = app != null ? app : context;
+        if (Build.VERSION.SDK_INT >= 24) {
+            try {
+                Context de = base.createDeviceProtectedStorageContext();
+                if (de != null) return de;
+            } catch (Throwable ignored) {
+            }
+        }
+        return base;
+    }
 
     private static SharedPreferences prefs(Context context) {
         if (context == null) return null;
         SharedPreferences shared = GboardPatchesSettings.preferences(context);
         if (shared != null) return shared;
-        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        Context de = deviceProtectedContext(context);
+        return de != null ? de.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) : null;
+    }
+
+    private static File mirrorFile(Context context) {
+        Context de = deviceProtectedContext(context);
+        if (de == null) return null;
+        File dir = de.getFilesDir();
+        return dir != null ? new File(dir, ENGINE_MIRROR_FILE) : null;
+    }
+
+    private static boolean isValidEngine(String value) {
+        return ENGINE_GOVORUN.equals(value)
+                || ENGINE_GIGAAM.equals(value)
+                || ENGINE_RAMBLER.equals(value)
+                || ENGINE_STANDARD.equals(value);
+    }
+
+    private static String readMirrorEngine(Context context) {
+        try {
+            File f = mirrorFile(context);
+            if (f == null || !f.exists() || !f.isFile()) return null;
+            long mtime = f.lastModified();
+            if (mtime == cachedMirrorMtime && isValidEngine(cachedMirrorEngine)) {
+                return cachedMirrorEngine;
+            }
+            byte[] buf = new byte[64];
+            int n;
+            FileInputStream fis = new FileInputStream(f);
+            try {
+                n = fis.read(buf);
+            } finally {
+                try { fis.close(); } catch (Throwable ignored) {}
+            }
+            if (n > 0) {
+                String raw = new String(buf, 0, n, StandardCharsets.UTF_8).trim();
+                if (isValidEngine(raw)) {
+                    cachedMirrorEngine = raw;
+                    cachedMirrorMtime = mtime;
+                    return raw;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private static void writeMirrorEngine(Context context, String engine) {
+        if (!isValidEngine(engine)) return;
+        try {
+            File f = mirrorFile(context);
+            if (f == null) return;
+            FileOutputStream fos = new FileOutputStream(f, false);
+            try {
+                fos.write(engine.getBytes(StandardCharsets.UTF_8));
+                fos.flush();
+            } finally {
+                try { fos.close(); } catch (Throwable ignored) {}
+            }
+            cachedMirrorEngine = engine;
+            cachedMirrorMtime = f.lastModified();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * Ensures any legacy CE preference or GboardGovorunSettings flag is mirrored into
+     * Device-Protected Storage so the IME process immediately sees the same engine.
+     */
+    public static void ensureSyncedToDeviceStorage(Context context) {
+        if (context == null) return;
+        String mirror = readMirrorEngine(context);
+        if (isValidEngine(mirror)) return;
+        String resolved = getActiveEngine(context);
+        if (isValidEngine(resolved)) {
+            setActiveEngine(context, resolved);
+        }
     }
 
     public static String getActiveEngine(Context context) {
         if (context == null) return ENGINE_RAMBLER;
+
+        // 1. Primary: DE file mirror (immune to SharedPreferences cross-process & CE/DE drift)
+        String mirror = readMirrorEngine(context);
+        if (isValidEngine(mirror)) {
+            return mirror;
+        }
+
+        // 2. SharedPreferences via GboardPatchesSettings (DE)
         SharedPreferences p = prefs(context);
         if (p != null) {
             if (p.contains(PREF_VOICE_ENGINE)) {
-                return p.getString(PREF_VOICE_ENGINE, ENGINE_RAMBLER);
+                String v = p.getString(PREF_VOICE_ENGINE, ENGINE_RAMBLER);
+                if (isValidEngine(v)) {
+                    writeMirrorEngine(context, v);
+                    return v;
+                }
             }
             if (p.contains(LEGACY_PREF_GOVORUN)) {
-                return p.getBoolean(LEGACY_PREF_GOVORUN, false) ? ENGINE_GOVORUN : ENGINE_RAMBLER;
+                String v = p.getBoolean(LEGACY_PREF_GOVORUN, false) ? ENGINE_GOVORUN : ENGINE_RAMBLER;
+                writeMirrorEngine(context, v);
+                return v;
             }
         }
+
+        // 3. Legacy CE pixelboard_prefs migration (from step4-eva2)
+        try {
+            SharedPreferences legacyCe = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            if (legacyCe != null && legacyCe.contains(PREF_VOICE_ENGINE)) {
+                String v = legacyCe.getString(PREF_VOICE_ENGINE, ENGINE_RAMBLER);
+                if (isValidEngine(v)) {
+                    setActiveEngine(context, v);
+                    return v;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+
+        // 4. Fallback to GboardGovorunSettings flag
         try {
             if (GboardGovorunSettings.isEnabled(context)) {
+                setActiveEngine(context, ENGINE_GOVORUN);
                 return ENGINE_GOVORUN;
             }
         } catch (Throwable ignored) {
@@ -67,7 +197,8 @@ public final class GboardVoiceSelectorSettings {
 
     public static void setActiveEngine(Context context, String engine) {
         if (context == null) return;
-        String safe = (engine == null || engine.isEmpty()) ? ENGINE_RAMBLER : engine;
+        String safe = isValidEngine(engine) ? engine : ENGINE_RAMBLER;
+        writeMirrorEngine(context, safe);
         SharedPreferences p = prefs(context);
         if (p != null) {
             p.edit()
@@ -117,6 +248,7 @@ public final class GboardVoiceSelectorSettings {
             String fallback = current.iterator().next();
             ed.putString(PREF_VOICE_ENGINE, fallback);
             ed.putBoolean(LEGACY_PREF_GOVORUN, ENGINE_GOVORUN.equals(fallback) || ENGINE_GIGAAM.equals(fallback));
+            writeMirrorEngine(context, fallback);
         }
         ed.commit();
     }

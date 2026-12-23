@@ -1760,7 +1760,7 @@ public final class GboardPatchesSettingsActivity extends Activity
             }
         } catch (Throwable ignored) {
         }
-        return "1.4.2-voice-step4";
+        return "1.4.2-voice-step4-eva4";
     }
 
     private View buildToolbar() {
@@ -3220,6 +3220,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                     renderCurrentScreenSafely();
                 }));
 
+        GboardVoiceSelectorSettings.ensureSyncedToDeviceStorage(context);
         String curVoiceEngine = GboardVoiceSelectorSettings.getActiveEngine(context);
         String curVoiceLabel = GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(curVoiceEngine)
                 ? "GigaAM-v4 (офлайн, Option A)"

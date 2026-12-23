@@ -190,6 +190,8 @@ public final class GboardTrackpadRuntime {
                 GboardVoiceSelectorSettings.setActiveEngine(ime, next);
                 try {
                     GboardGovorunSettings.writeEnabled(ime, GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(next));
+                    com.akshaykadam.pixelboard.extension.rambler.GboardRamblerSettings.writeRamblerEnabled(
+                            ime, GboardVoiceSelectorSettings.ENGINE_RAMBLER.equals(next));
                 } catch (Throwable ignored) {}
                 if (w != null && w.peekDecorView() != null) {
                     w.peekDecorView().performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
@@ -327,11 +329,22 @@ public final class GboardTrackpadRuntime {
         }
 
         private ImageView findFirstImageView(View view) {
-            if (view instanceof ImageView) return (ImageView) view;
+            ImageView withDrawable = findVisibleImageView(view, true);
+            if (withDrawable != null) return withDrawable;
+            return findVisibleImageView(view, false);
+        }
+
+        private ImageView findVisibleImageView(View view, boolean requireDrawable) {
+            if (view == null || view.getVisibility() != View.VISIBLE) return null;
+            if (view instanceof ImageView) {
+                ImageView iv = (ImageView) view;
+                if (!requireDrawable || iv.getDrawable() != null) return iv;
+                return null;
+            }
             if (view instanceof ViewGroup) {
                 ViewGroup vg = (ViewGroup) view;
                 for (int i = 0; i < vg.getChildCount(); i++) {
-                    ImageView iv = findFirstImageView(vg.getChildAt(i));
+                    ImageView iv = findVisibleImageView(vg.getChildAt(i), requireDrawable);
                     if (iv != null) return iv;
                 }
             }
