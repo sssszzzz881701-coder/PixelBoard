@@ -91,10 +91,9 @@ public final class GboardTrackpadRuntime {
 
     public static void registerLiveMicView(View micView) {
         if (micView == null) return;
-        View prev = LIVE_MIC_VIEW.get();
         LIVE_MIC_VIEW = new WeakReference<View>(micView);
         long now = SystemClock.uptimeMillis();
-        if (prev != micView || now - lastMicRegLogMs > 15000L) {
+        if (lastMicRegLogMs == 0L || now - lastMicRegLogMs > 60000L) {
             lastMicRegLogMs = now;
             ReikoVoiceLogger.incMicReg();
             ReikoVoiceLogger.logEvent(micView.getContext(), "MIC_REG", "registered", describeLiveMicView());

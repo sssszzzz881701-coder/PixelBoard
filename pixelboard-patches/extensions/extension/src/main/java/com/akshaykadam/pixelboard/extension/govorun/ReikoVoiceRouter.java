@@ -337,6 +337,9 @@ public final class ReikoVoiceRouter {
 
     public static void stopGovorunDictation(final String statusMsg) {
         boolean wasListening = LISTENING.getAndSet(false);
+        if (activeAppContext != null && statusMsg != null) {
+            ReikoVoiceLogger.log(activeAppContext, "STOP", "wasListening=" + wasListening + " msg=" + statusMsg);
+        }
         final IRecognitionService svc = activeService;
         final String sid = activeSessionId;
         final Context ctx = activeAppContext;
