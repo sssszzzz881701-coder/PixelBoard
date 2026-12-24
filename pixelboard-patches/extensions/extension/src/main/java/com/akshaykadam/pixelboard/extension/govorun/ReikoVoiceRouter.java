@@ -297,42 +297,55 @@ public final class ReikoVoiceRouter {
                 }
                 chosenHeadset = ble != null ? ble : (wiredUsb != null ? wiredUsb : sco);
                 if (chosenHeadset != null) {
-                    boolean ok = am.setCommunicationDevice(chosenHeadset);
-                    activeCommDeviceSet = ok;
-                    ReikoVoiceLogger.logEvent(ctx, "AUDIO", "comm_device_set",
-                            new JSONObject().put("type", chosenHeadset.getType()).put("ok", ok));
+                    try {
+                        boolean ok = am.setCommunicationDevice(chosenHeadset);
+                        activeCommDeviceSet = ok;
+                        ReikoVoiceLogger.logEvent(ctx, "AUDIO", "comm_device_set",
+                                new JSONObject().put("type", chosenHeadset.getType()).put("ok", ok));
+                    } catch (Throwable commErr) {
+                        activeCommDeviceSet = false;
+                        try {
+                            ReikoVoiceLogger.log(ctx, "AUDIO", "comm_device_err=" + commErr.getClass().getSimpleName() + ": " + commErr.getMessage());
+                        } catch (Throwable ignored) {}
+                    }
                 }
             }
 
-            // Smart AudioFocus: 'auto' => duck in headphones, pause on phone mic
+            // Smart AudioFocus (independent try/catch so headset error NEVER skips focus!):
             String focusMode = GboardVoiceSelectorSettings.getAudioFocusMode(ctx);
             if (!GboardVoiceSelectorSettings.AUDIO_FOCUS_NONE.equals(focusMode) && Build.VERSION.SDK_INT >= 26) {
-                boolean shouldPause = GboardVoiceSelectorSettings.AUDIO_FOCUS_PAUSE.equals(focusMode)
-                        || (GboardVoiceSelectorSettings.AUDIO_FOCUS_AUTO.equals(focusMode) && chosenHeadset == null);
-                int gain = shouldPause
-                        ? AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
-                        : AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK;
-                AudioAttributes attrs = new AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ASSISTANT)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build();
-                AudioFocusRequest req = new AudioFocusRequest.Builder(gain)
-                        .setAudioAttributes(attrs)
-                        .setWillPauseWhenDucked(shouldPause)
-                        .setAcceptsDelayedFocusGain(false)
-                        .build();
-                int res = am.requestAudioFocus(req);
-                if (res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
-                    activeFocusRequest = req;
+                try {
+                    boolean shouldPause = GboardVoiceSelectorSettings.AUDIO_FOCUS_PAUSE.equals(focusMode)
+                            || (GboardVoiceSelectorSettings.AUDIO_FOCUS_AUTO.equals(focusMode) && chosenHeadset == null);
+                    int gain = shouldPause
+                            ? AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+                            : AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK;
+                    AudioAttributes attrs = new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build();
+                    AudioFocusRequest req = new AudioFocusRequest.Builder(gain)
+                            .setAudioAttributes(attrs)
+                            .setWillPauseWhenDucked(shouldPause)
+                            .setAcceptsDelayedFocusGain(false)
+                            .build();
+                    int res = am.requestAudioFocus(req);
+                    if (res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+                        activeFocusRequest = req;
+                    }
+                    ReikoVoiceLogger.logEvent(ctx, "AUDIO", "focus_req",
+                            new JSONObject().put("mode", focusMode)
+                                    .put("headset", chosenHeadset != null)
+                                    .put("pause", shouldPause)
+                                    .put("granted", res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED));
+                } catch (Throwable focusErr) {
+                    try {
+                        ReikoVoiceLogger.log(ctx, "AUDIO", "focus_err=" + focusErr.getClass().getSimpleName() + ": " + focusErr.getMessage());
+                    } catch (Throwable ignored) {}
                 }
-                ReikoVoiceLogger.logEvent(ctx, "AUDIO", "focus_req",
-                        new JSONObject().put("mode", focusMode)
-                                .put("headset", chosenHeadset != null)
-                                .put("pause", shouldPause)
-                                .put("granted", res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED));
             }
         } catch (Throwable t) {
-            try { ReikoVoiceLogger.log(ctx, "AUDIO", "routing_err=" + t.getClass().getSimpleName()); } catch (Throwable ignored) {}
+            try { ReikoVoiceLogger.log(ctx, "AUDIO", "routing_err=" + t.getClass().getSimpleName() + ": " + t.getMessage()); } catch (Throwable ignored) {}
         }
     }
 
@@ -372,7 +385,9 @@ public final class ReikoVoiceRouter {
         String norm = t.toLowerCase(java.util.Locale.ROOT).replaceAll("[.,!?…—–-]", "").trim();
         if ("ohh".equals(norm) || "oh".equals(norm) || "uh".equals(norm) || "um".equals(norm)
                 || "hmm".equals(norm) || "mmhmm".equals(norm) || "mhm".equals(norm)
-                || "аа".equals(norm) || "ээ".equals(norm) || "мм".equals(norm)) {
+                || "okay".equals(norm) || "ok".equals(norm) || "yes".equals(norm)
+                || "угу".equals(norm) || "ага".equals(norm) || "да".equals(norm)
+                || "спасибо".equals(norm) || "аа".equals(norm) || "ээ".equals(norm) || "мм".equals(norm)) {
             return "";
         }
         return t;
@@ -526,15 +541,18 @@ public final class ReikoVoiceRouter {
                                 try {
                                     ReikoVoiceLogger.logEvent(appCtx, "GIGAAM", "VAD_CUT",
                                             new JSONObject().put("chunk_ms", chunkDurMs).put("silence_ms", silenceDurMs).put("bytes", cutBytes.length));
-                                    String cutText = ReikoGigaAmEngine.decodePcm16(appCtx, cutBytes, cutBytes.length);
-                                    cutText = filterInterjectionOnly(cutText);
-                                    if (!cutText.isEmpty()) {
-                                        ReikoSpeakerVerifier.VerifyResult sv = ReikoSpeakerVerifier.verifyPcm16(appCtx, cutBytes, cutBytes.length);
-                                        if (sv.passed) {
+                                    int svSliceOff = Math.max(0, cutBytes.length - 80000);
+                                    byte[] svSlice = svSliceOff > 0 ? java.util.Arrays.copyOfRange(cutBytes, svSliceOff, cutBytes.length) : cutBytes;
+                                    ReikoSpeakerVerifier.VerifyResult svPre = ReikoSpeakerVerifier.verifyPcm16(appCtx, svSlice, svSlice.length);
+                                    String cutText = "";
+                                    if (svPre.passed) {
+                                        cutText = ReikoGigaAmEngine.decodePcm16(appCtx, cutBytes, cutBytes.length);
+                                        cutText = filterInterjectionOnly(cutText);
+                                        if (!cutText.isEmpty()) {
                                             appendWithSpace(committedChunks, cutText);
-                                        } else {
-                                            toast(appCtx, "Чужой голос отклонён (" + String.format(java.util.Locale.US, "%.2f", sv.score) + ")");
                                         }
+                                    } else {
+                                        toast(appCtx, "Чужой голос отклонён (" + String.format(java.util.Locale.US, "%.2f", svPre.score) + ")");
                                     }
                                     long cutDecMs = SystemClock.uptimeMillis() - tCut0;
                                     ReikoVoiceLogger.logEvent(appCtx, "GIGAAM", "CHUNK_DEC",
@@ -554,7 +572,7 @@ public final class ReikoVoiceRouter {
                             // Live partial decodes ONLY the short active tail (not from 0:00!)
                             if (livePartialEnabled
                                     && activePcm.size() >= 19200
-                                    && recentPeakRms >= 150
+                                    && recentPeakRms >= 260
                                     && nowMs - lastPartialMs >= 1050L
                                     && partialBusy.compareAndSet(false, true)) {
                                 lastPartialMs = nowMs;
@@ -567,18 +585,23 @@ public final class ReikoVoiceRouter {
                                     public void run() {
                                         try {
                                             if (!LISTENING.get() || !partialSession.equals(activeSessionId)) return;
+                                            // SV window gating (<= 2.2s tail) BEFORE GigaAM so TV/foreign speech stays out of the preview cloud!
+                                            int winLen = Math.min(tailSnap.length, 70400);
+                                            byte[] winBuf = winLen < tailSnap.length
+                                                    ? java.util.Arrays.copyOfRange(tailSnap, tailSnap.length - winLen, tailSnap.length)
+                                                    : tailSnap;
+                                            float baseThresh = GboardVoiceSelectorSettings.getSpeakerVerifyThreshold(appCtx);
+                                            ReikoSpeakerVerifier.VerifyResult svWin =
+                                                    ReikoSpeakerVerifier.verifyPcm16WithThreshold(appCtx, winBuf, winBuf.length, baseThresh);
+                                            if (!svWin.passed) {
+                                                return;
+                                            }
                                             String partialTail = ReikoGigaAmEngine.decodePartialPcm16(appCtx, tailSnap, tailSnap.length);
+                                            partialTail = filterInterjectionOnly(partialTail);
                                             if (!LISTENING.get() || !partialSession.equals(activeSessionId)) return;
-                                            StringBuilder combined = new StringBuilder(frozenPrefix);
-                                            appendWithSpace(combined, partialTail);
-                                            String out = combined.toString();
-                                            if (!out.isEmpty()) {
-                                                if (GboardVoiceSelectorSettings.UI_MODE_FIELD.equals(
-                                                        GboardVoiceSelectorSettings.getVoiceUiMode(appCtx))) {
-                                                    updateInlineComposing(out);
-                                                } else {
-                                                    ReikoVoicePillOverlay.updatePartialText(out);
-                                                }
+                                            if (!partialTail.isEmpty()) {
+                                                // In 0925-13 never spam setComposingText in 'field' mode (fixes infinite duplication!)
+                                                ReikoVoicePillOverlay.updatePartialText(partialTail);
                                             }
                                         } catch (Throwable ignored) {
                                         } finally {
@@ -599,7 +622,7 @@ public final class ReikoVoiceRouter {
                     try {
                         ReikoVoiceLogger.logEvent(appCtx, "AUDIO", "finished",
                                 new JSONObject().put("bytes", totalBytes).put("rms", rms)
-                                        .put("dur_ms", durMs).put("mode", "gigaam_local"));
+                                        .put("dur_ms", durMs).put("mode", "gigaam_local").put("sys", ReikoVoiceLogger.sampleSystemMetrics(appCtx, true)));
                     } catch (Throwable ignored) {}
 
                     if (CANCELLED.get()) {
@@ -613,16 +636,20 @@ public final class ReikoVoiceRouter {
                         playCueBeep(appCtx, false);
                         ReikoVoicePillOverlay.showDecoding(appCtx);
                         byte[] tailRaw = activePcm.toByteArray();
+                        boolean rejectedBySv = false;
                         if (tailRaw.length >= 3200) {
-                            String tailText = ReikoGigaAmEngine.decodePcm16(appCtx, tailRaw, tailRaw.length);
-                            tailText = filterInterjectionOnly(tailText);
-                            if (!tailText.isEmpty()) {
-                                ReikoSpeakerVerifier.VerifyResult sv = ReikoSpeakerVerifier.verifyPcm16(appCtx, tailRaw, tailRaw.length);
-                                if (sv.passed) {
+                            int svTailOff = Math.max(0, tailRaw.length - 80000);
+                            byte[] svTail = svTailOff > 0 ? java.util.Arrays.copyOfRange(tailRaw, svTailOff, tailRaw.length) : tailRaw;
+                            ReikoSpeakerVerifier.VerifyResult sv = ReikoSpeakerVerifier.verifyPcm16(appCtx, svTail, svTail.length);
+                            if (sv.passed) {
+                                String tailText = ReikoGigaAmEngine.decodePcm16(appCtx, tailRaw, tailRaw.length);
+                                tailText = filterInterjectionOnly(tailText);
+                                if (!tailText.isEmpty()) {
                                     appendWithSpace(committedChunks, tailText);
-                                } else {
-                                    toast(appCtx, "Чужой голос / фон отклонён (" + String.format(java.util.Locale.US, "%.2f", sv.score) + ")");
                                 }
+                            } else {
+                                rejectedBySv = true;
+                                toast(appCtx, "Чужой голос / фон отклонён (" + String.format(java.util.Locale.US, "%.2f", sv.score) + ")");
                             }
                         }
                         String finalText = committedChunks.toString().trim();
@@ -635,8 +662,8 @@ public final class ReikoVoiceRouter {
                         } else if (!finalText.isEmpty()) {
                             ReikoVoiceLogger.incFinalResult();
                             commitTextOrToast(appCtx, finalText);
-                        } else {
-                            toast(appCtx, "GigaAM-v4: речь не распознана (rms=" + rms + ")");
+                        } else if (!rejectedBySv && rms >= 300) {
+                            toast(appCtx, "Речь не распознана (помехи/фон)");
                         }
                     }
                 } catch (Throwable err) {
@@ -740,7 +767,22 @@ public final class ReikoVoiceRouter {
                             }
                         }
                     } catch (Throwable ignored) {}
-                    ic.commitText(prefix + trimmed, 1);
+                    boolean committed = false;
+                    try {
+                        committed = ic.commitText(prefix + trimmed, 1);
+                    } catch (Throwable ignored) {
+                        committed = false;
+                    }
+                    if (!committed) {
+                        try {
+                            android.content.ClipboardManager cm = (android.content.ClipboardManager)
+                                    appCtx.getSystemService(Context.CLIPBOARD_SERVICE);
+                            if (cm != null) {
+                                cm.setPrimaryClip(android.content.ClipData.newPlainText("Рэйко", trimmed));
+                            }
+                        } catch (Throwable ignored) {}
+                        toast(appCtx, "Не успела вставить в поле — сохранила в буфер");
+                    }
                 } else {
                     try {
                         android.content.ClipboardManager cm = (android.content.ClipboardManager)
@@ -749,7 +791,7 @@ public final class ReikoVoiceRouter {
                             cm.setPrimaryClip(android.content.ClipData.newPlainText("Рэйко", trimmed));
                         }
                     } catch (Throwable ignored) {}
-                    toast(appCtx, "Скопировано в буфер: " + trimmed);
+                    toast(appCtx, "Не успела вставить в поле — сохранила в буфер");
                 }
             }
         });

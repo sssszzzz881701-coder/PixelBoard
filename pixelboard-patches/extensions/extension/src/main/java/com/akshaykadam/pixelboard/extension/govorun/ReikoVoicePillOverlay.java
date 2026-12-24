@@ -40,7 +40,7 @@ import android.widget.TextView;
 import com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings;
 
 /**
- * PixelBoard 1.4.2-voice-step4-eva14-0925-12 dictation overlay attached inside the IME Window decorView:
+ * PixelBoard 1.4.2-voice-step4-eva14-0925-13 dictation overlay attached inside the IME Window decorView:
  * - Zero extra permissions (no SYSTEM_ALERT_WINDOW).
  * - Borderless translucent purple RadialGradient cloud (dense violet core fading to 0% transparent edge; no blur).
  * - Smooth GPU breathing (~60 FPS frame step) with asymmetric EMA (attack=0.32, release=0.10, amp=+16%).
@@ -78,6 +78,8 @@ public final class ReikoVoicePillOverlay {
     private static float marqueeTargetTx = 0f;
     private static float marqueeCurrentTx = 0f;
     private static long lastFrameNanos = 0L;
+    private static java.lang.reflect.Method cachedSetFrameRateMethod = null;
+    private static String lastMistChunk = "";
     private static float prevPreferredRefreshRate = 0f;
     private static boolean refreshRateHintActive = false;
     private static boolean orbMode;
@@ -206,9 +208,11 @@ public final class ReikoVoicePillOverlay {
         }
         if (root != null) {
             try {
-                // View.setFrameRate(float, int) available on API 35+; safe reflection
-                java.lang.reflect.Method m = View.class.getMethod("setFrameRate", float.class, int.class);
-                m.invoke(root, enable ? TARGET_REFRESH_HZ : 0f, enable ? 1 : 0);
+                // View.setFrameRate(float, int) API 35+: cached handle + FRAME_RATE_COMPATIBILITY_DEFAULT (0)
+                if (cachedSetFrameRateMethod == null) {
+                    cachedSetFrameRateMethod = View.class.getMethod("setFrameRate", float.class, int.class);
+                }
+                cachedSetFrameRateMethod.invoke(root, enable ? TARGET_REFRESH_HZ : 0f, 0);
             } catch (Throwable ignored) {}
         }
     }
@@ -279,7 +283,7 @@ public final class ReikoVoicePillOverlay {
                     // Switch cloud to fixed width ONCE on first word so waveform stays locked left!
                     if (currentRoot != null && currentContent != null && currentMarqueeViewport != null) {
                         int screenW = currentRoot.getContext().getResources().getDisplayMetrics().widthPixels;
-                        int fixedW = Math.round(screenW * 0.82f);
+                        int fixedW = Math.round(screenW * 0.95f);
                         ViewGroup.LayoutParams rlp = currentRoot.getLayoutParams();
                         if (rlp != null) {
                             rlp.width = fixedW;
@@ -313,8 +317,27 @@ public final class ReikoVoicePillOverlay {
                         currentLeftFade.setVisibility(View.GONE);
                     }
                 }
-                CharSequence styled = formatLastWordBold(clean);
-                currentOrbLabel.setText(styled);
+                // Mode 1 ("Из тумана"): show the latest 2–3 word chunk smoothly fading in
+                String[] parts = clean.split("\\s+");
+                String mistText = clean;
+                if (parts.length > 3) {
+                    int start = Math.max(0, parts.length - 3);
+                    StringBuilder chunkSb = new StringBuilder();
+                    for (int i = start; i < parts.length; i++) {
+                        if (i > start) chunkSb.append(' ');
+                        chunkSb.append(parts[i]);
+                    }
+                    mistText = chunkSb.toString();
+                }
+                if (!mistText.equals(lastMistChunk)) {
+                    lastMistChunk = mistText;
+                    currentOrbLabel.animate().cancel();
+                    currentOrbLabel.setAlpha(0.32f);
+                    currentOrbLabel.setText(formatLastWordBold(mistText));
+                    currentOrbLabel.animate().alpha(1f).setDuration(240L).start();
+                } else {
+                    currentOrbLabel.setText(formatLastWordBold(mistText));
+                }
                 // Re-measure label with UNSPECIFIED width so long sentences NEVER vanish off-screen!
                 if (currentMarqueeViewport != null) {
                     final int vpW = currentMarqueeViewport.getWidth();
@@ -458,6 +481,7 @@ public final class ReikoVoicePillOverlay {
         currentLeftFade = null;
         marqueeTargetTx = 0f;
         marqueeCurrentTx = 0f;
+        lastMistChunk = "";
         currentHost = null;
         try {
             root.animate().cancel();
@@ -510,6 +534,7 @@ public final class ReikoVoicePillOverlay {
         currentLeftFade = null;
         marqueeTargetTx = 0f;
         marqueeCurrentTx = 0f;
+        lastMistChunk = "";
         currentHost = null;
     }
 
@@ -530,9 +555,9 @@ public final class ReikoVoicePillOverlay {
         String uiMode = GboardVoiceSelectorSettings.getVoiceUiMode(ctx);
         boolean isToolbarMode = GboardVoiceSelectorSettings.UI_MODE_TOOLBAR.equals(uiMode);
         boolean isFieldMode = GboardVoiceSelectorSettings.UI_MODE_FIELD.equals(uiMode);
-        int contentHeightPx = Math.round((isFieldMode ? 34f : (isToolbarMode ? 36f : 46f)) * d);
-        int haloPadX = Math.round((isFieldMode ? 16f : (isToolbarMode ? 22f : 34f)) * d);
-        int haloPadY = Math.round((isFieldMode ? 10f : (isToolbarMode ? 12f : 20f)) * d);
+        int contentHeightPx = Math.round((isFieldMode ? 36f : (isToolbarMode ? 40f : 50f)) * d);
+        int haloPadX = Math.round((isFieldMode ? 22f : (isToolbarMode ? 28f : 36f)) * d);
+        int haloPadY = Math.round((isFieldMode ? 14f : (isToolbarMode ? 16f : 22f)) * d);
         int pillHeightPx = contentHeightPx + haloPadY * 2;
         int topMarginPx = computeAnchorTopInDecor(w, decor, pillHeightPx, d, isToolbarMode, isFieldMode);
 
@@ -578,8 +603,9 @@ public final class ReikoVoicePillOverlay {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL | Gravity.START);
         label.setLayoutParams(labelLp);
         label.setText("Слушаю…");
-        label.setTextColor(Color.parseColor("#F5F3FF"));
-        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        label.setTextColor(Color.parseColor("#F8FAFC"));
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        label.setShadowLayer(4f * d, 0f, 1f * d, Color.argb(130, 0, 0, 0));
         label.setTypeface(Typeface.DEFAULT, Typeface.NORMAL);
         label.setSingleLine(true);
         label.setMaxLines(1);
@@ -600,8 +626,10 @@ public final class ReikoVoicePillOverlay {
             }
         });
 
+        int initScreenW = ctx.getResources().getDisplayMetrics().widthPixels;
+        int targetCloudW = Math.round(initScreenW * (isFieldMode ? 0.62f : 0.95f));
         FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, pillHeightPx, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+                targetCloudW, pillHeightPx, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         flp.topMargin = topMarginPx;
 
         decor.addView(root, flp);
@@ -626,6 +654,7 @@ public final class ReikoVoicePillOverlay {
         currentLeftFade = leftFade;
         marqueeTargetTx = 0f;
         marqueeCurrentTx = 0f;
+        lastMistChunk = "";
         applyHighRefreshRateHint(w, root, true);
     }
 
@@ -672,6 +701,7 @@ public final class ReikoVoicePillOverlay {
         }
         marqueeTargetTx = 0f;
         marqueeCurrentTx = 0f;
+        lastMistChunk = "";
         if (currentMarqueeViewport != null) {
             ViewGroup.LayoutParams vlp = currentMarqueeViewport.getLayoutParams();
             if (vlp instanceof LinearLayout.LayoutParams) {
@@ -892,50 +922,26 @@ public final class ReikoVoicePillOverlay {
                 lastH = (int) h;
                 lastDecoding = decoding;
 
-                // Approved 33615.mp4 densities: core ~89% (0xE3), field ~63% (0xA1), seamless 0% edge
-                // Pure violet in Listening/mini-cloud (0% aurora); subtle Gemini aurora ONLY in Decoding (85%)
-                int core = decoding ? Color.parseColor("#E33B1D6E") : Color.parseColor("#E32A154D");
-                int mid = decoding ? Color.parseColor("#A16D28D9") : Color.parseColor("#A15B21B6");
-                int fade = Color.parseColor("#004C1D95");
-                float midStop = 0.30f + (0.60f - softnessRatio) * 0.55f;
+                // 0925-13: Wide feathered frosted-glass cloud (no black hole, no harsh purple halo, no edge)
+                int c0 = decoding ? Color.argb(214, 48, 56, 78) : Color.argb(206, 38, 44, 62);
+                int c1 = decoding ? Color.argb(188, 52, 62, 86) : Color.argb(182, 42, 48, 68);
+                int c2 = Color.argb(118, 56, 66, 90);
+                int c3 = Color.argb(46, 64, 74, 98);
+                int c4 = Color.argb(0, 64, 74, 98);
                 float r = w * 0.50f;
-
                 paint.setShader(new RadialGradient(
                         w * 0.5f, h * 0.5f, Math.max(1f, r),
-                        new int[] { core, mid, fade },
-                        new float[] { 0.0f, Math.max(0.18f, Math.min(0.75f, midStop)), 1.0f },
+                        new int[] { c0, c1, c2, c3, c4 },
+                        new float[] { 0.0f, 0.36f, 0.62f, 0.82f, 1.0f },
                         Shader.TileMode.CLAMP));
             }
-            // True elliptical gradient scaled STRICTLY within View bounds (zero clipped bar edges!)
             float rx = w * 0.50f;
             float ry = h * 0.50f;
             float r = Math.max(1f, rx);
             canvas.save();
-            canvas.scale(1.0f, Math.max(0.08f, ry / r), w * 0.5f, h * 0.5f);
+            canvas.scale(1.0f, Math.max(0.10f, ry / r), w * 0.5f, h * 0.5f);
             canvas.drawCircle(w * 0.5f, h * 0.5f, r, paint);
             canvas.restore();
-            if (decoding) {
-                // Subtle Gemini aurora wisps strictly during "Распознаю…"
-                Paint aurora = new Paint(Paint.ANTI_ALIAS_FLAG);
-                float ar = Math.max(1f, rx * 0.72f);
-                aurora.setShader(new RadialGradient(
-                        w * 0.28f, h * 0.48f, ar,
-                        new int[] { Color.parseColor("#473B82F6"), Color.parseColor("#003B82F6") },
-                        new float[] { 0f, 1f }, Shader.TileMode.CLAMP));
-                canvas.save();
-                canvas.scale(1.0f, Math.max(0.08f, (ry * 0.85f) / ar), w * 0.28f, h * 0.48f);
-                canvas.drawCircle(w * 0.28f, h * 0.48f, ar, aurora);
-                canvas.restore();
-
-                aurora.setShader(new RadialGradient(
-                        w * 0.72f, h * 0.52f, ar,
-                        new int[] { Color.parseColor("#47EC4899"), Color.parseColor("#00EC4899") },
-                        new float[] { 0f, 1f }, Shader.TileMode.CLAMP));
-                canvas.save();
-                canvas.scale(1.0f, Math.max(0.08f, (ry * 0.85f) / ar), w * 0.72f, h * 0.52f);
-                canvas.drawCircle(w * 0.72f, h * 0.52f, ar, aurora);
-                canvas.restore();
-            }
         }
     }
 

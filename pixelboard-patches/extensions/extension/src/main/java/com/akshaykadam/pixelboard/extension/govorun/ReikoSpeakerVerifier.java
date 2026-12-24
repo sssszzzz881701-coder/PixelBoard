@@ -345,6 +345,45 @@ public final class ReikoSpeakerVerifier {
      * Checks PCM16 mono 16kHz audio against saved user voice profiles using max cosine similarity.
      * Fails open (passed=true, skipped=true) if disabled, unready, or audio < ~0.7 s.
      */
+    public static VerifyResult verifyPcm16WithThreshold(Context ctx, byte[] pcmBytes, int lengthBytes, float thresholdOverride) {
+        if (ctx == null || pcmBytes == null || lengthBytes < 3200) {
+            return new VerifyResult(true, 1f, thresholdOverride, "", 0L, true);
+        }
+        if (!GboardVoiceSelectorSettings.isSpeakerVerifyEnabled(ctx) || !isModelReady(ctx)) {
+            return new VerifyResult(true, 1f, thresholdOverride, "", 0L, true);
+        }
+        List<ProfileEntry> profiles = loadProfiles(ctx);
+        if (profiles.isEmpty()) {
+            return new VerifyResult(true, 1f, thresholdOverride, "", 0L, true);
+        }
+        long t0 = SystemClock.uptimeMillis();
+        try {
+            float[] emb = computeEmbedding(ctx, pcmBytes, lengthBytes);
+            float best = -1f;
+            String bestLabel = "";
+            for (ProfileEntry p : profiles) {
+                float sc = cosine(emb, p.vec);
+                if (sc > best) {
+                    best = sc;
+                    bestLabel = p.label;
+                }
+            }
+            long ms = SystemClock.uptimeMillis() - t0;
+            boolean passed = best >= thresholdOverride;
+            try {
+                ReikoVoiceLogger.logEvent(ctx, "SV", passed ? "PASS_WIN" : "REJECT_WIN",
+                        new JSONObject()
+                                .put("score", Math.round(best * 1000f) / 1000f)
+                                .put("threshold", Math.round(thresholdOverride * 1000f) / 1000f)
+                                .put("label", bestLabel)
+                                .put("ms", ms));
+            } catch (Throwable ignored) {}
+            return new VerifyResult(passed, best, thresholdOverride, bestLabel, ms, false);
+        } catch (Throwable t) {
+            return new VerifyResult(true, 1f, thresholdOverride, "", SystemClock.uptimeMillis() - t0, true);
+        }
+    }
+
     public static VerifyResult verifyPcm16(Context ctx, byte[] pcmBytes, int lengthBytes) {
         float threshold = GboardVoiceSelectorSettings.getSpeakerVerifyThreshold(ctx);
         if (!isReadyForVerify(ctx) || pcmBytes == null || lengthBytes < SAMPLE_RATE * 2 * 7 / 10) {
@@ -477,7 +516,7 @@ public final class ReikoSpeakerVerifier {
             tryInvokeSetter(cfgCls, cfg, new String[]{"setDebug"}, boolean.class, false);
             tryInvokeSetter(cfgCls, cfg, new String[]{"setProvider"}, String.class, "cpu");
             return cfg;
-        } catch (NoSuchMethodException e) {
+        } catch (Throwable e) {
             // 2) Fallback: direct constructor (String model, int numThreads, boolean debug, String provider)
             for (Constructor<?> ctor : cfgCls.getConstructors()) {
                 Class<?>[] pt = ctor.getParameterTypes();
@@ -512,7 +551,7 @@ public final class ReikoSpeakerVerifier {
         try {
             streamCls.getMethod("acceptWaveform", float[].class, int.class).invoke(stream, samples, sampleRate);
             return;
-        } catch (NoSuchMethodException ignored) {}
+        } catch (Throwable ignored) {}
         streamCls.getMethod("acceptWaveform", int.class, float[].class).invoke(stream, sampleRate, samples);
     }
 
@@ -583,10 +622,16 @@ public final class ReikoSpeakerVerifier {
             FileInputStream fis = null;
             try {
                 fis = new FileInputStream(f);
-                byte[] buf = new byte[(int) Math.min(f.length(), 1024 * 1024)];
-                int n = fis.read(buf);
-                if (n > 0) {
-                    String json = new String(buf, 0, n, StandardCharsets.UTF_8);
+                java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
+                byte[] tmp = new byte[4096];
+                int nRead;
+                int totalRead = 0;
+                while ((nRead = fis.read(tmp)) > 0 && totalRead < 1024 * 1024) {
+                    baos.write(tmp, 0, nRead);
+                    totalRead += nRead;
+                }
+                if (totalRead > 0) {
+                    String json = new String(baos.toByteArray(), StandardCharsets.UTF_8);
                     JSONArray arr = new JSONArray(json);
                     for (int i = 0; i < arr.length(); i++) {
                         JSONObject o = arr.getJSONObject(i);

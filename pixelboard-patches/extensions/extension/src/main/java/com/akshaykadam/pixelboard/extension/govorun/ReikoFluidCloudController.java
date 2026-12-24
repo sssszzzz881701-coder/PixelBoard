@@ -25,7 +25,7 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 
 /**
- * ColorOS 17 Fluid Cloud / Android 16-17 Live Updates controller for Reiko voice recording (0925-12).
+ * ColorOS 17 Fluid Cloud / Android 16-17 Live Updates controller for Reiko voice recording (0925-13).
  * - Vivid purple-violet glowing badge & promoted ongoing chip.
  * - Starts directly in compact non-intrusive mode so an expanded card does not pop over screen recording.
  */
@@ -74,7 +74,7 @@ public final class ReikoFluidCloudController {
             ensureReceiver(appCtx);
             startWallMs = System.currentTimeMillis();
             boolean promotedAllowed = canPostPromoted(appCtx);
-            // 0925-12: keep compactPhase=true so no expanded card jumps over active recording UI
+            // 0925-13: keep compactPhase=true so no expanded card jumps over active recording UI
             boolean ok = postNotification(appCtx, false, true);
             active = ok;
             decodingActive = false;

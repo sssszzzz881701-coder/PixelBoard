@@ -3271,7 +3271,7 @@ public final class GboardPatchesSettingsActivity extends Activity
 
         String curUiMode = GboardVoiceSelectorSettings.getVoiceUiMode(context);
         String curUiLabel = GboardVoiceSelectorSettings.UI_MODE_TOOLBAR.equals(curUiMode)
-                ? "В тулбаре клавиатуры"
+                ? "Поверх тулбара"
                 : GboardVoiceSelectorSettings.UI_MODE_FIELD.equals(curUiMode)
                 ? "В поле ввода (компактный)"
                 : "Овал над клавиатурой (Material 3)";
@@ -3295,7 +3295,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                         "Режим индикации голоса",
                         new String[] {
                                 "Овал над клавиатурой (Material 3)",
-                                "В тулбаре клавиатуры",
+                                "Поверх тулбара",
                                 "В поле ввода (компактный)"
                         },
                         new String[] {
@@ -3357,7 +3357,7 @@ public final class GboardPatchesSettingsActivity extends Activity
         sections.add(new GboardPatchesSettingsContract.Section(
                 GboardSettingsText.get(context, R.string.gboard_patches_section_writing_tools),
                 writingToolsRows));
-        // 0925-12: Open test toggles & thematic cards
+        // 0925-13: Open test toggles & thematic cards
         List<GboardPatchesSettingsContract.Row> audioHeadsetRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         boolean vadNsOn = GboardVoiceSelectorSettings.isVadNsEnabled(context);
@@ -3459,7 +3459,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                     }, "ReikoBench").start();
                 }));
 
-        // 0925-12: Offline multi-profile Speaker Verification ("только я")
+        // 0925-13: Offline multi-profile Speaker Verification ("только я")
         boolean svOn = GboardVoiceSelectorSettings.isSpeakerVerifyEnabled(context);
         String svStatus = com.akshaykadam.pixelboard.extension.govorun.ReikoSpeakerVerifier.getStatusSummary(context);
         audioHeadsetRows.add(new GboardPatchesSettingsContract.ToggleRow(
@@ -3511,23 +3511,57 @@ public final class GboardPatchesSettingsActivity extends Activity
                         null,
                         null,
                         label -> {
-                            Toast.makeText(context, "Говорите 4 секунды (" + label + ")…", Toast.LENGTH_SHORT).show();
-                            com.akshaykadam.pixelboard.extension.govorun.ReikoSpeakerVerifier.enrollFromMicAsync(
-                                    context,
-                                    label,
-                                    new com.akshaykadam.pixelboard.extension.govorun.ReikoSpeakerVerifier.EnrollListener() {
+                            final android.widget.TextView tvPrompt = new android.widget.TextView(context);
+                            int pad = Math.round(20f * context.getResources().getDisplayMetrics().density);
+                            tvPrompt.setPadding(pad, pad, pad, pad);
+                            tvPrompt.setTextSize(15f);
+                            tvPrompt.setText("Условие: " + label + "\n\nПрочитайте вслух:\n«Привет, Рэйко, это мой голос, запоминай меня только в этой ситуации.»\n\nНажмите «Начать запись (4 с)».");
+                            final android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(context)
+                                    .setTitle("Запись образца голоса")
+                                    .setView(tvPrompt)
+                                    .setNegativeButton("Закрыть", null)
+                                    .setPositiveButton("Начать запись (4 с)", null)
+                                    .create();
+                            dlg.setCancelable(false);
+                            dlg.setOnShowListener(di -> {
+                                final android.widget.Button btn = dlg.getButton(android.app.AlertDialog.BUTTON_POSITIVE);
+                                btn.setOnClickListener(v -> {
+                                    btn.setEnabled(false);
+                                    final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+                                    final int[] left = new int[] { 4 };
+                                    final Runnable tick = new Runnable() {
                                         @Override
-                                        public void onSuccess(int totalProfiles, String savedLabel, int rmsAvg) {
-                                            Toast.makeText(context,
-                                                    "Голос сохранён: " + savedLabel + " (всего " + totalProfiles + ", rms=" + rmsAvg + ")",
-                                                    Toast.LENGTH_LONG).show();
-                                            renderCurrentScreenSafely();
+                                        public void run() {
+                                            if (!dlg.isShowing()) return;
+                                            if (left[0] > 0) {
+                                                tvPrompt.setText("Идёт запись (" + label + ")… Осталось: " + left[0] + " с\n\n«Привет, Рэйко, это мой голос, запоминай меня только в этой ситуации.»");
+                                                left[0]--;
+                                                h.postDelayed(this, 1000L);
+                                            }
                                         }
-                                        @Override
-                                        public void onError(String message) {
-                                            Toast.makeText(context, message, Toast.LENGTH_LONG).show();
-                                        }
-                                    });
+                                    };
+                                    h.post(tick);
+                                    com.akshaykadam.pixelboard.extension.govorun.ReikoSpeakerVerifier.enrollFromMicAsync(
+                                            context,
+                                            label,
+                                            new com.akshaykadam.pixelboard.extension.govorun.ReikoSpeakerVerifier.EnrollListener() {
+                                                @Override
+                                                public void onSuccess(int totalProfiles, String savedLabel, int rmsAvg) {
+                                                    try { dlg.dismiss(); } catch (Throwable ignored) {}
+                                                    Toast.makeText(context,
+                                                            "Голос сохранён: " + savedLabel + " (всего " + totalProfiles + ", rms=" + rmsAvg + ")",
+                                                            Toast.LENGTH_LONG).show();
+                                                    renderCurrentScreenSafely();
+                                                }
+                                                @Override
+                                                public void onError(String message) {
+                                                    try { dlg.dismiss(); } catch (Throwable ignored) {}
+                                                    Toast.makeText(context, message, Toast.LENGTH_LONG).show();
+                                                }
+                                            });
+                                });
+                            });
+                            dlg.show();
                         })));
         float curSvThresh = GboardVoiceSelectorSettings.getSpeakerVerifyThreshold(context);
         audioHeadsetRows.add(new GboardPatchesSettingsContract.ActionRow(
@@ -3560,16 +3594,16 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> aboutRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Версия сборки: (261223-0925-12) Рэйко",
+                "Версия сборки: (261223-0925-13) Рэйко",
                 "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
                 true,
-                () -> Toast.makeText(context, "Рэйко 261223-0925-12 • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+                () -> Toast.makeText(context, "Рэйко 261223-0925-13 • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
 
         sections.add(new GboardPatchesSettingsContract.Section(
                 "🎙️ Голос — " + GboardSettingsText.get(context, R.string.gboard_patches_section_rambler_voice),
                 ramblerRows));
         sections.add(new GboardPatchesSettingsContract.Section(
-                "🎙 Голос, звук и облачко (0925-12)",
+                "🎙 Голос, звук и облачко (0925-13)",
                 audioHeadsetRows));
         sections.add(new GboardPatchesSettingsContract.Section(
                 "ℹ️ О программе",

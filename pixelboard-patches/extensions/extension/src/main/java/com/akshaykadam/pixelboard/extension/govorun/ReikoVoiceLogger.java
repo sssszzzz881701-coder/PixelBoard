@@ -39,8 +39,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * Privacy: never logs typed characters, passwords, recognized speech text, or clipboard contents.
  */
 public final class ReikoVoiceLogger {
-    private static final String BUILD_CODE = "261223-0925-12";
-    private static final String VERSION_NAME = "1.4.2-voice-step4-eva14-0925-12";
+    private static final String BUILD_CODE = "261223-0925-13";
+    private static final String VERSION_NAME = "1.4.2-voice-step4-eva14-0925-13";
     private static final String LOG_FILE_NAME = "reiko_voice_telemetry.jsonl";
     private static final int MAX_LINES = 260;
     private static final Object LOCK = new Object();
@@ -238,8 +238,88 @@ public final class ReikoVoiceLogger {
                 for (int i = 0; i < LAST_AUDIO.size(); i++) audArr.put(LAST_AUDIO.get(i));
                 root.put("last_audio", audArr);
             }
+            root.put("sys_metrics", sampleSystemMetrics(context, true));
         } catch (Throwable ignored) {}
         return root;
+    }
+
+    private static volatile long sLastThermalHeadroomMs = 0L;
+    private static volatile float sLastThermalHeadroomVal = Float.NaN;
+    private static volatile long sLastMemSampleMs = 0L;
+    private static volatile JSONObject sLastSysMetrics = null;
+
+    public static JSONObject sampleSystemMetrics(Context context, boolean forceMem) {
+        JSONObject sys = new JSONObject();
+        if (context == null) return sys;
+        long now = SystemClock.uptimeMillis();
+        try {
+            android.os.PowerManager pm = (android.os.PowerManager) context.getSystemService(Context.POWER_SERVICE);
+            if (pm != null && android.os.Build.VERSION.SDK_INT >= 29) {
+                sys.put("thermal_status", pm.getCurrentThermalStatus());
+                if (android.os.Build.VERSION.SDK_INT >= 30 && (now - sLastThermalHeadroomMs >= 10500L)) {
+                    sLastThermalHeadroomMs = now;
+                    try { sLastThermalHeadroomVal = pm.getThermalHeadroom(10); } catch (Throwable ignored) {}
+                }
+                if (!Float.isNaN(sLastThermalHeadroomVal)) {
+                    sys.put("thermal_headroom_10s", Math.round(sLastThermalHeadroomVal * 100f) / 100.0);
+                }
+            }
+        } catch (Throwable ignored) {}
+        try {
+            android.content.Intent batt = context.registerReceiver(null,
+                    new android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED));
+            if (batt != null) {
+                int tempTenths = batt.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, Integer.MIN_VALUE);
+                if (tempTenths != Integer.MIN_VALUE) {
+                    sys.put("batt_temp_c", tempTenths / 10.0);
+                }
+                int pct = batt.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1);
+                if (pct >= 0) sys.put("batt_pct", pct);
+            }
+        } catch (Throwable ignored) {}
+        try {
+            sys.put("native_heap_mb", Math.round((android.os.Debug.getNativeHeapAllocatedSize() / (1024f * 1024f)) * 10f) / 10.0);
+            Runtime rt = Runtime.getRuntime();
+            sys.put("java_heap_mb", Math.round(((rt.totalMemory() - rt.freeMemory()) / (1024f * 1024f)) * 10f) / 10.0);
+            if (forceMem || sLastSysMetrics == null || now - sLastMemSampleMs >= 5000L) {
+                sLastMemSampleMs = now;
+                android.os.Debug.MemoryInfo mi = new android.os.Debug.MemoryInfo();
+                android.os.Debug.getMemoryInfo(mi);
+                sys.put("total_pss_mb", Math.round((mi.getTotalPss() / 1024f) * 10f) / 10.0);
+                sys.put("native_pss_mb", Math.round((mi.nativePss / 1024f) * 10f) / 10.0);
+                android.app.ActivityManager am = (android.app.ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
+                if (am != null) {
+                    android.app.ActivityManager.MemoryInfo ami = new android.app.ActivityManager.MemoryInfo();
+                    am.getMemoryInfo(ami);
+                    sys.put("avail_ram_mb", Math.round(ami.availMem / (1024.0 * 1024.0)));
+                    sys.put("low_ram", ami.lowMemory);
+                }
+                sLastSysMetrics = sys;
+            } else if (sLastSysMetrics != null && sLastSysMetrics.has("total_pss_mb")) {
+                sys.put("total_pss_mb", sLastSysMetrics.optDouble("total_pss_mb"));
+                sys.put("avail_ram_mb", sLastSysMetrics.optLong("avail_ram_mb"));
+            }
+        } catch (Throwable ignored) {}
+        try {
+            org.json.JSONArray freqs = new org.json.JSONArray();
+            for (int i = 0; i < 8; i++) {
+                java.io.File cf = new java.io.File("/sys/devices/system/cpu/cpu" + i + "/cpufreq/scaling_cur_freq");
+                if (!cf.exists()) continue;
+                java.io.BufferedReader br = null;
+                try {
+                    br = new java.io.BufferedReader(new java.io.FileReader(cf));
+                    String line = br.readLine();
+                    if (line != null && !line.trim().isEmpty()) {
+                        freqs.put(Integer.parseInt(line.trim()) / 1000);
+                    }
+                } catch (Throwable ignored2) {
+                } finally {
+                    try { if (br != null) br.close(); } catch (Throwable ignored3) {}
+                }
+            }
+            if (freqs.length() > 0) sys.put("cpu_freqs_mhz", freqs);
+        } catch (Throwable ignored) {}
+        return sys;
     }
 
     public static void log(Context context, String tag, String msg) {
@@ -281,12 +361,21 @@ public final class ReikoVoiceLogger {
             try {
                 File f = resolveLogFile(context);
                 if (f == null) return;
-                List<String> lines = readLinesUnlocked(f);
-                lines.add(line);
-                if (lines.size() > MAX_LINES) {
-                    lines = new ArrayList<String>(lines.subList(lines.size() - MAX_LINES, lines.size()));
+                if (f.length() > 512L * 1024L) {
+                    List<String> lines = readLinesUnlocked(f);
+                    int keepFrom = Math.max(0, lines.size() - (MAX_LINES / 2));
+                    lines = new ArrayList<String>(lines.subList(keepFrom, lines.size()));
+                    lines.add(line);
+                    writeLinesUnlocked(f, lines);
+                } else {
+                    java.io.FileOutputStream fos = null;
+                    try {
+                        fos = new java.io.FileOutputStream(f, true);
+                        fos.write((line + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    } finally {
+                        try { if (fos != null) fos.close(); } catch (Throwable ignored2) {}
+                    }
                 }
-                writeLinesUnlocked(f, lines);
             } catch (Throwable ignored) {}
         }
     }
