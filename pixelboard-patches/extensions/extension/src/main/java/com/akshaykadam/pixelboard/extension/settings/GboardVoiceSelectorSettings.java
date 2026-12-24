@@ -15,7 +15,7 @@ import java.util.HashSet;
 import java.util.Set;
 
 /**
- * Reiko v2.0.0-alpha.1 hybrid voice & post-processing engine preference model (0925-14).
+ * Reiko v2.0.0-alpha.1 hybrid voice & post-processing engine preference model (0925-15).
  * Uses Device-Protected Storage file mirror (reiko_voice_engine.txt) + GboardPatchesSettings.preferences(context)
  * so InputMethodService (directBootAware DE context) and GboardPatchesSettingsActivity (CE context)
  * ALWAYS read/write the exact same engine even across process/cache boundaries.
@@ -29,13 +29,20 @@ public final class GboardVoiceSelectorSettings {
     public static final String PREF_VOICE_UI_MODE = "pref_reiko_voice_ui_mode";
     public static final String PREF_LIVE_PARTIAL_TEXT = "pref_reiko_live_partial_text";
 
-    // 0925-14 open test toggles & device tuning
+    // 0925-15 open test toggles & device tuning
     public static final String PREF_VAD_NS_ENABLED = "pref_reiko_vad_ns_enabled";
     public static final String PREF_HEADSET_LE_ENABLED = "pref_reiko_headset_le_enabled";
     public static final String PREF_AUDIO_FOCUS_MODE = "pref_reiko_audio_focus_mode";
     public static final String PREF_BEEP_ENABLED = "pref_reiko_beep_enabled";
     public static final String PREF_GIGAAM_THREADS = "pref_reiko_gigaam_threads";
     public static final String PREF_CLOUD_SOFTNESS = "pref_reiko_cloud_softness";
+    public static final String PREF_CLOUD_VIOLET = "pref_reiko_cloud_violet";
+    public static final String PREF_CLOUD_OPACITY = "pref_reiko_cloud_opacity";
+    public static final String PREF_CLOUD_WIDTH_PCT = "pref_reiko_cloud_width_pct";
+    public static final String PREF_CLOUD_TOP_PCT = "pref_reiko_cloud_top_pct";
+    public static final String PREF_CLOUD_ANIM_MODE = "pref_reiko_cloud_anim_mode";
+    public static final String CLOUD_ANIM_TELEPROMPTER = "teleprompter";
+    public static final String CLOUD_ANIM_MIST = "mist";
     public static final String PREF_SV_ENABLED = "pref_reiko_sv_enabled";
     public static final String PREF_SV_THRESHOLD = "pref_reiko_sv_threshold";
     public static final float SV_THRESHOLD_DEFAULT = 0.52f;
@@ -318,7 +325,7 @@ public final class GboardVoiceSelectorSettings {
         }
     }
 
-    // --- 0925-14 toggles & parameters ---
+    // --- 0925-15 toggles & parameters ---
 
     public static boolean isVadNsEnabled(Context context) {
         if (context == null) return true;
@@ -405,6 +412,76 @@ public final class GboardVoiceSelectorSettings {
         int safe = Math.max(30, Math.min(60, softness));
         SharedPreferences p = prefs(context);
         if (p != null) p.edit().putInt(PREF_CLOUD_SOFTNESS, safe).commit();
+    }
+
+    public static int getCloudViolet(Context context) {
+        if (context == null) return 68;
+        SharedPreferences p = prefs(context);
+        int v = p == null ? 68 : p.getInt(PREF_CLOUD_VIOLET, 68);
+        return Math.max(0, Math.min(100, v));
+    }
+
+    public static void setCloudViolet(Context context, int pct) {
+        if (context == null) return;
+        int safe = Math.max(0, Math.min(100, pct));
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putInt(PREF_CLOUD_VIOLET, safe).commit();
+    }
+
+    public static int getCloudOpacity(Context context) {
+        if (context == null) return 88;
+        SharedPreferences p = prefs(context);
+        int v = p == null ? 88 : p.getInt(PREF_CLOUD_OPACITY, 88);
+        return Math.max(40, Math.min(96, v));
+    }
+
+    public static void setCloudOpacity(Context context, int pct) {
+        if (context == null) return;
+        int safe = Math.max(40, Math.min(96, pct));
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putInt(PREF_CLOUD_OPACITY, safe).commit();
+    }
+
+    public static int getCloudWidthPct(Context context) {
+        if (context == null) return 94;
+        SharedPreferences p = prefs(context);
+        int v = p == null ? 94 : p.getInt(PREF_CLOUD_WIDTH_PCT, 94);
+        return Math.max(65, Math.min(96, v));
+    }
+
+    public static void setCloudWidthPct(Context context, int pct) {
+        if (context == null) return;
+        int safe = Math.max(65, Math.min(96, pct));
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putInt(PREF_CLOUD_WIDTH_PCT, safe).commit();
+    }
+
+    public static int getCloudTopPct(Context context) {
+        if (context == null) return 14;
+        SharedPreferences p = prefs(context);
+        int v = p == null ? 14 : p.getInt(PREF_CLOUD_TOP_PCT, 14);
+        return Math.max(6, Math.min(40, v));
+    }
+
+    public static void setCloudTopPct(Context context, int pct) {
+        if (context == null) return;
+        int safe = Math.max(6, Math.min(40, pct));
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putInt(PREF_CLOUD_TOP_PCT, safe).commit();
+    }
+
+    public static String getCloudAnimMode(Context context) {
+        if (context == null) return CLOUD_ANIM_TELEPROMPTER;
+        SharedPreferences p = prefs(context);
+        String v = p == null ? CLOUD_ANIM_TELEPROMPTER : p.getString(PREF_CLOUD_ANIM_MODE, CLOUD_ANIM_TELEPROMPTER);
+        return CLOUD_ANIM_MIST.equals(v) ? CLOUD_ANIM_MIST : CLOUD_ANIM_TELEPROMPTER;
+    }
+
+    public static void setCloudAnimMode(Context context, String mode) {
+        if (context == null) return;
+        String safe = CLOUD_ANIM_MIST.equals(mode) ? CLOUD_ANIM_MIST : CLOUD_ANIM_TELEPROMPTER;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putString(PREF_CLOUD_ANIM_MODE, safe).commit();
     }
 
     public static boolean isSpeakerVerifyEnabled(Context context) {

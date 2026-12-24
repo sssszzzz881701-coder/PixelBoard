@@ -3357,7 +3357,7 @@ public final class GboardPatchesSettingsActivity extends Activity
         sections.add(new GboardPatchesSettingsContract.Section(
                 GboardSettingsText.get(context, R.string.gboard_patches_section_writing_tools),
                 writingToolsRows));
-        // 0925-14: Open test toggles & thematic cards
+        // 0925-15: Open test toggles & thematic cards
         List<GboardPatchesSettingsContract.Row> audioHeadsetRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         boolean vadNsOn = GboardVoiceSelectorSettings.isVadNsEnabled(context);
@@ -3459,7 +3459,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                     }, "ReikoBench").start();
                 }));
 
-        // 0925-14: Offline multi-profile Speaker Verification ("только я")
+        // 0925-15: Offline multi-profile Speaker Verification ("только я")
         boolean svOn = GboardVoiceSelectorSettings.isSpeakerVerifyEnabled(context);
         String svStatus = com.akshaykadam.pixelboard.extension.govorun.ReikoSpeakerVerifier.getStatusSummary(context);
         audioHeadsetRows.add(new GboardPatchesSettingsContract.ToggleRow(
@@ -3581,6 +3581,227 @@ public final class GboardPatchesSettingsActivity extends Activity
                             } catch (Throwable ignored) {}
                             renderCurrentScreenSafely();
                         })));
+        int curViolet = GboardVoiceSelectorSettings.getCloudViolet(context);
+        int curOpacity = GboardVoiceSelectorSettings.getCloudOpacity(context);
+        int curWidthPct = GboardVoiceSelectorSettings.getCloudWidthPct(context);
+        int curTopPct = GboardVoiceSelectorSettings.getCloudTopPct(context);
+        String curAnim = GboardVoiceSelectorSettings.getCloudAnimMode(context);
+        String curAnimName = GboardVoiceSelectorSettings.CLOUD_ANIM_MIST.equals(curAnim) ? "Из тумана" : "Телесуфлёр";
+        audioHeadsetRows.add(new GboardPatchesSettingsContract.ActionRow(
+                "Вид и позиция облачка (живое превью)",
+                curAnimName + " • фиол. " + curViolet + "% • плотн. " + curOpacity + "% • шир. " + curWidthPct + "% • выс. " + curTopPct + "%",
+                true,
+                () -> {
+                    final float d = context.getResources().getDisplayMetrics().density;
+                    final int[] vState = new int[] {
+                            GboardVoiceSelectorSettings.getCloudViolet(context),
+                            GboardVoiceSelectorSettings.getCloudOpacity(context),
+                            GboardVoiceSelectorSettings.getCloudWidthPct(context),
+                            GboardVoiceSelectorSettings.getCloudTopPct(context)
+                    };
+                    final String[] animState = new String[] { GboardVoiceSelectorSettings.getCloudAnimMode(context) };
+
+                    android.widget.LinearLayout root = new android.widget.LinearLayout(context);
+                    root.setOrientation(android.widget.LinearLayout.VERTICAL);
+                    int pad = Math.round(16f * d);
+                    root.setPadding(pad, Math.round(10f * d), pad, Math.round(6f * d));
+
+                    // Mini screen preview host showing cloud width, vertical height, violet tint, opacity & live animation!
+                    final android.widget.FrameLayout phoneStage = new android.widget.FrameLayout(context);
+                    android.graphics.drawable.GradientDrawable stageBg = new android.graphics.drawable.GradientDrawable();
+                    stageBg.setColor(android.graphics.Color.parseColor("#13151D"));
+                    stageBg.setCornerRadius(14f * d);
+                    phoneStage.setBackground(stageBg);
+                    final int stageH = Math.round(138f * d);
+                    root.addView(phoneStage, new android.widget.LinearLayout.LayoutParams(
+                            android.view.ViewGroup.LayoutParams.MATCH_PARENT, stageH));
+
+                    // Faint keyboard bar at bottom of mini stage
+                    android.view.View kbHint = new android.view.View(context);
+                    android.graphics.drawable.GradientDrawable kbBg = new android.graphics.drawable.GradientDrawable();
+                    kbBg.setColor(android.graphics.Color.argb(45, 255, 255, 255));
+                    kbBg.setCornerRadius(8f * d);
+                    kbHint.setBackground(kbBg);
+                    android.widget.FrameLayout.LayoutParams kbLp = new android.widget.FrameLayout.LayoutParams(
+                            android.view.ViewGroup.LayoutParams.MATCH_PARENT, Math.round(34f * d), android.view.Gravity.BOTTOM);
+                    kbLp.leftMargin = Math.round(10f * d);
+                    kbLp.rightMargin = Math.round(10f * d);
+                    kbLp.bottomMargin = Math.round(8f * d);
+                    phoneStage.addView(kbHint, kbLp);
+
+                    final android.view.View cloudPreview = new android.view.View(context) {
+                        final android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+                        @Override
+                        protected void onDraw(android.graphics.Canvas c) {
+                            float w = getWidth();
+                            float h = getHeight();
+                            if (w <= 0f || h <= 0f) return;
+                            float vr = vState[0] / 100f;
+                            float or = vState[1] / 100f;
+                            int baseR = Math.round(38 + (92 - 38) * vr);
+                            int baseG = Math.round(44 + (36 - 44) * vr);
+                            int baseB = Math.round(62 + (176 - 62) * vr);
+                            int midR = Math.round(46 + (116 - 46) * vr);
+                            int midG = Math.round(52 + (50 - 52) * vr);
+                            int midB = Math.round(74 + (208 - 74) * vr);
+                            int a0 = Math.max(80, Math.min(248, Math.round(255 * or)));
+                            int a1 = Math.max(60, Math.min(238, Math.round(230 * or)));
+                            int a2 = Math.max(20, Math.min(180, Math.round(152 * or)));
+                            int a3 = Math.max(8, Math.min(90, Math.round(58 * or)));
+                            float r = Math.max(1f, w * 0.50f);
+                            p.setShader(new android.graphics.RadialGradient(
+                                    w * 0.5f, h * 0.5f, r,
+                                    new int[] {
+                                            android.graphics.Color.argb(a0, baseR, baseG, baseB),
+                                            android.graphics.Color.argb(a1, midR, midG, midB),
+                                            android.graphics.Color.argb(a2, midR, midG, midB),
+                                            android.graphics.Color.argb(a3, midR, midG, midB),
+                                            android.graphics.Color.argb(0, midR, midG, midB)
+                                    },
+                                    new float[] { 0f, 0.36f, 0.62f, 0.82f, 1f },
+                                    android.graphics.Shader.TileMode.CLAMP));
+                            c.save();
+                            c.scale(1f, Math.max(0.12f, (h * 0.5f) / r), w * 0.5f, h * 0.5f);
+                            c.drawCircle(w * 0.5f, h * 0.5f, r, p);
+                            c.restore();
+                        }
+                    };
+                    final int cloudH = Math.round(44f * d);
+                    final android.widget.FrameLayout.LayoutParams cpLp = new android.widget.FrameLayout.LayoutParams(
+                            Math.round(260f * d), cloudH, android.view.Gravity.TOP | android.view.Gravity.CENTER_HORIZONTAL);
+                    phoneStage.addView(cloudPreview, cpLp);
+
+                    final android.widget.TextView previewText = new android.widget.TextView(context);
+                    previewText.setTextColor(android.graphics.Color.parseColor("#F8FAFC"));
+                    previewText.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12.5f);
+                    previewText.setSingleLine(true);
+                    previewText.setShadowLayer(4f * d, 0f, 1f * d, android.graphics.Color.argb(140, 0, 0, 0));
+                    android.widget.FrameLayout.LayoutParams ptLp = new android.widget.FrameLayout.LayoutParams(
+                            android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                            android.view.Gravity.TOP | android.view.Gravity.CENTER_HORIZONTAL);
+                    phoneStage.addView(previewText, ptLp);
+
+                    final android.widget.TextView lblViolet = new android.widget.TextView(context);
+                    final android.widget.TextView lblOpacity = new android.widget.TextView(context);
+                    final android.widget.TextView lblWidth = new android.widget.TextView(context);
+                    final android.widget.TextView lblTop = new android.widget.TextView(context);
+                    final android.widget.Button btnAnim = new android.widget.Button(context);
+
+                    final Runnable refreshPreview = () -> {
+                        int stW = phoneStage.getWidth();
+                        if (stW <= 0) stW = Math.round(290f * d);
+                        int cw = Math.round(stW * (vState[2] / 100f));
+                        int topPx = Math.round((stageH - cloudH) * ((vState[3] - 6f) / 34f) * 0.68f);
+                        cpLp.width = cw;
+                        cpLp.topMargin = Math.max(2, topPx);
+                        cloudPreview.setLayoutParams(cpLp);
+                        cloudPreview.invalidate();
+
+                        ptLp.topMargin = cpLp.topMargin + Math.round(13f * d);
+                        previewText.setLayoutParams(ptLp);
+
+                        lblViolet.setText("Фиолетовость: " + vState[0] + "%");
+                        lblOpacity.setText("Плотность фона: " + vState[1] + "%");
+                        lblWidth.setText("Ширина облачка: " + vState[2] + "%");
+                        lblTop.setText("Высота (отступ сверху): " + vState[3] + "%");
+                        boolean isMist = GboardVoiceSelectorSettings.CLOUD_ANIM_MIST.equals(animState[0]);
+                        btnAnim.setText(isMist ? "Анимация: Из тумана (нажми для смены)" : "Анимация: Телесуфлёр (нажми для смены)");
+                    };
+
+                    // Live text animation timer inside preview dialog
+                    final String sample = "Привет, Рэйко — это живое превью облачка с выделением слова";
+                    final String[] words = sample.split(" ");
+                    final int[] tickIdx = new int[] { 2 };
+                    final android.os.Handler animH = new android.os.Handler(android.os.Looper.getMainLooper());
+                    final boolean[] alive = new boolean[] { true };
+                    final Runnable animTick = new Runnable() {
+                        @Override
+                        public void run() {
+                            if (!alive[0]) return;
+                            int idx = tickIdx[0] % words.length;
+                            boolean isMist = GboardVoiceSelectorSettings.CLOUD_ANIM_MIST.equals(animState[0]);
+                            int start = isMist ? Math.max(0, idx - 2) : Math.max(0, idx - 4);
+                            StringBuilder sb = new StringBuilder();
+                            for (int i = start; i <= idx; i++) {
+                                if (i > start) sb.append(' ');
+                                sb.append(words[i]);
+                            }
+                            String txt = sb.toString();
+                            android.text.SpannableStringBuilder ssb = new android.text.SpannableStringBuilder(txt);
+                            int sp = txt.lastIndexOf(' ');
+                            int bs = (sp >= 0 && sp + 1 < txt.length()) ? sp + 1 : 0;
+                            ssb.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD), bs, txt.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                            previewText.setText(ssb);
+                            if (isMist) {
+                                previewText.setAlpha(0.35f);
+                                previewText.animate().alpha(1f).setDuration(260L).start();
+                            } else {
+                                previewText.setAlpha(1f);
+                            }
+                            tickIdx[0] = tickIdx[0] + 1;
+                            animH.postDelayed(this, isMist ? 900L : 520L);
+                        }
+                    };
+
+                    btnAnim.setOnClickListener(v -> {
+                        animState[0] = GboardVoiceSelectorSettings.CLOUD_ANIM_MIST.equals(animState[0])
+                                ? GboardVoiceSelectorSettings.CLOUD_ANIM_TELEPROMPTER
+                                : GboardVoiceSelectorSettings.CLOUD_ANIM_MIST;
+                        refreshPreview.run();
+                    });
+                    android.widget.LinearLayout.LayoutParams btnLp = new android.widget.LinearLayout.LayoutParams(
+                            android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+                    btnLp.topMargin = Math.round(10f * d);
+                    root.addView(btnAnim, btnLp);
+
+                    final int[] mins = new int[] { 0, 40, 65, 6 };
+                    final int[] maxs = new int[] { 100, 96, 96, 40 };
+                    final android.widget.TextView[] lbls = new android.widget.TextView[] { lblViolet, lblOpacity, lblWidth, lblTop };
+                    for (int si = 0; si < 4; si++) {
+                        final int idx = si;
+                        lbls[idx].setTextSize(13f);
+                        android.widget.LinearLayout.LayoutParams llp = new android.widget.LinearLayout.LayoutParams(
+                                android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+                        llp.topMargin = Math.round(8f * d);
+                        root.addView(lbls[idx], llp);
+                        android.widget.SeekBar sb = new android.widget.SeekBar(context);
+                        sb.setMax(maxs[idx] - mins[idx]);
+                        sb.setProgress(Math.max(0, Math.min(maxs[idx] - mins[idx], vState[idx] - mins[idx])));
+                        sb.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+                            @Override
+                            public void onProgressChanged(android.widget.SeekBar bar, int progress, boolean fromUser) {
+                                vState[idx] = mins[idx] + progress;
+                                refreshPreview.run();
+                            }
+                            @Override public void onStartTrackingTouch(android.widget.SeekBar bar) {}
+                            @Override public void onStopTrackingTouch(android.widget.SeekBar bar) {}
+                        });
+                        root.addView(sb);
+                    }
+
+                    android.widget.ScrollView svWrap = new android.widget.ScrollView(context);
+                    svWrap.addView(root);
+                    android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(context)
+                            .setTitle("Настройка облачка")
+                            .setView(svWrap)
+                            .setPositiveButton("Сохранить", (d1, w1) -> {
+                                GboardVoiceSelectorSettings.setCloudViolet(context, vState[0]);
+                                GboardVoiceSelectorSettings.setCloudOpacity(context, vState[1]);
+                                GboardVoiceSelectorSettings.setCloudWidthPct(context, vState[2]);
+                                GboardVoiceSelectorSettings.setCloudTopPct(context, vState[3]);
+                                GboardVoiceSelectorSettings.setCloudAnimMode(context, animState[0]);
+                                Toast.makeText(context, "Облачко сохранено", Toast.LENGTH_SHORT).show();
+                                renderCurrentScreenSafely();
+                            })
+                            .setNegativeButton("Отмена", null)
+                            .create();
+                    dlg.setOnDismissListener(di -> alive[0] = false);
+                    dlg.show();
+                    phoneStage.post(() -> {
+                        refreshPreview.run();
+                        animH.post(animTick);
+                    });
+                }));
         int voiceDraftCount = com.akshaykadam.pixelboard.extension.govorun.ReikoVoiceDraftStore.getCount(context);
         audioHeadsetRows.add(new GboardPatchesSettingsContract.ActionRow(
                 "Черновики голоса (" + voiceDraftCount + ")",
@@ -3646,16 +3867,16 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> aboutRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Версия сборки: (261223-0925-14) Рэйко",
+                "Версия сборки: (261223-0925-15) Рэйко",
                 "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
                 true,
-                () -> Toast.makeText(context, "Рэйко 261223-0925-14 • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+                () -> Toast.makeText(context, "Рэйко 261223-0925-15 • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
 
         sections.add(new GboardPatchesSettingsContract.Section(
                 "🎙️ Голос — " + GboardSettingsText.get(context, R.string.gboard_patches_section_rambler_voice),
                 ramblerRows));
         sections.add(new GboardPatchesSettingsContract.Section(
-                "🎙 Голос, звук и облачко (0925-14)",
+                "🎙 Голос, звук и облачко (0925-15)",
                 audioHeadsetRows));
         sections.add(new GboardPatchesSettingsContract.Section(
                 "ℹ️ О программе",

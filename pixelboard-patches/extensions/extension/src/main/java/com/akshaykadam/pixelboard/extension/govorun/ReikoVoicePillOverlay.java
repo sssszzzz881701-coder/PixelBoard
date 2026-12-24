@@ -40,7 +40,7 @@ import android.widget.TextView;
 import com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings;
 
 /**
- * PixelBoard 1.4.2-voice-step4-eva14-0925-14 dictation overlay attached inside the IME Window decorView:
+ * PixelBoard 1.4.2-voice-step4-eva14-0925-15 dictation overlay attached inside the IME Window decorView:
  * - Zero extra permissions (no SYSTEM_ALERT_WINDOW).
  * - Borderless translucent purple RadialGradient cloud (dense violet core fading to 0% transparent edge; no blur).
  * - Smooth GPU breathing (~60 FPS frame step) with asymmetric EMA (attack=0.32, release=0.10, amp=+16%).
@@ -283,7 +283,7 @@ public final class ReikoVoicePillOverlay {
                     // Switch cloud to fixed width ONCE on first word so waveform stays locked left!
                     if (currentRoot != null && currentContent != null && currentMarqueeViewport != null) {
                         int screenW = currentRoot.getContext().getResources().getDisplayMetrics().widthPixels;
-                        int fixedW = Math.round(screenW * 0.95f);
+                        int fixedW = Math.round(screenW * (GboardVoiceSelectorSettings.getCloudWidthPct(currentRoot.getContext()) / 100f));
                         ViewGroup.LayoutParams rlp = currentRoot.getLayoutParams();
                         if (rlp != null) {
                             rlp.width = fixedW;
@@ -317,26 +317,34 @@ public final class ReikoVoicePillOverlay {
                         currentLeftFade.setVisibility(View.GONE);
                     }
                 }
-                // Mode 1 ("Из тумана"): show the latest 2–3 word chunk smoothly fading in
-                String[] parts = clean.split("\\s+");
-                String mistText = clean;
-                if (parts.length > 3) {
-                    int start = Math.max(0, parts.length - 3);
-                    StringBuilder chunkSb = new StringBuilder();
-                    for (int i = start; i < parts.length; i++) {
-                        if (i > start) chunkSb.append(' ');
-                        chunkSb.append(parts[i]);
+                // 0925-15: User-selected animation mode (default = Teleprompter right->left with bold last word!)
+                Context ovCtx = currentOrbLabel.getContext();
+                String animMode = GboardVoiceSelectorSettings.getCloudAnimMode(ovCtx);
+                if (GboardVoiceSelectorSettings.CLOUD_ANIM_MIST.equals(animMode)) {
+                    String[] parts = clean.split("\\s+");
+                    String mistText = clean;
+                    if (parts.length > 3) {
+                        int start = Math.max(0, parts.length - 3);
+                        StringBuilder chunkSb = new StringBuilder();
+                        for (int i = start; i < parts.length; i++) {
+                            if (i > start) chunkSb.append(' ');
+                            chunkSb.append(parts[i]);
+                        }
+                        mistText = chunkSb.toString();
                     }
-                    mistText = chunkSb.toString();
-                }
-                if (!mistText.equals(lastMistChunk)) {
-                    lastMistChunk = mistText;
-                    currentOrbLabel.animate().cancel();
-                    currentOrbLabel.setAlpha(0.32f);
-                    currentOrbLabel.setText(formatLastWordBold(mistText));
-                    currentOrbLabel.animate().alpha(1f).setDuration(240L).start();
+                    if (!mistText.equals(lastMistChunk)) {
+                        lastMistChunk = mistText;
+                        currentOrbLabel.animate().cancel();
+                        currentOrbLabel.setAlpha(0.32f);
+                        currentOrbLabel.setText(formatLastWordBold(mistText));
+                        currentOrbLabel.animate().alpha(1f).setDuration(240L).start();
+                    } else {
+                        currentOrbLabel.setText(formatLastWordBold(mistText));
+                    }
                 } else {
-                    currentOrbLabel.setText(formatLastWordBold(mistText));
+                    // Teleprompter ("поездом справа налево") with bold last word
+                    currentOrbLabel.setAlpha(1f);
+                    currentOrbLabel.setText(formatLastWordBold(clean));
                 }
                 // Re-measure label with UNSPECIFIED width so long sentences NEVER vanish off-screen!
                 if (currentMarqueeViewport != null) {
@@ -627,7 +635,7 @@ public final class ReikoVoicePillOverlay {
         });
 
         int initScreenW = ctx.getResources().getDisplayMetrics().widthPixels;
-        int targetCloudW = Math.round(initScreenW * (isFieldMode ? 0.62f : 0.95f));
+        int targetCloudW = Math.round(initScreenW * (isFieldMode ? 0.62f : (GboardVoiceSelectorSettings.getCloudWidthPct(ctx) / 100f)));
         FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(
                 targetCloudW, pillHeightPx, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         flp.topMargin = topMarginPx;
@@ -882,8 +890,9 @@ public final class ReikoVoicePillOverlay {
             } catch (Throwable ignored) {}
         }
 
-        // 'oval' mode: clean floating cloud high in top safe zone (~13.5% from top)
-        int topZone = Math.round(decorH * 0.135f);
+        // 'oval' mode: user-adjustable top zone from settings (default 14%)
+        int topPct = GboardVoiceSelectorSettings.getCloudTopPct(decor.getContext());
+        int topZone = Math.round(decorH * (topPct / 100f));
         int maxTop = Math.max(topZone, decorH - pillHeightPx - Math.round(16f * d));
         return Math.min(topZone, maxTop);
     }
@@ -894,6 +903,8 @@ public final class ReikoVoicePillOverlay {
     private static final class CloudGlowBgView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final float softnessRatio;
+        private final float violetRatio;
+        private final float opacityRatio;
         private boolean decoding;
         private int lastW;
         private int lastH;
@@ -902,6 +913,8 @@ public final class ReikoVoicePillOverlay {
         CloudGlowBgView(Context context, int softnessPct) {
             super(context);
             this.softnessRatio = Math.max(0.30f, Math.min(0.60f, softnessPct / 100f));
+            this.violetRatio = GboardVoiceSelectorSettings.getCloudViolet(context) / 100f;
+            this.opacityRatio = GboardVoiceSelectorSettings.getCloudOpacity(context) / 100f;
         }
 
         void setDecoding(boolean dec) {
@@ -922,12 +935,26 @@ public final class ReikoVoicePillOverlay {
                 lastH = (int) h;
                 lastDecoding = decoding;
 
-                // 0925-14: Wide feathered frosted-glass cloud (no black hole, no harsh purple halo, no edge)
-                int c0 = decoding ? Color.argb(214, 48, 56, 78) : Color.argb(206, 38, 44, 62);
-                int c1 = decoding ? Color.argb(188, 52, 62, 86) : Color.argb(182, 42, 48, 68);
-                int c2 = Color.argb(118, 56, 66, 90);
-                int c3 = Color.argb(46, 64, 74, 98);
-                int c4 = Color.argb(0, 64, 74, 98);
+                // 0925-15: Tunable violet frosted-glass cloud (richer violet & denser center, seamless feathered edge)
+                int baseR = Math.round(38 + (92 - 38) * violetRatio);
+                int baseG = Math.round(44 + (36 - 44) * violetRatio);
+                int baseB = Math.round(62 + (176 - 62) * violetRatio);
+                int midR = Math.round(46 + (116 - 46) * violetRatio);
+                int midG = Math.round(52 + (50 - 52) * violetRatio);
+                int midB = Math.round(74 + (208 - 74) * violetRatio);
+                if (decoding) {
+                    baseR = Math.min(255, baseR + 18);
+                    baseB = Math.min(255, baseB + 22);
+                }
+                int a0 = Math.max(80, Math.min(248, Math.round(255 * opacityRatio)));
+                int a1 = Math.max(60, Math.min(238, Math.round(230 * opacityRatio)));
+                int a2 = Math.max(20, Math.min(180, Math.round(152 * opacityRatio)));
+                int a3 = Math.max(8, Math.min(90, Math.round(58 * opacityRatio)));
+                int c0 = Color.argb(a0, baseR, baseG, baseB);
+                int c1 = Color.argb(a1, midR, midG, midB);
+                int c2 = Color.argb(a2, midR, midG, midB);
+                int c3 = Color.argb(a3, midR, midG, midB);
+                int c4 = Color.argb(0, midR, midG, midB);
                 float r = w * 0.50f;
                 paint.setShader(new RadialGradient(
                         w * 0.5f, h * 0.5f, Math.max(1f, r),
