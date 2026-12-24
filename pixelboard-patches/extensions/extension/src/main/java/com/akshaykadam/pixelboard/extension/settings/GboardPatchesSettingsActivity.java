@@ -3275,18 +3275,6 @@ public final class GboardPatchesSettingsActivity extends Activity
                 : GboardVoiceSelectorSettings.UI_MODE_FIELD.equals(curUiMode)
                 ? "В поле ввода (компактный)"
                 : "Овал над клавиатурой (Material 3)";
-        boolean livePartialOn = GboardVoiceSelectorSettings.isLivePartialTextEnabled(context);
-        ramblerRows.add(new GboardPatchesSettingsContract.ToggleRow(
-                "Показывать текст во время записи",
-                "Вкл — слова появляются сразу по ходу речи (каждую ~1 сек, как в 1012). Выкл — только облачко, текст вставляется после остановки.",
-                true,
-                livePartialOn,
-                value -> {
-                    GboardVoiceSelectorSettings.setLivePartialTextEnabled(context, value);
-                    Toast.makeText(context, value ? "Живой текст: Вкл" : "Живой текст: Выкл", Toast.LENGTH_SHORT).show();
-                    renderCurrentScreenSafely();
-                }
-        ));
         ramblerRows.add(new GboardPatchesSettingsContract.ActionRow(
                 "Режим индикации голоса: " + curUiLabel,
                 "Лёгкий плоский Material 3 (переключается мгновенно, без перезагрузки).",

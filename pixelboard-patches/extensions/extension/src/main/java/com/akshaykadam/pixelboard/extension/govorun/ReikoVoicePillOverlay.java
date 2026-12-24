@@ -8,10 +8,7 @@ import android.graphics.RadialGradient;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
-import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.LayerDrawable;
-import android.text.TextUtils;
 import android.inputmethodservice.InputMethodService;
 import android.os.Build;
 import android.os.Handler;
@@ -139,49 +136,6 @@ public final class ReikoVoicePillOverlay {
                 pill.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
             }
         } catch (Throwable ignored) {}
-    }
-
-    private static Drawable buildCloudyPurpleGlass(float radiusPx, float d, boolean decoding) {
-        GradientDrawable base = new GradientDrawable();
-        base.setShape(GradientDrawable.RECTANGLE);
-        base.setCornerRadius(radiusPx);
-        base.setOrientation(GradientDrawable.Orientation.TL_BR);
-        base.setColors(decoding
-                ? new int[] { Color.parseColor("#D12E1E54"), Color.parseColor("#CC1B1430"), Color.parseColor("#D4261948") }
-                : new int[] { Color.parseColor("#BA2B1D50"), Color.parseColor("#B51A132F"), Color.parseColor("#BF3B236B") });
-
-        GradientDrawable mistLeft = new GradientDrawable();
-        mistLeft.setShape(GradientDrawable.RECTANGLE);
-        mistLeft.setCornerRadius(radiusPx);
-        mistLeft.setGradientType(GradientDrawable.RADIAL_GRADIENT);
-        mistLeft.setGradientCenter(0.24f, 0.28f);
-        mistLeft.setGradientRadius(95f * d);
-        mistLeft.setColors(new int[] { Color.parseColor("#55A855F7"), Color.parseColor("#00A855F7") });
-
-        GradientDrawable mistRight = new GradientDrawable();
-        mistRight.setShape(GradientDrawable.RECTANGLE);
-        mistRight.setCornerRadius(radiusPx);
-        mistRight.setGradientType(GradientDrawable.RADIAL_GRADIENT);
-        mistRight.setGradientCenter(0.76f, 0.72f);
-        mistRight.setGradientRadius(105f * d);
-        mistRight.setColors(new int[] { Color.parseColor("#447C3AED"), Color.parseColor("#007C3AED") });
-
-        return new LayerDrawable(new Drawable[] { base, mistLeft, mistRight });
-    }
-
-    public static void updatePartialText(final String partial) {
-        if (partial == null) return;
-        final String clean = partial.trim();
-        if (clean.isEmpty()) return;
-        MAIN.post(new Runnable() {
-            @Override
-            public void run() {
-                if (!showing || decodingMode || currentOrbLabel == null) return;
-                currentOrbLabel.setVisibility(View.VISIBLE);
-                currentOrbLabel.setAlpha(1f);
-                currentOrbLabel.setText(clean);
-            }
-        });
     }
 
     public static void updateRms(int rms) {
@@ -356,12 +310,12 @@ public final class ReikoVoicePillOverlay {
         orbListenBg = new GradientDrawable();
         orbListenBg.setShape(GradientDrawable.RECTANGLE);
         orbListenBg.setCornerRadius(pillHeightPx / 2f);
-        orbListenBg.setColor(Color.parseColor("#B81D1633"));
+        orbListenBg.setColor(Color.parseColor("#8A161426"));
 
         orbDecodeBg = new GradientDrawable();
         orbDecodeBg.setShape(GradientDrawable.RECTANGLE);
         orbDecodeBg.setCornerRadius(pillHeightPx / 2f);
-        orbDecodeBg.setColor(Color.parseColor("#CC1D1633"));
+        orbDecodeBg.setColor(Color.parseColor("#A3161426"));
 
         LinearLayout container = new LinearLayout(ctx);
         container.setTag(TAG_PILL);
@@ -372,7 +326,7 @@ public final class ReikoVoicePillOverlay {
         if (Build.VERSION.SDK_INT >= 21) {
             container.setElevation(8f * d);
         }
-        container.setBackground(buildCloudyPurpleGlass(pillHeightPx / 2f, d, false));
+        container.setBackground(orbListenBg);
 
         OrbPulseView pulse = new OrbPulseView(ctx);
         LinearLayout.LayoutParams pulseLp = new LinearLayout.LayoutParams(
@@ -391,8 +345,6 @@ public final class ReikoVoicePillOverlay {
         label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         label.setTypeface(Typeface.DEFAULT_BOLD);
         label.setSingleLine(true);
-        label.setEllipsize(TextUtils.TruncateAt.START);
-        label.setMaxWidth(Math.round((isFieldMode ? 140f : (isToolbarMode ? 196f : 230f)) * d));
         label.setVisibility(View.VISIBLE);
         container.addView(label);
 
@@ -587,15 +539,8 @@ public final class ReikoVoicePillOverlay {
         int[] dLoc = new int[2];
         decor.getLocationInWindow(dLoc);
 
-        if (!toolbarMode) {
-            // Target zone from 24915.jpg / 24913.jpg: right below top search bar (~13.5% from top, within 12-18%)
-            int topZone = Math.round(decorH * 0.135f);
-            int maxTop = Math.max(topZone, decorH - pillHeightPx - Math.round(16f * d));
-            return Math.min(topZone, maxTop);
-        }
-
-        int gapPx = 0; // Flush directly against visible keyboard toolbar edge
-        int minTopSafe = Math.round(decorH * 0.135f);
+        int gapPx = Math.round((toolbarMode ? 4f : 112f) * d);
+        int minTopSafe = Math.round(decorH * 0.30f); // Safely below top search bars, at the "bird" sweet spot
 
         try {
             View inputArea = w.findViewById(android.R.id.inputArea);
@@ -609,7 +554,7 @@ public final class ReikoVoicePillOverlay {
             }
         } catch (Throwable ignored) {}
 
-        float fallbackFromBottom = 332f;
+        float fallbackFromBottom = toolbarMode ? 336f : 448f;
         int fallbackTop = decorH - Math.round(fallbackFromBottom * d) - pillHeightPx;
         return Math.max(minTopSafe, Math.min(fallbackTop, decorH - pillHeightPx - Math.round(16f * d)));
     }

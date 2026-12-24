@@ -17,7 +17,6 @@ import java.lang.reflect.Method;
  */
 public final class ReikoGigaAmEngine {
     private static final Object INIT_LOCK = new Object();
-    private static final Object DECODE_LOCK = new Object();
     private static volatile Object cachedRecognizer;
     private static volatile String cachedModelDirPath;
 
@@ -94,19 +93,7 @@ public final class ReikoGigaAmEngine {
         }
     }
 
-    public static String decodePartialPcm16(Context ctx, byte[] pcmBytes, int lengthBytes) {
-        try {
-            return decodeInternal(ctx, pcmBytes, lengthBytes, false);
-        } catch (Throwable ignored) {
-            return "";
-        }
-    }
-
     public static String decodePcm16(Context ctx, byte[] pcmBytes, int lengthBytes) throws Exception {
-        return decodeInternal(ctx, pcmBytes, lengthBytes, true);
-    }
-
-    private static String decodeInternal(Context ctx, byte[] pcmBytes, int lengthBytes, boolean isFinal) throws Exception {
         if (pcmBytes == null || lengthBytes < 3200) {
             return "";
         }
@@ -132,7 +119,7 @@ public final class ReikoGigaAmEngine {
         boolean dropMicro = (durMs < 500L && rmsAvg < 120 && peakAbs < 500);
         boolean dropSilence = (rmsAvg < 60 && peakAbs < 350);
         boolean dropMostlySilent = (silentRatio > 0.97 && rmsAvg < 110);
-        if (isFinal && (dropMicro || dropSilence || dropMostlySilent)) {
+        if (dropMicro || dropSilence || dropMostlySilent) {
             try {
                 ReikoVoiceLogger.logEvent(ctx, "GIGAAM", "noise_gate_drop",
                         new JSONObject()
@@ -144,7 +131,6 @@ public final class ReikoGigaAmEngine {
             return "";
         }
 
-        synchronized (DECODE_LOCK) {
         long t0 = SystemClock.uptimeMillis();
         Object stream = recCls.getMethod("createStream").invoke(rec);
         try {
@@ -163,19 +149,16 @@ public final class ReikoGigaAmEngine {
             }
             long decMs = SystemClock.uptimeMillis() - t0;
             double audioSec = numSamples / 16000.0;
-            if (isFinal) {
-                try {
-                    ReikoVoiceLogger.logEvent(ctx, "GIGAAM", "decoded",
-                            new JSONObject()
-                                    .put("dec_ms", decMs)
-                                    .put("audio_s", Math.round(audioSec * 100.0) / 100.0)
-                                    .put("len", text.length()));
-                } catch (Throwable ignored) {}
-            }
+            try {
+                ReikoVoiceLogger.logEvent(ctx, "GIGAAM", "decoded",
+                        new JSONObject()
+                                .put("dec_ms", decMs)
+                                .put("audio_s", Math.round(audioSec * 100.0) / 100.0)
+                                .put("len", text.length()));
+            } catch (Throwable ignored) {}
             return text;
         } finally {
             try { stream.getClass().getMethod("release").invoke(stream); } catch (Throwable ignored) {}
-        }
         }
     }
 
