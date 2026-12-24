@@ -40,7 +40,7 @@ import android.widget.TextView;
 import com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings;
 
 /**
- * PixelBoard 1.4.2-voice-step4-eva14-0925-15 dictation overlay attached inside the IME Window decorView:
+ * PixelBoard 1.4.2-voice-step4-eva14-0925-16 dictation overlay attached inside the IME Window decorView:
  * - Zero extra permissions (no SYSTEM_ALERT_WINDOW).
  * - Borderless translucent purple RadialGradient cloud (dense violet core fading to 0% transparent edge; no blur).
  * - Smooth GPU breathing (~60 FPS frame step) with asymmetric EMA (attack=0.32, release=0.10, amp=+16%).
@@ -317,7 +317,7 @@ public final class ReikoVoicePillOverlay {
                         currentLeftFade.setVisibility(View.GONE);
                     }
                 }
-                // 0925-15: User-selected animation mode (default = Teleprompter right->left with bold last word!)
+                // 0925-16: User-selected animation mode (default = Teleprompter right->left with bold last word!)
                 Context ovCtx = currentOrbLabel.getContext();
                 String animMode = GboardVoiceSelectorSettings.getCloudAnimMode(ovCtx);
                 if (GboardVoiceSelectorSettings.CLOUD_ANIM_MIST.equals(animMode)) {
@@ -898,28 +898,56 @@ public final class ReikoVoicePillOverlay {
     }
 
     /**
-     * Borderless purple RadialGradient cloud background scaled on GPU independently of text.
+     * Reusable rounded capsule / glass-pill background shared by live overlay and settings preview.
+     * Supports 3 styles: glass_pill (Капсула), frosted_bar (Плашка), neon_pill (Неон).
      */
-    private static final class CloudGlowBgView extends View {
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final float softnessRatio;
-        private final float violetRatio;
-        private final float opacityRatio;
+    public static final class CloudGlowBgView extends View {
+        private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint rimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF bodyRect = new RectF();
+        private final RectF glowRect = new RectF();
+        private final float density;
+        private float softnessRatio;
+        private float violetRatio;
+        private float opacityRatio;
+        private String styleMode;
         private boolean decoding;
         private int lastW;
         private int lastH;
         private boolean lastDecoding;
+        private boolean dirty = true;
 
-        CloudGlowBgView(Context context, int softnessPct) {
+        public CloudGlowBgView(Context context, int softnessPct) {
             super(context);
+            this.density = context.getResources().getDisplayMetrics().density;
             this.softnessRatio = Math.max(0.30f, Math.min(0.60f, softnessPct / 100f));
             this.violetRatio = GboardVoiceSelectorSettings.getCloudViolet(context) / 100f;
             this.opacityRatio = GboardVoiceSelectorSettings.getCloudOpacity(context) / 100f;
+            this.styleMode = GboardVoiceSelectorSettings.getCloudStyle(context);
+            this.rimPaint.setStyle(Paint.Style.STROKE);
+            this.glowPaint.setStyle(Paint.Style.FILL);
+        }
+
+        public void setPreviewParams(int violetPct, int opacityPct, int softnessPct, String style) {
+            this.violetRatio = Math.max(0f, Math.min(1f, violetPct / 100f));
+            this.opacityRatio = Math.max(0.40f, Math.min(0.96f, opacityPct / 100f));
+            this.softnessRatio = Math.max(0.30f, Math.min(0.60f, softnessPct / 100f));
+            if (GboardVoiceSelectorSettings.CLOUD_STYLE_FROSTED_BAR.equals(style)) {
+                this.styleMode = GboardVoiceSelectorSettings.CLOUD_STYLE_FROSTED_BAR;
+            } else if (GboardVoiceSelectorSettings.CLOUD_STYLE_NEON_PILL.equals(style)) {
+                this.styleMode = GboardVoiceSelectorSettings.CLOUD_STYLE_NEON_PILL;
+            } else {
+                this.styleMode = GboardVoiceSelectorSettings.CLOUD_STYLE_GLASS_PILL;
+            }
+            this.dirty = true;
+            invalidate();
         }
 
         void setDecoding(boolean dec) {
             if (this.decoding != dec) {
                 this.decoding = dec;
+                this.dirty = true;
                 invalidate();
             }
         }
@@ -930,45 +958,78 @@ public final class ReikoVoicePillOverlay {
             float h = getHeight();
             if (w <= 0f || h <= 0f) return;
 
-            if ((int) w != lastW || (int) h != lastH || decoding != lastDecoding) {
+            boolean isBar = GboardVoiceSelectorSettings.CLOUD_STYLE_FROSTED_BAR.equals(styleMode);
+            boolean isNeon = GboardVoiceSelectorSettings.CLOUD_STYLE_NEON_PILL.equals(styleMode);
+            float padX = Math.round((isNeon ? 10f : 6f) * density);
+            float padY = Math.round((isNeon ? 10f : 6f) * density);
+            padX = Math.min(padX, w * 0.14f);
+            padY = Math.min(padY, h * 0.24f);
+            bodyRect.set(padX, padY, w - padX, h - padY);
+            float bodyH = Math.max(1f, bodyRect.height());
+            float radius = isBar ? Math.min(bodyH * 0.5f, 18f * density) : bodyH * 0.5f;
+
+            if (dirty || (int) w != lastW || (int) h != lastH || decoding != lastDecoding) {
                 lastW = (int) w;
                 lastH = (int) h;
                 lastDecoding = decoding;
+                dirty = false;
 
-                // 0925-15: Tunable violet frosted-glass cloud (richer violet & denser center, seamless feathered edge)
-                int baseR = Math.round(38 + (92 - 38) * violetRatio);
-                int baseG = Math.round(44 + (36 - 44) * violetRatio);
-                int baseB = Math.round(62 + (176 - 62) * violetRatio);
-                int midR = Math.round(46 + (116 - 46) * violetRatio);
-                int midG = Math.round(52 + (50 - 52) * violetRatio);
-                int midB = Math.round(74 + (208 - 74) * violetRatio);
+                int topR = Math.round((isBar ? 36 : 44) + ((isBar ? 82 : 108) - (isBar ? 36 : 44)) * violetRatio);
+                int topG = Math.round((isBar ? 40 : 48) + ((isBar ? 42 : 52) - (isBar ? 40 : 48)) * violetRatio);
+                int topB = Math.round((isBar ? 54 : 68) + ((isBar ? 156 : 210) - (isBar ? 54 : 68)) * violetRatio);
+                int botR = Math.round(28 + (68 - 28) * violetRatio);
+                int botG = Math.round(32 + (30 - 32) * violetRatio);
+                int botB = Math.round(46 + (136 - 46) * violetRatio);
                 if (decoding) {
-                    baseR = Math.min(255, baseR + 18);
-                    baseB = Math.min(255, baseB + 22);
+                    topR = Math.min(255, topR + 20);
+                    topB = Math.min(255, topB + 26);
                 }
-                int a0 = Math.max(80, Math.min(248, Math.round(255 * opacityRatio)));
-                int a1 = Math.max(60, Math.min(238, Math.round(230 * opacityRatio)));
-                int a2 = Math.max(20, Math.min(180, Math.round(152 * opacityRatio)));
-                int a3 = Math.max(8, Math.min(90, Math.round(58 * opacityRatio)));
-                int c0 = Color.argb(a0, baseR, baseG, baseB);
-                int c1 = Color.argb(a1, midR, midG, midB);
-                int c2 = Color.argb(a2, midR, midG, midB);
-                int c3 = Color.argb(a3, midR, midG, midB);
-                int c4 = Color.argb(0, midR, midG, midB);
-                float r = w * 0.50f;
-                paint.setShader(new RadialGradient(
-                        w * 0.5f, h * 0.5f, Math.max(1f, r),
-                        new int[] { c0, c1, c2, c3, c4 },
-                        new float[] { 0.0f, 0.36f, 0.62f, 0.82f, 1.0f },
+                int baseAlpha = Math.max(96, Math.min(246, Math.round(255 * opacityRatio * (isBar ? 1.04f : 0.96f))));
+                int botAlpha = Math.max(82, Math.min(242, Math.round(baseAlpha * 0.92f)));
+                fillPaint.setShader(new LinearGradient(
+                        0f, bodyRect.top, 0f, bodyRect.bottom,
+                        Color.argb(baseAlpha, topR, topG, topB),
+                        Color.argb(botAlpha, botR, botG, botB),
                         Shader.TileMode.CLAMP));
+
+                float rimStroke = Math.max(1f, (isNeon ? 1.4f : 1.0f) * density);
+                rimPaint.setStrokeWidth(rimStroke);
+                int rimAlpha = isNeon
+                        ? Math.round(130 + 60 * violetRatio)
+                        : (isBar ? 72 : 98);
+                int rimR = Math.round(196 + 44 * violetRatio);
+                int rimG = Math.round(188 + 12 * (1f - violetRatio));
+                int rimB = 255;
+                rimPaint.setColor(Color.argb(Math.min(220, rimAlpha), rimR, rimG, rimB));
             }
-            float rx = w * 0.50f;
-            float ry = h * 0.50f;
-            float r = Math.max(1f, rx);
-            canvas.save();
-            canvas.scale(1.0f, Math.max(0.10f, ry / r), w * 0.5f, h * 0.5f);
-            canvas.drawCircle(w * 0.5f, h * 0.5f, r, paint);
-            canvas.restore();
+
+            // Soft multi-pass outer glow (scaled by softnessRatio so the setting actually works!)
+            int glowBaseR = Math.round(78 + (148 - 78) * violetRatio);
+            int glowBaseG = Math.round(62 + (88 - 62) * violetRatio);
+            int glowBaseB = Math.round(136 + (255 - 136) * violetRatio);
+            int passes = isNeon ? 4 : 3;
+            float maxSpread = (isNeon ? 9.5f : 5.5f) * density * (0.65f + softnessRatio);
+            float peakGlowAlpha = (isNeon ? 58f : 30f) * opacityRatio;
+            for (int i = passes; i >= 1; i--) {
+                float frac = (float) i / (float) passes;
+                float spread = maxSpread * frac;
+                glowRect.set(
+                        Math.max(0f, bodyRect.left - spread),
+                        Math.max(0f, bodyRect.top - spread),
+                        Math.min(w, bodyRect.right + spread),
+                        Math.min(h, bodyRect.bottom + spread));
+                int ga = Math.max(4, Math.min(96, Math.round(peakGlowAlpha * (1.15f - frac * 0.75f))));
+                glowPaint.setColor(Color.argb(ga, glowBaseR, glowBaseG, glowBaseB));
+                canvas.drawRoundRect(glowRect, radius + spread, radius + spread, glowPaint);
+            }
+
+            // Rounded capsule / frosted bar body
+            canvas.drawRoundRect(bodyRect, radius, radius, fillPaint);
+
+            // Crisp translucent inner glass rim
+            float inset = rimPaint.getStrokeWidth() * 0.5f;
+            glowRect.set(bodyRect.left + inset, bodyRect.top + inset, bodyRect.right - inset, bodyRect.bottom - inset);
+            canvas.drawRoundRect(glowRect, Math.max(0f, radius - inset), Math.max(0f, radius - inset), rimPaint);
         }
     }
 

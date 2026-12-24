@@ -441,26 +441,28 @@ public final class ReikoSpeakerVerifier {
             short s = (short) ((pcmBytes[i * 2] & 0xff) | (pcmBytes[i * 2 + 1] << 8));
             samples[i] = s / 32768.0f;
         }
-        Object stream = findAndInvokeNoArg(extCls, extractor, "createStream");
-        try {
-            Class<?> streamCls = stream.getClass();
-            invokeAcceptWaveform(streamCls, stream, samples, SAMPLE_RATE);
+        synchronized (LOCK) {
+            Object stream = findAndInvokeNoArg(extCls, extractor, "createStream");
             try {
-                findAndInvokeNoArg(streamCls, stream, "inputFinished");
-            } catch (Throwable ignored) {}
-            boolean ready = true;
-            try {
-                Object r = invokeOneStreamArg(extCls, extractor, "isReady", stream);
-                if (r instanceof Boolean) ready = (Boolean) r;
-            } catch (Throwable ignored) {}
-            if (!ready) return null;
-            Object embObj = invokeOneStreamArg(extCls, extractor, "compute", stream);
-            if (!(embObj instanceof float[])) {
-                throw new IllegalStateException("compute() returned " + (embObj == null ? "null" : embObj.getClass().getName()));
+                Class<?> streamCls = stream.getClass();
+                invokeAcceptWaveform(streamCls, stream, samples, SAMPLE_RATE);
+                try {
+                    findAndInvokeNoArg(streamCls, stream, "inputFinished");
+                } catch (Throwable ignored) {}
+                boolean ready = true;
+                try {
+                    Object r = invokeOneStreamArg(extCls, extractor, "isReady", stream);
+                    if (r instanceof Boolean) ready = (Boolean) r;
+                } catch (Throwable ignored) {}
+                if (!ready) return null;
+                Object embObj = invokeOneStreamArg(extCls, extractor, "compute", stream);
+                if (!(embObj instanceof float[])) {
+                    throw new IllegalStateException("compute() returned " + (embObj == null ? "null" : embObj.getClass().getName()));
+                }
+                return l2Normalize((float[]) embObj);
+            } finally {
+                try { findAndInvokeNoArg(stream.getClass(), stream, "release"); } catch (Throwable ignored) {}
             }
-            return l2Normalize((float[]) embObj);
-        } finally {
-            try { findAndInvokeNoArg(stream.getClass(), stream, "release"); } catch (Throwable ignored) {}
         }
     }
 

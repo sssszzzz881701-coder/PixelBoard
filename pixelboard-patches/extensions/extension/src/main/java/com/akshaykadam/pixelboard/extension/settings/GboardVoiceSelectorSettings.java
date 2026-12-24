@@ -15,7 +15,7 @@ import java.util.HashSet;
 import java.util.Set;
 
 /**
- * Reiko v2.0.0-alpha.1 hybrid voice & post-processing engine preference model (0925-15).
+ * Reiko v2.0.0-alpha.1 hybrid voice & post-processing engine preference model (0925-16).
  * Uses Device-Protected Storage file mirror (reiko_voice_engine.txt) + GboardPatchesSettings.preferences(context)
  * so InputMethodService (directBootAware DE context) and GboardPatchesSettingsActivity (CE context)
  * ALWAYS read/write the exact same engine even across process/cache boundaries.
@@ -29,7 +29,7 @@ public final class GboardVoiceSelectorSettings {
     public static final String PREF_VOICE_UI_MODE = "pref_reiko_voice_ui_mode";
     public static final String PREF_LIVE_PARTIAL_TEXT = "pref_reiko_live_partial_text";
 
-    // 0925-15 open test toggles & device tuning
+    // 0925-16 open test toggles & device tuning
     public static final String PREF_VAD_NS_ENABLED = "pref_reiko_vad_ns_enabled";
     public static final String PREF_HEADSET_LE_ENABLED = "pref_reiko_headset_le_enabled";
     public static final String PREF_AUDIO_FOCUS_MODE = "pref_reiko_audio_focus_mode";
@@ -43,6 +43,10 @@ public final class GboardVoiceSelectorSettings {
     public static final String PREF_CLOUD_ANIM_MODE = "pref_reiko_cloud_anim_mode";
     public static final String CLOUD_ANIM_TELEPROMPTER = "teleprompter";
     public static final String CLOUD_ANIM_MIST = "mist";
+    public static final String PREF_CLOUD_STYLE = "pref_reiko_cloud_style";
+    public static final String CLOUD_STYLE_GLASS_PILL = "glass_pill";
+    public static final String CLOUD_STYLE_FROSTED_BAR = "frosted_bar";
+    public static final String CLOUD_STYLE_NEON_PILL = "neon_pill";
     public static final String PREF_SV_ENABLED = "pref_reiko_sv_enabled";
     public static final String PREF_SV_THRESHOLD = "pref_reiko_sv_threshold";
     public static final float SV_THRESHOLD_DEFAULT = 0.52f;
@@ -325,7 +329,7 @@ public final class GboardVoiceSelectorSettings {
         }
     }
 
-    // --- 0925-15 toggles & parameters ---
+    // --- 0925-16 toggles & parameters ---
 
     public static boolean isVadNsEnabled(Context context) {
         if (context == null) return true;
@@ -482,6 +486,30 @@ public final class GboardVoiceSelectorSettings {
         String safe = CLOUD_ANIM_MIST.equals(mode) ? CLOUD_ANIM_MIST : CLOUD_ANIM_TELEPROMPTER;
         SharedPreferences p = prefs(context);
         if (p != null) p.edit().putString(PREF_CLOUD_ANIM_MODE, safe).commit();
+    }
+
+    public static String getCloudStyle(Context context) {
+        if (context == null) return CLOUD_STYLE_GLASS_PILL;
+        SharedPreferences p = prefs(context);
+        String v = p == null ? CLOUD_STYLE_GLASS_PILL : p.getString(PREF_CLOUD_STYLE, CLOUD_STYLE_GLASS_PILL);
+        if (CLOUD_STYLE_FROSTED_BAR.equals(v)) return CLOUD_STYLE_FROSTED_BAR;
+        if (CLOUD_STYLE_NEON_PILL.equals(v)) return CLOUD_STYLE_NEON_PILL;
+        return CLOUD_STYLE_GLASS_PILL;
+    }
+
+    public static void setCloudStyle(Context context, String style) {
+        if (context == null) return;
+        String safe = CLOUD_STYLE_GLASS_PILL;
+        if (CLOUD_STYLE_FROSTED_BAR.equals(style)) safe = CLOUD_STYLE_FROSTED_BAR;
+        else if (CLOUD_STYLE_NEON_PILL.equals(style)) safe = CLOUD_STYLE_NEON_PILL;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putString(PREF_CLOUD_STYLE, safe).commit();
+    }
+
+    public static String describeCloudStyle(String style) {
+        if (CLOUD_STYLE_FROSTED_BAR.equals(style)) return "Плашка";
+        if (CLOUD_STYLE_NEON_PILL.equals(style)) return "Неон";
+        return "Капсула";
     }
 
     public static boolean isSpeakerVerifyEnabled(Context context) {

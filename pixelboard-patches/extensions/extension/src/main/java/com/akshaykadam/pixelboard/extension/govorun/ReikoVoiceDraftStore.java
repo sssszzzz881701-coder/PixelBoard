@@ -35,6 +35,18 @@ public final class ReikoVoiceDraftStore {
 
     private ReikoVoiceDraftStore() {}
 
+    private static Context storageContext(Context context) {
+        Context app = context.getApplicationContext();
+        Context base = app != null ? app : context;
+        if (android.os.Build.VERSION.SDK_INT >= 24) {
+            try {
+                Context de = base.createDeviceProtectedStorageContext();
+                if (de != null) return de;
+            } catch (Throwable ignored) {}
+        }
+        return base;
+    }
+
     public static void addDraft(Context context, String text) {
         if (context == null || text == null) return;
         String clean = text.trim();
@@ -105,7 +117,7 @@ public final class ReikoVoiceDraftStore {
         if (context == null) return;
         synchronized (LOCK) {
             try {
-                SharedPreferences sp = context.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+                SharedPreferences sp = storageContext(context).getSharedPreferences(PREFS, Context.MODE_PRIVATE);
                 sp.edit().remove(KEY_ITEMS).apply();
             } catch (Throwable ignored) {}
         }
@@ -122,7 +134,7 @@ public final class ReikoVoiceDraftStore {
 
     private static JSONArray readArray(Context context) {
         try {
-            SharedPreferences sp = context.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            SharedPreferences sp = storageContext(context).getSharedPreferences(PREFS, Context.MODE_PRIVATE);
             String raw = sp.getString(KEY_ITEMS, "[]");
             return new JSONArray(raw);
         } catch (Throwable ignored) {
@@ -132,7 +144,7 @@ public final class ReikoVoiceDraftStore {
 
     private static void writeArray(Context context, JSONArray arr) {
         try {
-            SharedPreferences sp = context.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            SharedPreferences sp = storageContext(context).getSharedPreferences(PREFS, Context.MODE_PRIVATE);
             sp.edit().putString(KEY_ITEMS, arr.toString()).apply();
         } catch (Throwable ignored) {}
     }

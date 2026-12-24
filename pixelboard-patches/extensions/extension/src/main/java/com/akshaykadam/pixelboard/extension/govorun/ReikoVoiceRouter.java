@@ -67,11 +67,20 @@ public final class ReikoVoiceRouter {
     private static volatile long lastToggleUptimeMs = 0L;
     private static volatile AudioFocusRequest activeFocusRequest;
     private static volatile boolean activeCommDeviceSet;
+    private static volatile boolean keyboardHiddenDuringSession;
+    private static final AudioManager.OnAudioFocusChangeListener AUDIO_FOCUS_LISTENER =
+            new AudioManager.OnAudioFocusChangeListener() {
+                @Override
+                public void onAudioFocusChange(int focusChange) {
+                    // No-op listener required by Android whenever setWillPauseWhenDucked(true) is set.
+                }
+            };
 
     private ReikoVoiceRouter() {}
 
     public static void onKeyboardHidden(final Context context) {
         if (!LISTENING.get()) return;
+        keyboardHiddenDuringSession = true;
         try {
             ReikoVoiceLogger.log(context != null ? context : activeAppContext, "AUTO_STOP", "keyboard_hidden");
         } catch (Throwable ignored) {}
@@ -326,6 +335,7 @@ public final class ReikoVoiceRouter {
                             .build();
                     AudioFocusRequest req = new AudioFocusRequest.Builder(gain)
                             .setAudioAttributes(attrs)
+                            .setOnAudioFocusChangeListener(AUDIO_FOCUS_LISTENER, MAIN)
                             .setWillPauseWhenDucked(shouldPause)
                             .setAcceptsDelayedFocusGain(false)
                             .build();
@@ -420,6 +430,7 @@ public final class ReikoVoiceRouter {
         activeSessionId = sessionId;
         activeInAppGigaAm = true;
         activeOneShotMode = false;
+        keyboardHiddenDuringSession = false;
         CANCELLED.set(false);
         LISTENING.set(true);
         playCueBeep(appCtx, true);
@@ -622,7 +633,7 @@ public final class ReikoVoiceRouter {
                     try {
                         ReikoVoiceLogger.logEvent(appCtx, "AUDIO", "finished",
                                 new JSONObject().put("bytes", totalBytes).put("rms", rms)
-                                        .put("dur_ms", durMs).put("mode", "gigaam_local").put("sys", ReikoVoiceLogger.sampleSystemMetrics(appCtx, true)));
+                                        .put("dur_ms", durMs).put("mode", "gigaam_local").put("sys", ReikoVoiceLogger.sampleSystemMetrics(appCtx, false)));
                     } catch (Throwable ignored) {}
 
                     if (CANCELLED.get()) {
@@ -673,13 +684,15 @@ public final class ReikoVoiceRouter {
                 } finally {
                     try { if (ns != null) ns.release(); } catch (Throwable ignored) {}
                     try { if (rec != null) { rec.stop(); rec.release(); } } catch (Throwable ignored) {}
-                    releaseAudioRoutingAndFocus(appCtx);
-                    clearInlineComposing();
-                    activeInAppGigaAm = false;
-                    activeSessionId = null;
-                    CANCELLED.set(false);
-                    LISTENING.set(false);
-                    ReikoVoicePillOverlay.hide();
+                    if (sessionId.equals(activeSessionId)) {
+                        releaseAudioRoutingAndFocus(appCtx);
+                        clearInlineComposing();
+                        activeInAppGigaAm = false;
+                        activeSessionId = null;
+                        CANCELLED.set(false);
+                        LISTENING.set(false);
+                        ReikoVoicePillOverlay.hide();
+                    }
                 }
             }
         }, "GigaAmLocalAudio");
@@ -749,6 +762,7 @@ public final class ReikoVoiceRouter {
     private static void commitTextOrToast(final Context appCtx, final String text) {
         if (text == null || text.trim().isEmpty()) return;
         final String trimmed = text.trim();
+        final boolean backupOnHide = keyboardHiddenDuringSession;
         MAIN.post(new Runnable() {
             @Override
             public void run() {
@@ -780,6 +794,12 @@ public final class ReikoVoiceRouter {
                                     new JSONObject().put("len", trimmed.length()));
                         } catch (Throwable ignored) {}
                         toast(appCtx, "Не успела в поле — сохранила в черновики голоса");
+                    } else if (backupOnHide) {
+                        ReikoVoiceDraftStore.addDraft(appCtx, trimmed);
+                        try {
+                            ReikoVoiceLogger.logEvent(appCtx, "DRAFT", "saved_after_kb_hidden",
+                                    new JSONObject().put("len", trimmed.length()));
+                        } catch (Throwable ignored) {}
                     }
                 } else {
                     ReikoVoiceDraftStore.addDraft(appCtx, trimmed);

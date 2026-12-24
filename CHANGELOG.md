@@ -1,3 +1,9 @@
+## 261223-0925-16 (2026-12-25)
+- **AudioFocus fix:** added `OnAudioFocusChangeListener` to `AudioFocusRequest.Builder` in `ReikoVoiceRouter.java` (eliminates 100% `focus_err=IllegalStateException: Can't use delayed focus or pause on duck without a listener`).
+- **Draft safety on collapse:** `ReikoVoiceRouter` now backs up final text into `ReikoVoiceDraftStore` when `AUTO_STOP: keyboard_hidden` occurred during the session; `ReikoVoiceDraftStore` switched to device-protected storage context (`DE`) so IME and Settings always see the same drafts.
+- **Session & thread safety:** guarded `audioThread` `finally` cleanup by `sessionId.equals(activeSessionId)`; synchronized `ReikoSpeakerVerifier.extractEmbedding` under `LOCK`; switched end-of-recording `sampleSystemMetrics` to cached mode (`forceMem=false`).
+- **Capsule cloud styles + unified preview:** replaced horizontally-squashed `RadialGradient` with 3 smooth rounded capsule styles (`Капсула` / `Плашка` / `Неон`) right inside the live preview dialog; unified preview and live overlay on `ReikoVoicePillOverlay.CloudGlowBgView`; wired `softnessRatio` so it actively controls glow spread; added `Handler` cleanup on dialog dismiss.
+
 # (261223-0925-15) Рэйко
 
 Сборка на базе `(261223-0925-14)`.
