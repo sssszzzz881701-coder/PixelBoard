@@ -1,3 +1,8 @@
+## 261223-0925-17 (2026-12-25)
+- **Borderless frosted glass capsule:** removed `rimPaint` hard stroke outline from `CloudGlowBgView` (`ReikoVoicePillOverlay.java`) and preview style buttons — pure smooth rounded capsule/glass without visible contours.
+- **3 switchable settings layouts live inside menu:** split flat 13-row `audioHeadsetRows` into 5 clean thematic groups (`Голос и движок`, `Звук и гарнитура`, `Отпечаток голоса`, `Облачко и стиль`, `Черновики и отладка`) + separate `Трекпад и Говорун`. Added live switcher `Табы / Хаб 2×2 / Аккордеон` (`PREF_SETTINGS_LAYOUT`).
+- All `0925-16` fixes preserved (`OnAudioFocusChangeListener`, `saved_after_kb_hidden` DE-context drafts, `sessionId` guard, `synchronized (LOCK)` for SV, `Handler` cleanup).
+
 ## 261223-0925-16 (2026-12-25)
 - **AudioFocus fix:** added `OnAudioFocusChangeListener` to `AudioFocusRequest.Builder` in `ReikoVoiceRouter.java` (eliminates 100% `focus_err=IllegalStateException: Can't use delayed focus or pause on duck without a listener`).
 - **Draft safety on collapse:** `ReikoVoiceRouter` now backs up final text into `ReikoVoiceDraftStore` when `AUTO_STOP: keyboard_hidden` occurred during the session; `ReikoVoiceDraftStore` switched to device-protected storage context (`DE`) so IME and Settings always see the same drafts.

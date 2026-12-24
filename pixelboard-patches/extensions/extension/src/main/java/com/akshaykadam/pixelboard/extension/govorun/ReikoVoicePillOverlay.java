@@ -40,7 +40,7 @@ import android.widget.TextView;
 import com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings;
 
 /**
- * PixelBoard 1.4.2-voice-step4-eva14-0925-16 dictation overlay attached inside the IME Window decorView:
+ * PixelBoard 1.4.2-voice-step4-eva14-0925-17 dictation overlay attached inside the IME Window decorView:
  * - Zero extra permissions (no SYSTEM_ALERT_WINDOW).
  * - Borderless translucent purple RadialGradient cloud (dense violet core fading to 0% transparent edge; no blur).
  * - Smooth GPU breathing (~60 FPS frame step) with asymmetric EMA (attack=0.32, release=0.10, amp=+16%).
@@ -317,7 +317,7 @@ public final class ReikoVoicePillOverlay {
                         currentLeftFade.setVisibility(View.GONE);
                     }
                 }
-                // 0925-16: User-selected animation mode (default = Teleprompter right->left with bold last word!)
+                // 0925-17: User-selected animation mode (default = Teleprompter right->left with bold last word!)
                 Context ovCtx = currentOrbLabel.getContext();
                 String animMode = GboardVoiceSelectorSettings.getCloudAnimMode(ovCtx);
                 if (GboardVoiceSelectorSettings.CLOUD_ANIM_MIST.equals(animMode)) {
@@ -902,8 +902,6 @@ public final class ReikoVoicePillOverlay {
      * Supports 3 styles: glass_pill (Капсула), frosted_bar (Плашка), neon_pill (Неон).
      */
     public static final class CloudGlowBgView extends View {
-        private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint rimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF bodyRect = new RectF();
         private final RectF glowRect = new RectF();
@@ -925,7 +923,6 @@ public final class ReikoVoicePillOverlay {
             this.violetRatio = GboardVoiceSelectorSettings.getCloudViolet(context) / 100f;
             this.opacityRatio = GboardVoiceSelectorSettings.getCloudOpacity(context) / 100f;
             this.styleMode = GboardVoiceSelectorSettings.getCloudStyle(context);
-            this.rimPaint.setStyle(Paint.Style.STROKE);
             this.glowPaint.setStyle(Paint.Style.FILL);
         }
 
@@ -986,50 +983,43 @@ public final class ReikoVoicePillOverlay {
                 }
                 int baseAlpha = Math.max(96, Math.min(246, Math.round(255 * opacityRatio * (isBar ? 1.04f : 0.96f))));
                 int botAlpha = Math.max(82, Math.min(242, Math.round(baseAlpha * 0.92f)));
-                fillPaint.setShader(new LinearGradient(
-                        0f, bodyRect.top, 0f, bodyRect.bottom,
-                        Color.argb(baseAlpha, topR, topG, topB),
-                        Color.argb(botAlpha, botR, botG, botB),
-                        Shader.TileMode.CLAMP));
 
-                float rimStroke = Math.max(1f, (isNeon ? 1.4f : 1.0f) * density);
-                rimPaint.setStrokeWidth(rimStroke);
-                int rimAlpha = isNeon
-                        ? Math.round(130 + 60 * violetRatio)
-                        : (isBar ? 72 : 98);
-                int rimR = Math.round(196 + 44 * violetRatio);
-                int rimG = Math.round(188 + 12 * (1f - violetRatio));
-                int rimB = 255;
-                rimPaint.setColor(Color.argb(Math.min(220, rimAlpha), rimR, rimG, rimB));
+
             }
 
-            // Soft multi-pass outer glow (scaled by softnessRatio so the setting actually works!)
-            int glowBaseR = Math.round(78 + (148 - 78) * violetRatio);
-            int glowBaseG = Math.round(62 + (88 - 62) * violetRatio);
-            int glowBaseB = Math.round(136 + (255 - 136) * violetRatio);
-            int passes = isNeon ? 4 : 3;
-            float maxSpread = (isNeon ? 9.5f : 5.5f) * density * (0.65f + softnessRatio);
-            float peakGlowAlpha = (isNeon ? 58f : 30f) * opacityRatio;
-            for (int i = passes; i >= 1; i--) {
-                float frac = (float) i / (float) passes;
-                float spread = maxSpread * frac;
-                glowRect.set(
-                        Math.max(0f, bodyRect.left - spread),
-                        Math.max(0f, bodyRect.top - spread),
-                        Math.min(w, bodyRect.right + spread),
-                        Math.min(h, bodyRect.bottom + spread));
-                int ga = Math.max(4, Math.min(96, Math.round(peakGlowAlpha * (1.15f - frac * 0.75f))));
-                glowPaint.setColor(Color.argb(ga, glowBaseR, glowBaseG, glowBaseB));
-                canvas.drawRoundRect(glowRect, radius + spread, radius + spread, glowPaint);
+            // 0925-17: Pure feathered capsule-cloud (no hard edge, no outline, no pointed ellipse tips!)
+            // Layered concentric rounded rects emulate a silky Gaussian blur edge at 120 FPS on GPU.
+            int cloudR = Math.round((isBar ? 40 : 48) + ((isBar ? 86 : 112) - (isBar ? 40 : 48)) * violetRatio);
+            int cloudG = Math.round((isBar ? 44 : 46) + ((isBar ? 44 : 50) - (isBar ? 44 : 46)) * violetRatio);
+            int cloudB = Math.round((isBar ? 62 : 70) + ((isBar ? 162 : 216) - (isBar ? 62 : 70)) * violetRatio);
+            if (decoding) {
+                cloudR = Math.min(255, cloudR + 20);
+                cloudB = Math.min(255, cloudB + 26);
             }
-
-            // Rounded capsule / frosted bar body
-            canvas.drawRoundRect(bodyRect, radius, radius, fillPaint);
-
-            // Crisp translucent inner glass rim
-            float inset = rimPaint.getStrokeWidth() * 0.5f;
-            glowRect.set(bodyRect.left + inset, bodyRect.top + inset, bodyRect.right - inset, bodyRect.bottom - inset);
-            canvas.drawRoundRect(glowRect, Math.max(0f, radius - inset), Math.max(0f, radius - inset), rimPaint);
+            float feather = Math.min(
+                    Math.min(bodyH * 0.44f, w * 0.14f),
+                    (isNeon ? 18f : (isBar ? 12f : 15f)) * density * (0.72f + softnessRatio));
+            int layers = 14;
+            float maxA = Math.max(90f, Math.min(242f, 240f * opacityRatio * (isBar ? 1.02f : 0.94f)));
+            // Outer-to-inner alpha ramp: total composited opacity reaches maxA softly at the capsule core.
+            float stepAlphaFactor = (isNeon ? 0.19f : 0.165f);
+            for (int i = layers; i >= 0; i--) {
+                float t = (float) i / (float) layers; // 1 = outermost transparent halo, 0 = inner capsule core
+                float inset = (1f - t) * feather;
+                float l = Math.max(0f, inset);
+                float tp = Math.max(0f, inset * 0.78f);
+                float rgt = Math.min(w, w - inset);
+                float btm = Math.min(h, h - inset * 0.78f);
+                if (rgt <= l + 1f || btm <= tp + 1f) continue;
+                glowRect.set(l, tp, rgt, btm);
+                float lh = btm - tp;
+                float lr = isBar ? Math.min(lh * 0.5f, 18f * density) : lh * 0.5f;
+                // Smooth squared falloff so the outer edge dissolves like fog with zero visible seam
+                float falloff = (1f - t * 0.88f);
+                int layerA = Math.max(2, Math.min(235, Math.round(maxA * stepAlphaFactor * (falloff * falloff + 0.16f))));
+                glowPaint.setColor(Color.argb(layerA, cloudR, cloudG, cloudB));
+                canvas.drawRoundRect(glowRect, lr, lr, glowPaint);
+            }
         }
     }
 

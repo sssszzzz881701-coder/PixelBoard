@@ -3357,11 +3357,19 @@ public final class GboardPatchesSettingsActivity extends Activity
         sections.add(new GboardPatchesSettingsContract.Section(
                 GboardSettingsText.get(context, R.string.gboard_patches_section_writing_tools),
                 writingToolsRows));
-        // 0925-16: Open test toggles & thematic cards
-        List<GboardPatchesSettingsContract.Row> audioHeadsetRows =
+        // 0925-17: Open test toggles & thematic cards
+        List<GboardPatchesSettingsContract.Row> engineVoiceRows =
+                new ArrayList<GboardPatchesSettingsContract.Row>();
+        List<GboardPatchesSettingsContract.Row> soundHeadsetRows =
+                new ArrayList<GboardPatchesSettingsContract.Row>();
+        List<GboardPatchesSettingsContract.Row> svGroupRows =
+                new ArrayList<GboardPatchesSettingsContract.Row>();
+        List<GboardPatchesSettingsContract.Row> cloudGroupRows =
+                new ArrayList<GboardPatchesSettingsContract.Row>();
+        List<GboardPatchesSettingsContract.Row> draftDiagRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         boolean vadNsOn = GboardVoiceSelectorSettings.isVadNsEnabled(context);
-        audioHeadsetRows.add(new GboardPatchesSettingsContract.ToggleRow(
+        engineVoiceRows.add(new GboardPatchesSettingsContract.ToggleRow(
                 "NoiseSuppressor и жёсткий Noise Gate (VAD)",
                 "Подавляет шум и отсекает пустые «Ohh.» / стуки при распознавании GigaAM-v4.",
                 true,
@@ -3371,7 +3379,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                     renderCurrentScreenSafely();
                 }));
         boolean headsetLeOn = GboardVoiceSelectorSettings.isHeadsetLeEnabled(context);
-        audioHeadsetRows.add(new GboardPatchesSettingsContract.ToggleRow(
+        soundHeadsetRows.add(new GboardPatchesSettingsContract.ToggleRow(
                 "OnePlus Buds Pro 4 (LE Audio / гарнитура)",
                 "Предпочитает TYPE_BLE_HEADSET (LC3), затем USB/провод и Bluetooth SCO. Сброс гарантирован на всех выходах.",
                 true,
@@ -3381,7 +3389,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                     renderCurrentScreenSafely();
                 }));
         String curFocusMode = GboardVoiceSelectorSettings.getAudioFocusMode(context);
-        audioHeadsetRows.add(new GboardPatchesSettingsContract.ActionRow(
+        soundHeadsetRows.add(new GboardPatchesSettingsContract.ActionRow(
                 "Поведение звука во время диктовки: " + GboardVoiceSelectorSettings.describeAudioFocusMode(curFocusMode),
                 "Авто: пауза при записи в телефон, приглушение в наушниках.",
                 true,
@@ -3402,7 +3410,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                             renderCurrentScreenSafely();
                         })));
         boolean beepOn = GboardVoiceSelectorSettings.isBeepEnabled(context);
-        audioHeadsetRows.add(new GboardPatchesSettingsContract.ToggleRow(
+        engineVoiceRows.add(new GboardPatchesSettingsContract.ToggleRow(
                 "Короткий сигнал старт / стоп",
                 "Ненавязчивый тон при начале и завершении диктовки (только в обычном режиме звука).",
                 true,
@@ -3412,7 +3420,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                     renderCurrentScreenSafely();
                 }));
         int curSoftness = GboardVoiceSelectorSettings.getCloudSoftness(context);
-        audioHeadsetRows.add(new GboardPatchesSettingsContract.ActionRow(
+        cloudGroupRows.add(new GboardPatchesSettingsContract.ActionRow(
                 "Мягкость краёв облачка: " + curSoftness + "%",
                 "Плавность градиента без рамки (30% компактное / 45% стандарт / 60% воздушное).",
                 true,
@@ -3430,7 +3438,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                             renderCurrentScreenSafely();
                         })));
         int curThreads = GboardVoiceSelectorSettings.getGigaAmThreads(context);
-        audioHeadsetRows.add(new GboardPatchesSettingsContract.ActionRow(
+        draftDiagRows.add(new GboardPatchesSettingsContract.ActionRow(
                 "Проверить устройство (CPU 4 vs 6) — сейчас " + curThreads,
                 "Локальный бенчмарк GigaAM-v4 без микрофона: сравнивает 4 и 6 потоков и сохраняет более быстрый.",
                 true,
@@ -3459,10 +3467,10 @@ public final class GboardPatchesSettingsActivity extends Activity
                     }, "ReikoBench").start();
                 }));
 
-        // 0925-16: Offline multi-profile Speaker Verification ("только я")
+        // 0925-17: Offline multi-profile Speaker Verification ("только я")
         boolean svOn = GboardVoiceSelectorSettings.isSpeakerVerifyEnabled(context);
         String svStatus = com.akshaykadam.pixelboard.extension.govorun.ReikoSpeakerVerifier.getStatusSummary(context);
-        audioHeadsetRows.add(new GboardPatchesSettingsContract.ToggleRow(
+        svGroupRows.add(new GboardPatchesSettingsContract.ToggleRow(
                 "Верификация голоса (только я)",
                 "Отсекает чужие голоса и ТВ по голосовому отпечатку sherpa-onnx. Статус: " + svStatus,
                 true,
@@ -3471,7 +3479,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                     GboardVoiceSelectorSettings.setSpeakerVerifyEnabled(context, value);
                     renderCurrentScreenSafely();
                 }));
-        audioHeadsetRows.add(new GboardPatchesSettingsContract.ActionRow(
+        svGroupRows.add(new GboardPatchesSettingsContract.ActionRow(
                 "Скачать модель отпечатка голоса (3D-Speaker)",
                 com.akshaykadam.pixelboard.extension.govorun.ReikoSpeakerVerifier.isModelReady(context)
                         ? "Модель уже загружена и готова к работе офлайн."
@@ -3499,7 +3507,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                                 }
                             });
                 }));
-        audioHeadsetRows.add(new GboardPatchesSettingsContract.ActionRow(
+        svGroupRows.add(new GboardPatchesSettingsContract.ActionRow(
                 "Записать образец моего голоса (4 с)",
                 "Можно добавить до 8 профилей под разные условия (обычно, тихо, в наушниках, с фоном).",
                 true,
@@ -3564,7 +3572,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                             dlg.show();
                         })));
         float curSvThresh = GboardVoiceSelectorSettings.getSpeakerVerifyThreshold(context);
-        audioHeadsetRows.add(new GboardPatchesSettingsContract.ActionRow(
+        svGroupRows.add(new GboardPatchesSettingsContract.ActionRow(
                 "Порог совпадения голоса: " + GboardVoiceSelectorSettings.describeSpeakerThreshold(curSvThresh),
                 "Ниже порога — речь отклоняется как чужая или фон.",
                 true,
@@ -3589,7 +3597,7 @@ public final class GboardPatchesSettingsActivity extends Activity
         String curAnimName = GboardVoiceSelectorSettings.CLOUD_ANIM_MIST.equals(curAnim) ? "Из тумана" : "Телесуфлёр";
         String curStyle = GboardVoiceSelectorSettings.getCloudStyle(context);
         String curStyleName = GboardVoiceSelectorSettings.describeCloudStyle(curStyle);
-        audioHeadsetRows.add(new GboardPatchesSettingsContract.ActionRow(
+        cloudGroupRows.add(new GboardPatchesSettingsContract.ActionRow(
                 "Вид и позиция облачка (живое превью)",
                 curStyleName + " • " + curAnimName + " • фиол. " + curViolet + "% • плотн. " + curOpacity + "% • шир. " + curWidthPct + "% • выс. " + curTopPct + "%",
                 true,
@@ -3684,9 +3692,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                             bg.setColor(active
                                     ? android.graphics.Color.parseColor("#6D4AE6")
                                     : android.graphics.Color.parseColor("#252836"));
-                            bg.setStroke(Math.round(1f * d), active
-                                    ? android.graphics.Color.parseColor("#B59CFF")
-                                    : android.graphics.Color.parseColor("#3B4055"));
+                            // Borderless tonal Material 3 pill (no hard contour outline)
                             styleBtns[bi].setBackground(bg);
                             styleBtns[bi].setTextColor(active
                                     ? android.graphics.Color.WHITE
@@ -3825,7 +3831,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                     });
                 }));
         int voiceDraftCount = com.akshaykadam.pixelboard.extension.govorun.ReikoVoiceDraftStore.getCount(context);
-        audioHeadsetRows.add(new GboardPatchesSettingsContract.ActionRow(
+        draftDiagRows.add(new GboardPatchesSettingsContract.ActionRow(
                 "Черновики голоса (" + voiceDraftCount + ")",
                 voiceDraftCount == 0
                         ? "Отдельный буфер для недовставленных диктовок — системный буфер обмена не засоряется."
@@ -3876,7 +3882,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                             .setNegativeButton("Закрыть", null)
                             .show();
                 }));
-        audioHeadsetRows.add(new GboardPatchesSettingsContract.ActionRow(
+        svGroupRows.add(new GboardPatchesSettingsContract.ActionRow(
                 "Сбросить все образцы голоса",
                 "Удалит сохранённые профили (модель останется на устройстве).",
                 true,
@@ -3889,20 +3895,135 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> aboutRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Версия сборки: (261223-0925-16) Рэйко",
+                "Версия сборки: (261223-0925-17) Рэйко",
                 "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
                 true,
-                () -> Toast.makeText(context, "Рэйко 261223-0925-16 • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+                () -> Toast.makeText(context, "Рэйко 261223-0925-17 • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
 
-        sections.add(new GboardPatchesSettingsContract.Section(
-                "🎙️ Голос — " + GboardSettingsText.get(context, R.string.gboard_patches_section_rambler_voice),
-                ramblerRows));
-        sections.add(new GboardPatchesSettingsContract.Section(
-                "🎙 Голос, звук и облачко (0925-16)",
-                audioHeadsetRows));
-        sections.add(new GboardPatchesSettingsContract.Section(
-                "ℹ️ О программе",
-                aboutRows));
+        // 0925-17: Clean thematic grouping + live 3-variant menu switcher (Табы / Хаб 2×2 / Аккордеон)
+        String curLayout = GboardVoiceSelectorSettings.getSettingsLayout(context);
+        String curTab = GboardVoiceSelectorSettings.getSettingsTab(context);
+        List<GboardPatchesSettingsContract.Row> modeRows = new ArrayList<GboardPatchesSettingsContract.Row>();
+        modeRows.add(new GboardPatchesSettingsContract.ActionRow(
+                "Вид меню (тест 3 вариантов): " + GboardVoiceSelectorSettings.describeSettingsLayout(curLayout),
+                "Переключение на лету: Табы • Хаб 2×2 • Аккордеон (чистые карточки без рамок)",
+                true,
+                () -> {
+                    final String[] labels = new String[] { "1 · Табы сверху", "2 · Хаб 2×2 (обзор)", "3 · Аккордеон (списком)" };
+                    final String[] keys = new String[] {
+                            GboardVoiceSelectorSettings.LAYOUT_TABS,
+                            GboardVoiceSelectorSettings.LAYOUT_HUB,
+                            GboardVoiceSelectorSettings.LAYOUT_ACCORDION
+                    };
+                    new android.app.AlertDialog.Builder(context)
+                            .setTitle("Выбор компоновки меню")
+                            .setItems(labels, (d0, idx0) -> {
+                                GboardVoiceSelectorSettings.setSettingsLayout(context, keys[idx0]);
+                                renderCurrentScreenSafely();
+                            })
+                            .setNegativeButton("Закрыть", null)
+                            .show();
+                }));
+        sections.add(new GboardPatchesSettingsContract.Section("🧩 Компоновка меню", modeRows));
+        if (GboardVoiceSelectorSettings.LAYOUT_TABS.equals(curLayout)) {
+            List<GboardPatchesSettingsContract.Row> tabBarRows = new ArrayList<GboardPatchesSettingsContract.Row>();
+            String tabLabel = "Голос";
+            if ("audio".equals(curTab)) tabLabel = "Звук";
+            else if ("sv".equals(curTab)) tabLabel = "Отпечаток";
+            else if ("cloud".equals(curTab)) tabLabel = "Облачко";
+            else if ("trackpad".equals(curTab)) tabLabel = "Трекпад";
+            else if ("system".equals(curTab)) tabLabel = "Система";
+            tabBarRows.add(new GboardPatchesSettingsContract.ActionRow(
+                    "Вкладка: " + tabLabel + " ▾",
+                    "Нажми для смены раздела: Голос • Звук • Отпечаток • Облачко • Трекпад • Система",
+                    true,
+                    () -> {
+                        final String[] tLabels = new String[] {
+                                "Голос и движок", "Звук и гарнитура", "Отпечаток голоса",
+                                "Облачко и стиль", "Трекпад и клавиши", "Черновики и система"
+                        };
+                        final String[] tKeys = new String[] { "voice", "audio", "sv", "cloud", "trackpad", "system" };
+                        new android.app.AlertDialog.Builder(context)
+                                .setTitle("Перейти к вкладке")
+                                .setItems(tLabels, (d1, idx1) -> {
+                                    GboardVoiceSelectorSettings.setSettingsTab(context, tKeys[idx1]);
+                                    renderCurrentScreenSafely();
+                                })
+                                .setNegativeButton("Отмена", null)
+                                .show();
+                    }));
+            sections.add(new GboardPatchesSettingsContract.Section("📑 Разделы", tabBarRows));
+            if ("voice".equals(curTab)) {
+                sections.add(new GboardPatchesSettingsContract.Section("Голос и движок", engineVoiceRows));
+                sections.add(new GboardPatchesSettingsContract.Section("Rambler (резерв)", ramblerRows));
+            } else if ("audio".equals(curTab)) {
+                sections.add(new GboardPatchesSettingsContract.Section("Звук и гарнитура", soundHeadsetRows));
+            } else if ("sv".equals(curTab)) {
+                sections.add(new GboardPatchesSettingsContract.Section("Отпечаток голоса", svGroupRows));
+            } else if ("cloud".equals(curTab)) {
+                sections.add(new GboardPatchesSettingsContract.Section("Облачко и стиль", cloudGroupRows));
+            } else if ("system".equals(curTab)) {
+                sections.add(new GboardPatchesSettingsContract.Section("Черновики и отладка", draftDiagRows));
+                sections.add(new GboardPatchesSettingsContract.Section("О программе", aboutRows));
+            }
+        } else if (GboardVoiceSelectorSettings.LAYOUT_HUB.equals(curLayout)) {
+            List<GboardPatchesSettingsContract.Row> hubRows = new ArrayList<GboardPatchesSettingsContract.Row>();
+            hubRows.add(new GboardPatchesSettingsContract.ActionRow(
+                    "Голос и движок (" + engineVoiceRows.size() + ")",
+                    "GigaAM-v4 • Шумодав и VAD • Сигнал",
+                    true, () -> { GboardVoiceSelectorSettings.setSettingsTab(context, "voice"); GboardVoiceSelectorSettings.setSettingsLayout(context, GboardVoiceSelectorSettings.LAYOUT_TABS); renderCurrentScreenSafely(); }));
+            hubRows.add(new GboardPatchesSettingsContract.ActionRow(
+                    "Звук и гарнитура (" + soundHeadsetRows.size() + ")",
+                    "Buds Pro 4 LE Audio • Фокус звука",
+                    true, () -> { GboardVoiceSelectorSettings.setSettingsTab(context, "audio"); GboardVoiceSelectorSettings.setSettingsLayout(context, GboardVoiceSelectorSettings.LAYOUT_TABS); renderCurrentScreenSafely(); }));
+            hubRows.add(new GboardPatchesSettingsContract.ActionRow(
+                    "Отпечаток голоса (" + svGroupRows.size() + ")",
+                    "Только я • 3D-Speaker • Порог совпадения",
+                    true, () -> { GboardVoiceSelectorSettings.setSettingsTab(context, "sv"); GboardVoiceSelectorSettings.setSettingsLayout(context, GboardVoiceSelectorSettings.LAYOUT_TABS); renderCurrentScreenSafely(); }));
+            hubRows.add(new GboardPatchesSettingsContract.ActionRow(
+                    "Облачко и стиль (" + cloudGroupRows.size() + ")",
+                    curStyleName + " • " + curAnimName + " • " + curViolet + "% / " + curOpacity + "%",
+                    true, () -> { GboardVoiceSelectorSettings.setSettingsTab(context, "cloud"); GboardVoiceSelectorSettings.setSettingsLayout(context, GboardVoiceSelectorSettings.LAYOUT_TABS); renderCurrentScreenSafely(); }));
+            hubRows.add(new GboardPatchesSettingsContract.ActionRow(
+                    "Черновики и отладка (" + draftDiagRows.size() + ")",
+                    "DE-буфер черновиков: " + voiceDraftCount + " • Тест CPU",
+                    true, () -> { GboardVoiceSelectorSettings.setSettingsTab(context, "system"); GboardVoiceSelectorSettings.setSettingsLayout(context, GboardVoiceSelectorSettings.LAYOUT_TABS); renderCurrentScreenSafely(); }));
+            sections.add(new GboardPatchesSettingsContract.Section("Хаб настроек", hubRows));
+            sections.add(new GboardPatchesSettingsContract.Section("О программе", aboutRows));
+        } else {
+            // Accordion layout: collapsible single-screen categories with status badges
+            String[][] accDefs = new String[][] {
+                    { "cloud", "Облачко и стиль", curStyleName + " • " + curAnimName },
+                    { "voice", "Голос и движок", "GigaAM-v4 • VAD" },
+                    { "audio", "Звук и гарнитура", "LE Audio • Авто" },
+                    { "sv", "Отпечаток голоса", "Только я" },
+                    { "system", "Черновики и отладка", "Черновики: " + voiceDraftCount }
+            };
+            List<List<GboardPatchesSettingsContract.Row>> accLists = new ArrayList<List<GboardPatchesSettingsContract.Row>>();
+            accLists.add(cloudGroupRows);
+            accLists.add(engineVoiceRows);
+            accLists.add(soundHeadsetRows);
+            accLists.add(svGroupRows);
+            accLists.add(draftDiagRows);
+            for (int ai = 0; ai < accDefs.length; ai++) {
+                final String ak = accDefs[ai][0];
+                boolean isOpen = ak.equals(curTab);
+                List<GboardPatchesSettingsContract.Row> block = new ArrayList<GboardPatchesSettingsContract.Row>();
+                block.add(new GboardPatchesSettingsContract.ActionRow(
+                        (isOpen ? "▾ " : "▸ ") + accDefs[ai][1],
+                        accDefs[ai][2] + (isOpen ? " — нажми, чтобы свернуть" : " — нажми, чтобы раскрыть"),
+                        true,
+                        () -> {
+                            GboardVoiceSelectorSettings.setSettingsTab(context, isOpen ? "none" : ak);
+                            renderCurrentScreenSafely();
+                        }));
+                if (isOpen) {
+                    block.addAll(accLists.get(ai));
+                }
+                sections.add(new GboardPatchesSettingsContract.Section(accDefs[ai][1], block));
+            }
+            sections.add(new GboardPatchesSettingsContract.Section("О программе", aboutRows));
+        }
         boolean govorunInstalled = GboardGovorunSettings.isGovorunInstalled(context);
         boolean govorunEnabled = GboardGovorunSettings.isEnabled(context);
         List<GboardPatchesSettingsContract.Row> govorunRows =
@@ -4114,12 +4235,16 @@ public final class GboardPatchesSettingsActivity extends Activity
                             .show();
                 }));
 
-        sections.add(new GboardPatchesSettingsContract.Section(
-                "Голос и Тихий трекпад",
-                govorunRows));
-        sections.add(new GboardPatchesSettingsContract.Section(
-                GboardSettingsText.get(context, R.string.gboard_patches_section_ui_keyboard),
-                uiRows));
+        if (!GboardVoiceSelectorSettings.LAYOUT_TABS.equals(curLayout) || "trackpad".equals(curTab)) {
+            sections.add(new GboardPatchesSettingsContract.Section(
+                    "Трекпад и Говорун",
+                    govorunRows));
+        }
+        if (!GboardVoiceSelectorSettings.LAYOUT_TABS.equals(curLayout) || "system".equals(curTab) || "trackpad".equals(curTab)) {
+            sections.add(new GboardPatchesSettingsContract.Section(
+                    GboardSettingsText.get(context, R.string.gboard_patches_section_ui_keyboard),
+                    uiRows));
+        }
 
         return new GboardPatchesSettingsContract.Screen(
                 GboardSettingsText.get(context, R.string.gboard_patches_activity_title),

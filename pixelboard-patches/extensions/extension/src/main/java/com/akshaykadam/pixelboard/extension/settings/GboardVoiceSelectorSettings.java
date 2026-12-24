@@ -15,7 +15,7 @@ import java.util.HashSet;
 import java.util.Set;
 
 /**
- * Reiko v2.0.0-alpha.1 hybrid voice & post-processing engine preference model (0925-16).
+ * Reiko v2.0.0-alpha.1 hybrid voice & post-processing engine preference model (0925-17).
  * Uses Device-Protected Storage file mirror (reiko_voice_engine.txt) + GboardPatchesSettings.preferences(context)
  * so InputMethodService (directBootAware DE context) and GboardPatchesSettingsActivity (CE context)
  * ALWAYS read/write the exact same engine even across process/cache boundaries.
@@ -29,7 +29,7 @@ public final class GboardVoiceSelectorSettings {
     public static final String PREF_VOICE_UI_MODE = "pref_reiko_voice_ui_mode";
     public static final String PREF_LIVE_PARTIAL_TEXT = "pref_reiko_live_partial_text";
 
-    // 0925-16 open test toggles & device tuning
+    // 0925-17 open test toggles & device tuning
     public static final String PREF_VAD_NS_ENABLED = "pref_reiko_vad_ns_enabled";
     public static final String PREF_HEADSET_LE_ENABLED = "pref_reiko_headset_le_enabled";
     public static final String PREF_AUDIO_FOCUS_MODE = "pref_reiko_audio_focus_mode";
@@ -47,6 +47,11 @@ public final class GboardVoiceSelectorSettings {
     public static final String CLOUD_STYLE_GLASS_PILL = "glass_pill";
     public static final String CLOUD_STYLE_FROSTED_BAR = "frosted_bar";
     public static final String CLOUD_STYLE_NEON_PILL = "neon_pill";
+    public static final String PREF_SETTINGS_LAYOUT = "pref_reiko_settings_layout";
+    public static final String LAYOUT_TABS = "tabs";
+    public static final String LAYOUT_HUB = "hub";
+    public static final String LAYOUT_ACCORDION = "accordion";
+    public static final String PREF_SETTINGS_TAB = "pref_reiko_settings_tab";
     public static final String PREF_SV_ENABLED = "pref_reiko_sv_enabled";
     public static final String PREF_SV_THRESHOLD = "pref_reiko_sv_threshold";
     public static final float SV_THRESHOLD_DEFAULT = 0.52f;
@@ -329,7 +334,7 @@ public final class GboardVoiceSelectorSettings {
         }
     }
 
-    // --- 0925-16 toggles & parameters ---
+    // --- 0925-17 toggles & parameters ---
 
     public static boolean isVadNsEnabled(Context context) {
         if (context == null) return true;
@@ -510,6 +515,44 @@ public final class GboardVoiceSelectorSettings {
         if (CLOUD_STYLE_FROSTED_BAR.equals(style)) return "Плашка";
         if (CLOUD_STYLE_NEON_PILL.equals(style)) return "Неон";
         return "Капсула";
+    }
+
+    public static String getSettingsLayout(Context context) {
+        if (context == null) return LAYOUT_TABS;
+        SharedPreferences p = prefs(context);
+        String v = p == null ? LAYOUT_TABS : p.getString(PREF_SETTINGS_LAYOUT, LAYOUT_TABS);
+        if (LAYOUT_HUB.equals(v)) return LAYOUT_HUB;
+        if (LAYOUT_ACCORDION.equals(v)) return LAYOUT_ACCORDION;
+        return LAYOUT_TABS;
+    }
+
+    public static void setSettingsLayout(Context context, String layout) {
+        if (context == null) return;
+        String safe = LAYOUT_TABS;
+        if (LAYOUT_HUB.equals(layout)) safe = LAYOUT_HUB;
+        else if (LAYOUT_ACCORDION.equals(layout)) safe = LAYOUT_ACCORDION;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putString(PREF_SETTINGS_LAYOUT, safe).commit();
+    }
+
+    public static String describeSettingsLayout(String layout) {
+        if (LAYOUT_HUB.equals(layout)) return "Хаб 2×2";
+        if (LAYOUT_ACCORDION.equals(layout)) return "Аккордеон";
+        return "Табы";
+    }
+
+    public static String getSettingsTab(Context context) {
+        if (context == null) return "voice";
+        SharedPreferences p = prefs(context);
+        String v = p == null ? "voice" : p.getString(PREF_SETTINGS_TAB, "voice");
+        return v == null || v.isEmpty() ? "voice" : v;
+    }
+
+    public static void setSettingsTab(Context context, String tab) {
+        if (context == null) return;
+        String safe = (tab == null || tab.isEmpty()) ? "voice" : tab;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putString(PREF_SETTINGS_TAB, safe).commit();
     }
 
     public static boolean isSpeakerVerifyEnabled(Context context) {
