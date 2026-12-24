@@ -15,7 +15,7 @@ import java.util.HashSet;
 import java.util.Set;
 
 /**
- * Reiko v2.0.0-alpha.1 hybrid voice & post-processing engine preference model (0925-9).
+ * Reiko v2.0.0-alpha.1 hybrid voice & post-processing engine preference model (0925-10).
  * Uses Device-Protected Storage file mirror (reiko_voice_engine.txt) + GboardPatchesSettings.preferences(context)
  * so InputMethodService (directBootAware DE context) and GboardPatchesSettingsActivity (CE context)
  * ALWAYS read/write the exact same engine even across process/cache boundaries.
@@ -29,7 +29,7 @@ public final class GboardVoiceSelectorSettings {
     public static final String PREF_VOICE_UI_MODE = "pref_reiko_voice_ui_mode";
     public static final String PREF_LIVE_PARTIAL_TEXT = "pref_reiko_live_partial_text";
 
-    // 0925-9 open test toggles & device tuning
+    // 0925-10 open test toggles & device tuning
     public static final String PREF_VAD_NS_ENABLED = "pref_reiko_vad_ns_enabled";
     public static final String PREF_HEADSET_LE_ENABLED = "pref_reiko_headset_le_enabled";
     public static final String PREF_AUDIO_FOCUS_MODE = "pref_reiko_audio_focus_mode";
@@ -37,6 +37,7 @@ public final class GboardVoiceSelectorSettings {
     public static final String PREF_GIGAAM_THREADS = "pref_reiko_gigaam_threads";
     public static final String PREF_CLOUD_SOFTNESS = "pref_reiko_cloud_softness";
 
+    public static final String AUDIO_FOCUS_AUTO = "auto";
     public static final String AUDIO_FOCUS_NONE = "none";
     public static final String AUDIO_FOCUS_DUCK = "duck";
     public static final String AUDIO_FOCUS_PAUSE = "pause";
@@ -314,7 +315,7 @@ public final class GboardVoiceSelectorSettings {
         }
     }
 
-    // --- 0925-9 toggles & parameters ---
+    // --- 0925-10 toggles & parameters ---
 
     public static boolean isVadNsEnabled(Context context) {
         if (context == null) return true;
@@ -341,7 +342,7 @@ public final class GboardVoiceSelectorSettings {
     }
 
     public static String getAudioFocusMode(Context context) {
-        if (context == null) return AUDIO_FOCUS_DUCK;
+        if (context == null) return AUDIO_FOCUS_AUTO;
         SharedPreferences p = prefs(context);
         String v = p == null ? AUDIO_FOCUS_DUCK : p.getString(PREF_AUDIO_FOCUS_MODE, AUDIO_FOCUS_DUCK);
         if (AUDIO_FOCUS_NONE.equals(v) || AUDIO_FOCUS_PAUSE.equals(v)) return v;

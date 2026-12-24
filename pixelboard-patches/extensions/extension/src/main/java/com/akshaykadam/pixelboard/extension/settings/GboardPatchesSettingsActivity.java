@@ -3357,7 +3357,7 @@ public final class GboardPatchesSettingsActivity extends Activity
         sections.add(new GboardPatchesSettingsContract.Section(
                 GboardSettingsText.get(context, R.string.gboard_patches_section_writing_tools),
                 writingToolsRows));
-        // 0925-9: Open test toggles & thematic cards
+        // 0925-10: Open test toggles & thematic cards
         List<GboardPatchesSettingsContract.Row> audioHeadsetRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         boolean vadNsOn = GboardVoiceSelectorSettings.isVadNsEnabled(context);
@@ -3383,12 +3383,13 @@ public final class GboardPatchesSettingsActivity extends Activity
         String curFocusMode = GboardVoiceSelectorSettings.getAudioFocusMode(context);
         audioHeadsetRows.add(new GboardPatchesSettingsContract.ActionRow(
                 "Поведение звука во время диктовки: " + GboardVoiceSelectorSettings.describeAudioFocusMode(curFocusMode),
-                "Управление AudioFocus при записи голоса (Не трогать / Приглушать / На паузу).",
+                "Авто: пауза при записи в телефон, приглушение в наушниках.",
                 true,
                 () -> showChoiceDialog(
                         "Аудиофокус при диктовке",
-                        new String[] { "Не трогать", "Приглушать", "На паузу" },
+                        new String[] { "Авто (умный режим)", "Не трогать", "Приглушать", "На паузу" },
                         new String[] {
+                                GboardVoiceSelectorSettings.AUDIO_FOCUS_AUTO,
                                 GboardVoiceSelectorSettings.AUDIO_FOCUS_NONE,
                                 GboardVoiceSelectorSettings.AUDIO_FOCUS_DUCK,
                                 GboardVoiceSelectorSettings.AUDIO_FOCUS_PAUSE
@@ -3461,16 +3462,16 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> aboutRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Версия сборки: (261223-0925-9) Рэйко",
+                "Версия сборки: (261223-0925-10) Рэйко",
                 "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
                 true,
-                () -> Toast.makeText(context, "Рэйко 261223-0925-9 • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+                () -> Toast.makeText(context, "Рэйко 261223-0925-10 • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
 
         sections.add(new GboardPatchesSettingsContract.Section(
                 "🎙️ Голос — " + GboardSettingsText.get(context, R.string.gboard_patches_section_rambler_voice),
                 ramblerRows));
         sections.add(new GboardPatchesSettingsContract.Section(
-                "🎧 Наушники и звук (0925-9)",
+                "🎙 Голос, звук и облачко (0925-10)",
                 audioHeadsetRows));
         sections.add(new GboardPatchesSettingsContract.Section(
                 "ℹ️ О программе",

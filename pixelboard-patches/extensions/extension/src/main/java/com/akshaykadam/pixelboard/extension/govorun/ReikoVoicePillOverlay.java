@@ -35,7 +35,7 @@ import android.widget.TextView;
 import com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings;
 
 /**
- * PixelBoard 1.4.2-voice-step4-eva14-0925-9 dictation overlay attached inside the IME Window decorView:
+ * PixelBoard 1.4.2-voice-step4-eva14-0925-10 dictation overlay attached inside the IME Window decorView:
  * - Zero extra permissions (no SYSTEM_ALERT_WINDOW).
  * - Borderless translucent purple RadialGradient cloud (dense violet core fading to 0% transparent edge; no blur).
  * - Smooth GPU breathing (~60 FPS frame step) with asymmetric EMA (attack=0.32, release=0.10, amp=+16%).
@@ -54,9 +54,9 @@ public final class ReikoVoicePillOverlay {
     private static final String TAG_PILL = "reiko_voice_pill_eva14";
     private static final long TICK_INTERVAL_MS = 16L; // ~60 FPS smooth GPU animation
 
-    private static final float EMA_ATTACK = 0.32f;
-    private static final float EMA_RELEASE = 0.10f;
-    private static final float BREATH_AMP = 0.16f;
+    private static final float EMA_ATTACK = 0.045f;
+    private static final float EMA_RELEASE = 0.025f;
+    private static final float BREATH_AMP = 0.08f;
 
     private static ViewGroup currentHost;
     private static FrameLayout currentRoot;
@@ -102,8 +102,8 @@ public final class ReikoVoicePillOverlay {
                     float idleBreath = 0.018f * (float) Math.sin(SystemClock.uptimeMillis() / 420.0);
                     float scale = 1.0f + idleBreath + smoothedEnergy * BREATH_AMP;
                     currentCloudBg.setScaleX(scale);
-                    currentCloudBg.setScaleY(scale * (1.0f + smoothedEnergy * 0.04f));
-                    currentCloudBg.setAlpha(Math.min(1.0f, 0.78f + smoothedEnergy * 0.22f));
+                    currentCloudBg.setScaleY(scale * (1.0f + smoothedEnergy * 0.025f));
+                    currentCloudBg.setAlpha(Math.min(1.0f, 0.92f + smoothedEnergy * 0.08f));
                     currentCloudBg.setDecoding(decodingMode);
                 }
             } else {
@@ -189,6 +189,8 @@ public final class ReikoVoicePillOverlay {
                         currentOrbLabel.setAlpha(0f);
                         currentOrbLabel.animate().alpha(1f).setDuration(140L).start();
                     }
+                    // Left fading edge ONLY in live marquee text mode
+                    currentOrbLabel.setHorizontalFadingEdgeEnabled(true);
                 }
                 currentOrbLabel.setText(formatLastWordBold(clean));
             }
@@ -376,10 +378,13 @@ public final class ReikoVoicePillOverlay {
         String uiMode = GboardVoiceSelectorSettings.getVoiceUiMode(ctx);
         boolean isToolbarMode = GboardVoiceSelectorSettings.UI_MODE_TOOLBAR.equals(uiMode);
         boolean isFieldMode = GboardVoiceSelectorSettings.UI_MODE_FIELD.equals(uiMode);
-        int pillHeightPx = Math.round((isToolbarMode ? 40f : 48f) * d);
-        int topMarginPx = computeAnchorTopInDecor(w, decor, pillHeightPx, d, isToolbarMode);
+        int contentHeightPx = Math.round((isFieldMode ? 34f : (isToolbarMode ? 36f : 46f)) * d);
+        int haloPadX = Math.round((isFieldMode ? 16f : (isToolbarMode ? 22f : 34f)) * d);
+        int haloPadY = Math.round((isFieldMode ? 10f : (isToolbarMode ? 12f : 20f)) * d);
+        int pillHeightPx = contentHeightPx + haloPadY * 2;
+        int topMarginPx = computeAnchorTopInDecor(w, decor, pillHeightPx, d, isToolbarMode, isFieldMode);
 
-        // Outer host so background RadialGradient scales on GPU independently of text/waveform
+        // Outer host so background elliptical RadialGradient fades cleanly to 0% before view bounds
         FrameLayout root = new FrameLayout(ctx);
         root.setTag(TAG_PILL);
         root.setClipChildren(false);
@@ -394,8 +399,8 @@ public final class ReikoVoicePillOverlay {
         LinearLayout content = new LinearLayout(ctx);
         content.setOrientation(LinearLayout.HORIZONTAL);
         content.setGravity(Gravity.CENTER);
-        content.setPadding(Math.round(18f * d), 0, Math.round(20f * d), 0);
-        content.setMinimumWidth(Math.round((isFieldMode ? 148f : (isToolbarMode ? 186f : 196f)) * d));
+        content.setPadding(haloPadX, haloPadY, haloPadX, haloPadY);
+        content.setMinimumWidth(Math.round((isFieldMode ? 68f : (isToolbarMode ? 168f : 192f)) * d));
         FrameLayout.LayoutParams contentLp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, pillHeightPx, Gravity.CENTER);
         root.addView(content, contentLp);
@@ -418,10 +423,11 @@ public final class ReikoVoicePillOverlay {
         label.setTypeface(Typeface.DEFAULT, Typeface.NORMAL);
         label.setSingleLine(true);
         label.setEllipsize(TextUtils.TruncateAt.START);
-        label.setHorizontalFadingEdgeEnabled(true);
+        // Keep static "Слушаю…" crisp (letter 'С' at 100% opacity); enable left fade only in live marquee
+        label.setHorizontalFadingEdgeEnabled(false);
         label.setFadingEdgeLength(Math.round(22f * d));
-        label.setMaxWidth(Math.round((isFieldMode ? 144f : (isToolbarMode ? 196f : 232f)) * d));
-        label.setVisibility(View.VISIBLE);
+        label.setMaxWidth(Math.round((isFieldMode ? 108f : (isToolbarMode ? 196f : 228f)) * d));
+        label.setVisibility(isFieldMode ? View.GONE : View.VISIBLE);
         content.addView(label);
 
         root.setOnClickListener(new View.OnClickListener() {
@@ -519,7 +525,7 @@ public final class ReikoVoicePillOverlay {
         final float d = ctx.getResources().getDisplayMetrics().density;
 
         int pillHeightPx = Math.round(42f * d);
-        int topMarginPx = computeAnchorTopInDecor(w, decor, pillHeightPx, d, false);
+        int topMarginPx = computeAnchorTopInDecor(w, decor, pillHeightPx, d, false, false);
 
         FrameLayout root = new FrameLayout(ctx);
         root.setTag(TAG_PILL);
@@ -617,33 +623,42 @@ public final class ReikoVoicePillOverlay {
         currentStopBtn = stopBtn;
     }
 
-    private static int computeAnchorTopInDecor(Window w, ViewGroup decor, int pillHeightPx, float d, boolean toolbarMode) {
+    private static int computeAnchorTopInDecor(Window w, ViewGroup decor, int pillHeightPx, float d, boolean toolbarMode, boolean fieldMode) {
         int decorH = decor.getHeight();
         int[] dLoc = new int[2];
         decor.getLocationInWindow(dLoc);
 
-        if (!toolbarMode) {
-            int topZone = Math.round(decorH * 0.135f);
-            int maxTop = Math.max(topZone, decorH - pillHeightPx - Math.round(16f * d));
-            return Math.min(topZone, maxTop);
+        if (toolbarMode) {
+            // Anchor INSIDE the top toolbar row of the keyboard instead of floating above Notes text
+            try {
+                View inputArea = w.findViewById(android.R.id.inputArea);
+                if (inputArea != null && inputArea.getHeight() > 0 && inputArea.getHeight() < decorH * 0.72f) {
+                    int[] aLoc = new int[2];
+                    inputArea.getLocationInWindow(aLoc);
+                    int insideTop = (aLoc[1] - dLoc[1]) - Math.round(4f * d);
+                    return Math.max(0, Math.min(insideTop, decorH - pillHeightPx));
+                }
+            } catch (Throwable ignored) {}
+            return Math.max(0, decorH - Math.round(310f * d) - pillHeightPx);
         }
 
-        int minTopSafe = Math.round(decorH * 0.135f);
-        try {
-            View inputArea = w.findViewById(android.R.id.inputArea);
-            if (inputArea != null && inputArea.getHeight() > 0 && inputArea.getHeight() < decorH * 0.72f) {
-                int[] aLoc = new int[2];
-                inputArea.getLocationInWindow(aLoc);
-                int topInDecor = (aLoc[1] - dLoc[1]) - pillHeightPx;
-                if (topInDecor >= minTopSafe && topInDecor < decorH - pillHeightPx) {
-                    return topInDecor;
+        if (fieldMode) {
+            // Compact non-blocking badge hovering right at keyboard top edge
+            try {
+                View inputArea = w.findViewById(android.R.id.inputArea);
+                if (inputArea != null && inputArea.getHeight() > 0) {
+                    int[] aLoc = new int[2];
+                    inputArea.getLocationInWindow(aLoc);
+                    int aboveKb = (aLoc[1] - dLoc[1]) - pillHeightPx + Math.round(8f * d);
+                    return Math.max(Math.round(decorH * 0.14f), Math.min(aboveKb, decorH - pillHeightPx));
                 }
-            }
-        } catch (Throwable ignored) {}
+            } catch (Throwable ignored) {}
+        }
 
-        float fallbackFromBottom = 332f;
-        int fallbackTop = decorH - Math.round(fallbackFromBottom * d) - pillHeightPx;
-        return Math.max(minTopSafe, Math.min(fallbackTop, decorH - pillHeightPx - Math.round(16f * d)));
+        // 'oval' mode: clean floating cloud high in top safe zone (~13.5% from top)
+        int topZone = Math.round(decorH * 0.135f);
+        int maxTop = Math.max(topZone, decorH - pillHeightPx - Math.round(16f * d));
+        return Math.min(topZone, maxTop);
     }
 
     /**
@@ -680,24 +695,50 @@ public final class ReikoVoicePillOverlay {
                 lastH = (int) h;
                 lastDecoding = decoding;
 
-                int core = decoding ? Color.parseColor("#E63B1D6E") : Color.parseColor("#E62A154D");
-                int mid = decoding ? Color.parseColor("#A87E22CE") : Color.parseColor("#B06D28D9");
+                // Approved 33615.mp4 densities: core ~89% (0xE3), field ~63% (0xA1), seamless 0% edge
+                // Pure violet in Listening/mini-cloud (0% aurora); subtle Gemini aurora ONLY in Decoding (85%)
+                int core = decoding ? Color.parseColor("#E33B1D6E") : Color.parseColor("#E32A154D");
+                int mid = decoding ? Color.parseColor("#A16D28D9") : Color.parseColor("#A15B21B6");
                 int fade = Color.parseColor("#004C1D95");
-                float midStop = 0.42f + (0.60f - softnessRatio) * 0.45f;
-                float r = Math.max(w * 0.54f, h * 0.72f);
+                float midStop = 0.30f + (0.60f - softnessRatio) * 0.55f;
+                float r = w * 0.50f;
 
                 paint.setShader(new RadialGradient(
-                        w * 0.5f, h * 0.5f, r,
+                        w * 0.5f, h * 0.5f, Math.max(1f, r),
                         new int[] { core, mid, fade },
-                        new float[] { 0.0f, midStop, 1.0f },
+                        new float[] { 0.0f, Math.max(0.18f, Math.min(0.75f, midStop)), 1.0f },
                         Shader.TileMode.CLAMP));
             }
+            // True elliptical gradient scaled STRICTLY within View bounds (zero clipped bar edges!)
+            float rx = w * 0.50f;
+            float ry = h * 0.50f;
+            float r = Math.max(1f, rx);
             canvas.save();
-            float scaleY = (h * 0.92f) / Math.max(1f, Math.max(w * 0.54f, h * 0.72f));
-            canvas.scale(1.0f, Math.max(0.45f, Math.min(1.0f, scaleY)), w * 0.5f, h * 0.5f);
-            float r = Math.max(w * 0.54f, h * 0.72f);
+            canvas.scale(1.0f, Math.max(0.08f, ry / r), w * 0.5f, h * 0.5f);
             canvas.drawCircle(w * 0.5f, h * 0.5f, r, paint);
             canvas.restore();
+            if (decoding) {
+                // Subtle Gemini aurora wisps strictly during "Распознаю…"
+                Paint aurora = new Paint(Paint.ANTI_ALIAS_FLAG);
+                float ar = Math.max(1f, rx * 0.72f);
+                aurora.setShader(new RadialGradient(
+                        w * 0.28f, h * 0.48f, ar,
+                        new int[] { Color.parseColor("#473B82F6"), Color.parseColor("#003B82F6") },
+                        new float[] { 0f, 1f }, Shader.TileMode.CLAMP));
+                canvas.save();
+                canvas.scale(1.0f, Math.max(0.08f, (ry * 0.85f) / ar), w * 0.28f, h * 0.48f);
+                canvas.drawCircle(w * 0.28f, h * 0.48f, ar, aurora);
+                canvas.restore();
+
+                aurora.setShader(new RadialGradient(
+                        w * 0.72f, h * 0.52f, ar,
+                        new int[] { Color.parseColor("#47EC4899"), Color.parseColor("#00EC4899") },
+                        new float[] { 0f, 1f }, Shader.TileMode.CLAMP));
+                canvas.save();
+                canvas.scale(1.0f, Math.max(0.08f, (ry * 0.85f) / ar), w * 0.72f, h * 0.52f);
+                canvas.drawCircle(w * 0.72f, h * 0.52f, ar, aurora);
+                canvas.restore();
+            }
         }
     }
 

@@ -276,30 +276,8 @@ public final class ReikoVoiceRouter {
             AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
             if (am == null) return;
 
-            // AudioFocus according to user preference
-            String focusMode = GboardVoiceSelectorSettings.getAudioFocusMode(ctx);
-            if (!GboardVoiceSelectorSettings.AUDIO_FOCUS_NONE.equals(focusMode) && Build.VERSION.SDK_INT >= 26) {
-                int gain = GboardVoiceSelectorSettings.AUDIO_FOCUS_PAUSE.equals(focusMode)
-                        ? AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
-                        : AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK;
-                AudioAttributes attrs = new AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ASSISTANT)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build();
-                AudioFocusRequest req = new AudioFocusRequest.Builder(gain)
-                        .setAudioAttributes(attrs)
-                        .setWillPauseWhenDucked(GboardVoiceSelectorSettings.AUDIO_FOCUS_PAUSE.equals(focusMode))
-                        .setAcceptsDelayedFocusGain(false)
-                        .build();
-                int res = am.requestAudioFocus(req);
-                if (res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
-                    activeFocusRequest = req;
-                }
-                ReikoVoiceLogger.logEvent(ctx, "AUDIO", "focus_req",
-                        new JSONObject().put("mode", focusMode).put("granted", res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED));
-            }
-
-            // Modern communication device selection for OnePlus Buds Pro 4 (LE Audio / LC3)
+            // Modern communication device selection FIRST so smart 'auto' AudioFocus knows headset vs phone mic
+            AudioDeviceInfo chosenHeadset = null;
             if (GboardVoiceSelectorSettings.isHeadsetLeEnabled(ctx) && Build.VERSION.SDK_INT >= 31) {
                 List<AudioDeviceInfo> devices = am.getAvailableCommunicationDevices();
                 AudioDeviceInfo ble = null;
@@ -317,13 +295,41 @@ public final class ReikoVoiceRouter {
                         }
                     }
                 }
-                AudioDeviceInfo chosen = ble != null ? ble : (wiredUsb != null ? wiredUsb : sco);
-                if (chosen != null) {
-                    boolean ok = am.setCommunicationDevice(chosen);
+                chosenHeadset = ble != null ? ble : (wiredUsb != null ? wiredUsb : sco);
+                if (chosenHeadset != null) {
+                    boolean ok = am.setCommunicationDevice(chosenHeadset);
                     activeCommDeviceSet = ok;
                     ReikoVoiceLogger.logEvent(ctx, "AUDIO", "comm_device_set",
-                            new JSONObject().put("type", chosen.getType()).put("ok", ok));
+                            new JSONObject().put("type", chosenHeadset.getType()).put("ok", ok));
                 }
+            }
+
+            // Smart AudioFocus: 'auto' => duck in headphones, pause on phone mic
+            String focusMode = GboardVoiceSelectorSettings.getAudioFocusMode(ctx);
+            if (!GboardVoiceSelectorSettings.AUDIO_FOCUS_NONE.equals(focusMode) && Build.VERSION.SDK_INT >= 26) {
+                boolean shouldPause = GboardVoiceSelectorSettings.AUDIO_FOCUS_PAUSE.equals(focusMode)
+                        || (GboardVoiceSelectorSettings.AUDIO_FOCUS_AUTO.equals(focusMode) && chosenHeadset == null);
+                int gain = shouldPause
+                        ? AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+                        : AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK;
+                AudioAttributes attrs = new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build();
+                AudioFocusRequest req = new AudioFocusRequest.Builder(gain)
+                        .setAudioAttributes(attrs)
+                        .setWillPauseWhenDucked(shouldPause)
+                        .setAcceptsDelayedFocusGain(false)
+                        .build();
+                int res = am.requestAudioFocus(req);
+                if (res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+                    activeFocusRequest = req;
+                }
+                ReikoVoiceLogger.logEvent(ctx, "AUDIO", "focus_req",
+                        new JSONObject().put("mode", focusMode)
+                                .put("headset", chosenHeadset != null)
+                                .put("pause", shouldPause)
+                                .put("granted", res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED));
             }
         } catch (Throwable t) {
             try { ReikoVoiceLogger.log(ctx, "AUDIO", "routing_err=" + t.getClass().getSimpleName()); } catch (Throwable ignored) {}
@@ -408,6 +414,8 @@ public final class ReikoVoiceRouter {
                 int speechFrames = 0;
                 boolean speechNotified = false;
                 try {
+                    // Prewarm GigaAM in parallel while recording so model_loaded never blocks after Stop!
+                    ReikoGigaAmEngine.prewarmAsync(appCtx);
                     acquireAudioRoutingAndFocus(appCtx);
                     int minBuf = AudioRecord.getMinBufferSize(
                             16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);

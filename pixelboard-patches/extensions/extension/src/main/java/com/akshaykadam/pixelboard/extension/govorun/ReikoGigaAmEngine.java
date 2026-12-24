@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * In-app offline GigaAM-v4 RNN-T INT8 inference engine backed by sherpa-onnx (v2.0.4+).
- * 0925-9:
+ * 0925-10:
  * - Strict process-wide singleton guard with pid + init_seq telemetry (diagnoses IME process restarts).
  * - Configurable CPU threads (4 vs 6) + built-in mic-free benchmark.
  * - Strict Noise Gate / VAD_DROP guard against phantom "Ohh." / cough / silence hallucinations.
