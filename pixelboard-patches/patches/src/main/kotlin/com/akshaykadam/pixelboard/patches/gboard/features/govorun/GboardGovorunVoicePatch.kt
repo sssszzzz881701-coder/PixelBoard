@@ -109,6 +109,7 @@ internal val gboardGovorunManifestPatch = resourcePatch(
             val manifest = doc.documentElement
             ensureManifestUsesPermission(doc, manifest, "android.permission.RECORD_AUDIO")
             ensureManifestUsesPermission(doc, manifest, "android.permission.POST_NOTIFICATIONS")
+            ensureManifestUsesPermission(doc, manifest, "android.permission.POST_PROMOTED_NOTIFICATIONS")
 
             val queries = manifest.childElements("queries").firstOrNull()
                 ?: doc.createElement("queries").also { created ->

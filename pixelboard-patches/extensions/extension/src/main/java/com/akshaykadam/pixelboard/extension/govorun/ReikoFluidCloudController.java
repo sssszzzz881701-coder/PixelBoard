@@ -80,14 +80,15 @@ public final class ReikoFluidCloudController {
             ensureChannel(appCtx);
             ensureReceiver(appCtx);
             startWallMs = System.currentTimeMillis();
+            boolean promotedAllowed = canPostPromoted(appCtx);
             boolean ok = postNotification(appCtx, false, false);
             active = ok;
-            ReikoVoiceLogger.log(appCtx, "FLUID", "show_listening posted=" + ok);
+            ReikoVoiceLogger.log(appCtx, "FLUID", "show_listening posted=" + ok + " promoted_allowed=" + promotedAllowed);
             MAIN.removeCallbacks(COLLAPSE_RUNNABLE);
             if (ok) {
                 MAIN.postDelayed(COLLAPSE_RUNNABLE, 5000L);
             }
-            return ok;
+            return ok && promotedAllowed;
         } catch (Throwable t) {
             active = false;
             ReikoVoiceLogger.log(appCtx, "FLUID", "show_err=" + t.getClass().getSimpleName());
@@ -139,6 +140,19 @@ public final class ReikoFluidCloudController {
                 }
             }
         });
+    }
+
+    private static boolean canPostPromoted(Context ctx) {
+        if (ctx == null || Build.VERSION.SDK_INT < 36) return false;
+        try {
+            NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return false;
+            Method m = NotificationManager.class.getMethod("canPostPromotedNotifications");
+            Object res = m.invoke(nm);
+            return Boolean.TRUE.equals(res);
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     private static void ensureChannel(Context ctx) {
