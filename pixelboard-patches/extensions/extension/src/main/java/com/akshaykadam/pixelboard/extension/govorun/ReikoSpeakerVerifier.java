@@ -346,20 +346,20 @@ public final class ReikoSpeakerVerifier {
      * Fails open (passed=true, skipped=true) if disabled, unready, or audio < ~0.7 s.
      */
     public static VerifyResult verifyPcm16WithThreshold(Context ctx, byte[] pcmBytes, int lengthBytes, float thresholdOverride) {
-        if (ctx == null || pcmBytes == null || lengthBytes < 3200) {
-            return new VerifyResult(true, 1f, thresholdOverride, "", 0L, true);
-        }
-        if (!GboardVoiceSelectorSettings.isSpeakerVerifyEnabled(ctx) || !isModelReady(ctx)) {
-            return new VerifyResult(true, 1f, thresholdOverride, "", 0L, true);
-        }
-        List<ProfileEntry> profiles = loadProfiles(ctx);
-        if (profiles.isEmpty()) {
-            return new VerifyResult(true, 1f, thresholdOverride, "", 0L, true);
+        if (!isReadyForVerify(ctx) || pcmBytes == null || lengthBytes < SAMPLE_RATE * 2 * 7 / 10) {
+            return new VerifyResult(true, true, 1.0f, thresholdOverride, "", 0L);
         }
         long t0 = SystemClock.uptimeMillis();
         try {
-            float[] emb = computeEmbedding(ctx, pcmBytes, lengthBytes);
-            float best = -1f;
+            float[] emb = extractEmbedding(ctx, pcmBytes, lengthBytes);
+            if (emb == null || emb.length == 0) {
+                return new VerifyResult(true, true, 1.0f, thresholdOverride, "", SystemClock.uptimeMillis() - t0);
+            }
+            List<ProfileEntry> profiles = loadProfiles(ctx);
+            if (profiles.isEmpty()) {
+                return new VerifyResult(true, true, 1.0f, thresholdOverride, "", SystemClock.uptimeMillis() - t0);
+            }
+            float best = -1.0f;
             String bestLabel = "";
             for (ProfileEntry p : profiles) {
                 float sc = cosine(emb, p.vec);
@@ -376,11 +376,15 @@ public final class ReikoSpeakerVerifier {
                                 .put("score", Math.round(best * 1000f) / 1000f)
                                 .put("threshold", Math.round(thresholdOverride * 1000f) / 1000f)
                                 .put("label", bestLabel)
+                                .put("profiles", profiles.size())
                                 .put("ms", ms));
             } catch (Throwable ignored) {}
-            return new VerifyResult(passed, best, thresholdOverride, bestLabel, ms, false);
+            return new VerifyResult(passed, false, best, thresholdOverride, bestLabel, ms);
         } catch (Throwable t) {
-            return new VerifyResult(true, 1f, thresholdOverride, "", SystemClock.uptimeMillis() - t0, true);
+            try {
+                ReikoVoiceLogger.log(ctx, "SV", "win_error: " + t.getClass().getSimpleName() + ": " + t.getMessage());
+            } catch (Throwable ignored) {}
+            return new VerifyResult(true, true, 1.0f, thresholdOverride, "", SystemClock.uptimeMillis() - t0);
         }
     }
 
