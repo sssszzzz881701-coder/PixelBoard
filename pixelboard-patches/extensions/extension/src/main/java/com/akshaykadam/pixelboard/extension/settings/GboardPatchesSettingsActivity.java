@@ -3275,6 +3275,18 @@ public final class GboardPatchesSettingsActivity extends Activity
                 : GboardVoiceSelectorSettings.UI_MODE_FIELD.equals(curUiMode)
                 ? "В поле ввода (компактный)"
                 : "Овал над клавиатурой (Material 3)";
+        boolean livePartialOn = GboardVoiceSelectorSettings.isLivePartialTextEnabled(context);
+        ramblerRows.add(new GboardPatchesSettingsContract.ToggleRow(
+                "Показывать текст во время записи",
+                "Вкл — слова появляются сразу по ходу речи (каждую ~1 сек, как в 1012). Выкл — только облачко, текст вставляется после остановки.",
+                true,
+                livePartialOn,
+                value -> {
+                    GboardVoiceSelectorSettings.setLivePartialTextEnabled(context, value);
+                    Toast.makeText(context, value ? "Живой текст: Вкл" : "Живой текст: Выкл", Toast.LENGTH_SHORT).show();
+                    renderCurrentScreenSafely();
+                }
+        ));
         ramblerRows.add(new GboardPatchesSettingsContract.ActionRow(
                 "Режим индикации голоса: " + curUiLabel,
                 "Лёгкий плоский Material 3 (переключается мгновенно, без перезагрузки).",
@@ -3345,9 +3357,124 @@ public final class GboardPatchesSettingsActivity extends Activity
         sections.add(new GboardPatchesSettingsContract.Section(
                 GboardSettingsText.get(context, R.string.gboard_patches_section_writing_tools),
                 writingToolsRows));
+        // 0925-9: Open test toggles & thematic cards
+        List<GboardPatchesSettingsContract.Row> audioHeadsetRows =
+                new ArrayList<GboardPatchesSettingsContract.Row>();
+        boolean vadNsOn = GboardVoiceSelectorSettings.isVadNsEnabled(context);
+        audioHeadsetRows.add(new GboardPatchesSettingsContract.ToggleRow(
+                "NoiseSuppressor и жёсткий Noise Gate (VAD)",
+                "Подавляет шум и отсекает пустые «Ohh.» / стуки при распознавании GigaAM-v4.",
+                true,
+                vadNsOn,
+                value -> {
+                    GboardVoiceSelectorSettings.setVadNsEnabled(context, value);
+                    renderCurrentScreenSafely();
+                }));
+        boolean headsetLeOn = GboardVoiceSelectorSettings.isHeadsetLeEnabled(context);
+        audioHeadsetRows.add(new GboardPatchesSettingsContract.ToggleRow(
+                "OnePlus Buds Pro 4 (LE Audio / гарнитура)",
+                "Предпочитает TYPE_BLE_HEADSET (LC3), затем USB/провод и Bluetooth SCO. Сброс гарантирован на всех выходах.",
+                true,
+                headsetLeOn,
+                value -> {
+                    GboardVoiceSelectorSettings.setHeadsetLeEnabled(context, value);
+                    renderCurrentScreenSafely();
+                }));
+        String curFocusMode = GboardVoiceSelectorSettings.getAudioFocusMode(context);
+        audioHeadsetRows.add(new GboardPatchesSettingsContract.ActionRow(
+                "Поведение звука во время диктовки: " + GboardVoiceSelectorSettings.describeAudioFocusMode(curFocusMode),
+                "Управление AudioFocus при записи голоса (Не трогать / Приглушать / На паузу).",
+                true,
+                () -> showChoiceDialog(
+                        "Аудиофокус при диктовке",
+                        new String[] { "Не трогать", "Приглушать", "На паузу" },
+                        new String[] {
+                                GboardVoiceSelectorSettings.AUDIO_FOCUS_NONE,
+                                GboardVoiceSelectorSettings.AUDIO_FOCUS_DUCK,
+                                GboardVoiceSelectorSettings.AUDIO_FOCUS_PAUSE
+                        },
+                        GboardVoiceSelectorSettings.getAudioFocusMode(context),
+                        null,
+                        null,
+                        selected -> {
+                            GboardVoiceSelectorSettings.setAudioFocusMode(context, selected);
+                            renderCurrentScreenSafely();
+                        })));
+        boolean beepOn = GboardVoiceSelectorSettings.isBeepEnabled(context);
+        audioHeadsetRows.add(new GboardPatchesSettingsContract.ToggleRow(
+                "Короткий сигнал старт / стоп",
+                "Ненавязчивый тон при начале и завершении диктовки (только в обычном режиме звука).",
+                true,
+                beepOn,
+                value -> {
+                    GboardVoiceSelectorSettings.setBeepEnabled(context, value);
+                    renderCurrentScreenSafely();
+                }));
+        int curSoftness = GboardVoiceSelectorSettings.getCloudSoftness(context);
+        audioHeadsetRows.add(new GboardPatchesSettingsContract.ActionRow(
+                "Мягкость краёв облачка: " + curSoftness + "%",
+                "Плавность градиента без рамки (30% компактное / 45% стандарт / 60% воздушное).",
+                true,
+                () -> showChoiceDialog(
+                        "Мягкость краёв облачка",
+                        new String[] { "30% (компактное)", "45% (стандарт)", "60% (воздушное)" },
+                        new String[] { "30", "45", "60" },
+                        String.valueOf(GboardVoiceSelectorSettings.getCloudSoftness(context)),
+                        null,
+                        null,
+                        selected -> {
+                            try {
+                                GboardVoiceSelectorSettings.setCloudSoftness(context, Integer.parseInt(selected));
+                            } catch (Throwable ignored) {}
+                            renderCurrentScreenSafely();
+                        })));
+        int curThreads = GboardVoiceSelectorSettings.getGigaAmThreads(context);
+        audioHeadsetRows.add(new GboardPatchesSettingsContract.ActionRow(
+                "Проверить устройство (CPU 4 vs 6) — сейчас " + curThreads,
+                "Локальный бенчмарк GigaAM-v4 без микрофона: сравнивает 4 и 6 потоков и сохраняет более быстрый.",
+                true,
+                () -> {
+                    Toast.makeText(context, "Запускаю тест CPU (4 vs 6 потоков)…", Toast.LENGTH_SHORT).show();
+                    new Thread(() -> {
+                        final String report = com.akshaykadam.pixelboard.extension.govorun.ReikoGigaAmEngine.runCpuBenchmark(context);
+                        runOnUiThread(() -> {
+                            new AlertDialog.Builder(context)
+                                    .setTitle("Результат проверки устройства")
+                                    .setMessage(report)
+                                    .setPositiveButton("Скопировать", (d, w) -> {
+                                        try {
+                                            android.content.ClipboardManager cm = (android.content.ClipboardManager)
+                                                    context.getSystemService(Context.CLIPBOARD_SERVICE);
+                                            if (cm != null) {
+                                                cm.setPrimaryClip(ClipData.newPlainText("Reiko Benchmark", report));
+                                            }
+                                            Toast.makeText(context, "Отчёт скопирован", Toast.LENGTH_SHORT).show();
+                                        } catch (Throwable ignored) {}
+                                    })
+                                    .setNegativeButton("Закрыть", null)
+                                    .show();
+                            renderCurrentScreenSafely();
+                        });
+                    }, "ReikoBench").start();
+                }));
+
+        List<GboardPatchesSettingsContract.Row> aboutRows =
+                new ArrayList<GboardPatchesSettingsContract.Row>();
+        aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
+                "Версия сборки: (261223-0925-9) Рэйко",
+                "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
+                true,
+                () -> Toast.makeText(context, "Рэйко 261223-0925-9 • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+
         sections.add(new GboardPatchesSettingsContract.Section(
-                GboardSettingsText.get(context, R.string.gboard_patches_section_rambler_voice),
+                "🎙️ Голос — " + GboardSettingsText.get(context, R.string.gboard_patches_section_rambler_voice),
                 ramblerRows));
+        sections.add(new GboardPatchesSettingsContract.Section(
+                "🎧 Наушники и звук (0925-9)",
+                audioHeadsetRows));
+        sections.add(new GboardPatchesSettingsContract.Section(
+                "ℹ️ О программе",
+                aboutRows));
         boolean govorunInstalled = GboardGovorunSettings.isGovorunInstalled(context);
         boolean govorunEnabled = GboardGovorunSettings.isEnabled(context);
         List<GboardPatchesSettingsContract.Row> govorunRows =

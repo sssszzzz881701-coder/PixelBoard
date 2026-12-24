@@ -607,6 +607,13 @@ public final class GboardTrackpadRuntime {
                     anchorX = event.getX();
                     anchorY = event.getY();
                     downTimeMs = SystemClock.uptimeMillis();
+                    try {
+                        ReikoVoiceLogger.logEvent(ime, "TRACKPAD", "TRACKPAD_SCALE_START",
+                                new JSONObject()
+                                        .put("x", Math.round(anchorX))
+                                        .put("y", Math.round(anchorY))
+                                        .put("scale", Math.round(scale * 100.0) / 100.0));
+                    } catch (Throwable ignored) {}
                 } else {
                     trackingSpace = false;
                     scalingActive = false;

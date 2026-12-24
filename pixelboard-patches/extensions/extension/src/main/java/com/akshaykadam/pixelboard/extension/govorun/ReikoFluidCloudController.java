@@ -12,7 +12,9 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.RadialGradient;
 import android.graphics.RectF;
+import android.graphics.Shader;
 import android.graphics.drawable.Icon;
 import android.os.Build;
 import android.os.Bundle;
@@ -23,22 +25,20 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 
 /**
- * ColorOS 17 Fluid Cloud / Android 16-17 Live Updates controller for Reiko voice recording.
- * - Uses Notification.Builder with android.requestPromotedOngoing=true (same proven pattern as StarForge Air).
- * - First ~5 seconds: expanded card with title, Chronometer timer, Stop & Cancel actions.
- * - After ~5 seconds: calm single update into compact ongoing capsule (no 900ms spam that flickers on ColorOS 17).
- * - Vivid purple-violet palette (#A855F7 / #C084FC / #9333EA).
+ * ColorOS 17 Fluid Cloud / Android 16-17 Live Updates controller for Reiko voice recording (0925-9).
+ * - Vivid purple-violet glowing badge & promoted ongoing chip.
+ * - Starts directly in compact non-intrusive mode so an expanded card does not pop over screen recording.
  */
 public final class ReikoFluidCloudController {
-    private static final String CHANNEL_ID = "reiko_voice_fluid_v1";
+    private static final String CHANNEL_ID = "reiko_voice_fluid_silent_v3";
     private static final int NOTIF_ID = 4925;
 
     private static final String ACTION_STOP = "com.rpixlboard.keyboard.action.FLUID_VOICE_STOP";
     private static final String ACTION_CANCEL = "com.rpixlboard.keyboard.action.FLUID_VOICE_CANCEL";
 
     private static final int COLOR_ACCENT = Color.parseColor("#A855F7");
+    private static final int COLOR_GLOW = Color.parseColor("#7C3AED");
     private static final int COLOR_STOP_BG = Color.parseColor("#9333EA");
-    private static final int COLOR_BARS_LIGHT = Color.parseColor("#C084FC");
     private static final int COLOR_DECODING = Color.parseColor("#E879F9");
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
@@ -64,14 +64,6 @@ public final class ReikoFluidCloudController {
         }
     };
 
-    private static final Runnable COLLAPSE_RUNNABLE = new Runnable() {
-        @Override
-        public void run() {
-            if (!active || registeredCtx == null) return;
-            postNotification(registeredCtx, false, true);
-        }
-    };
-
     private ReikoFluidCloudController() {}
 
     public static boolean showListeningSync(Context ctx) {
@@ -82,14 +74,11 @@ public final class ReikoFluidCloudController {
             ensureReceiver(appCtx);
             startWallMs = System.currentTimeMillis();
             boolean promotedAllowed = canPostPromoted(appCtx);
-            boolean ok = postNotification(appCtx, false, false);
+            // 0925-9: keep compactPhase=true so no expanded card jumps over active recording UI
+            boolean ok = postNotification(appCtx, false, true);
             active = ok;
             decodingActive = false;
-            ReikoVoiceLogger.log(appCtx, "FLUID", "show_listening posted=" + ok + " promoted_allowed=" + promotedAllowed);
-            MAIN.removeCallbacks(COLLAPSE_RUNNABLE);
-            if (ok) {
-                MAIN.postDelayed(COLLAPSE_RUNNABLE, 5000L);
-            }
+            ReikoVoiceLogger.log(appCtx, "FLUID", "show_listening posted=" + ok + " promoted_allowed=" + promotedAllowed + " compact=true");
             return ok && promotedAllowed;
         } catch (Throwable t) {
             active = false;
@@ -118,7 +107,6 @@ public final class ReikoFluidCloudController {
                 if (!active || decodingActive) return;
                 decodingActive = true;
                 try {
-                    MAIN.removeCallbacks(COLLAPSE_RUNNABLE);
                     postNotification(appCtx, true, true);
                     ReikoVoiceLogger.log(appCtx, "FLUID", "show_decoding");
                 } catch (Throwable t) {
@@ -135,7 +123,6 @@ public final class ReikoFluidCloudController {
             public void run() {
                 active = false;
                 decodingActive = false;
-                MAIN.removeCallbacks(COLLAPSE_RUNNABLE);
                 if (target != null) {
                     try {
                         NotificationManager nm = (NotificationManager) target.getSystemService(Context.NOTIFICATION_SERVICE);
@@ -168,9 +155,9 @@ public final class ReikoFluidCloudController {
         NotificationChannel ch = new NotificationChannel(
                 CHANNEL_ID,
                 "Голосовой ввод Рэйко (Fluid Cloud)",
-                NotificationManager.IMPORTANCE_HIGH
+                NotificationManager.IMPORTANCE_DEFAULT
         );
-        ch.setDescription("Живой статус диктовки во Fluid Cloud");
+        ch.setDescription("Живой фиолетовый индикатор диктовки во Fluid Cloud");
         ch.setShowBadge(false);
         ch.setSound(null, null);
         ch.enableVibration(false);
@@ -212,7 +199,7 @@ public final class ReikoFluidCloudController {
         PendingIntent stopPi = PendingIntent.getBroadcast(ctx, 11, stopIntent, flags);
         PendingIntent cancelPi = PendingIntent.getBroadcast(ctx, 12, cancelIntent, flags);
 
-        Icon smallIcon = buildPurpleWaveIcon(decoding, !compactPhase);
+        Icon smallIcon = buildPurpleWaveIcon(decoding);
         Icon largeIcon = buildPurpleBadgeIcon(decoding);
 
         Notification.Builder b;
@@ -223,24 +210,22 @@ public final class ReikoFluidCloudController {
         }
 
         String title = decoding ? "Распознаю речь…" : "Рэйко слушает";
-        String text = decoding
-                ? "Перевожу речь в текст…"
-                : "Запись с клавиатуры";
+        String text = decoding ? "Перевожу речь в текст…" : "Запись с клавиатуры";
         String chipText = decoding ? "Распозн." : "Запись";
 
         b.setSmallIcon(smallIcon)
                 .setLargeIcon(largeIcon)
-                .setColor(COLOR_ACCENT)
+                .setColor(decoding ? COLOR_DECODING : COLOR_ACCENT)
                 .setContentTitle(title)
                 .setContentText(text)
                 .setOngoing(true)
-                .setOnlyAlertOnce(compactPhase || decoding)
+                .setOnlyAlertOnce(true)
                 .setShowWhen(true)
                 .setWhen(startWallMs > 0L ? startWallMs : System.currentTimeMillis())
                 .setUsesChronometer(!decoding)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setCategory(Notification.CATEGORY_PROGRESS)
-                .setPriority(Notification.PRIORITY_MAX);
+                .setPriority(Notification.PRIORITY_HIGH);
 
         if (Build.VERSION.SDK_INT >= 26) {
             b.setColorized(false);
@@ -268,7 +253,6 @@ public final class ReikoFluidCloudController {
             b.addAction(cancelAct);
         }
 
-        // Optional ProgressStyle for Android 16/17 promoted Live Update rendering on ColorOS 17
         if (!compactPhase && Build.VERSION.SDK_INT >= 35) {
             try {
                 Class<?> styleCls = Class.forName("android.app.Notification$ProgressStyle");
@@ -291,7 +275,7 @@ public final class ReikoFluidCloudController {
         return true;
     }
 
-    private static Icon buildPurpleWaveIcon(boolean decoding, boolean tall) {
+    private static Icon buildPurpleWaveIcon(boolean decoding) {
         int s = 64;
         Bitmap bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(bmp);
@@ -299,16 +283,13 @@ public final class ReikoFluidCloudController {
         p.setColor(Color.WHITE);
         p.setStyle(Paint.Style.FILL);
         float cx = s / 2f;
-        // Mic capsule
         RectF cap = new RectF(cx - s * 0.16f, s * 0.12f, cx + s * 0.16f, s * 0.56f);
         c.drawRoundRect(cap, s * 0.16f, s * 0.16f, p);
-        // Mic cradle arc
         p.setStyle(Paint.Style.STROKE);
         p.setStrokeWidth(s * 0.085f);
         p.setStrokeCap(Paint.Cap.ROUND);
         RectF arc = new RectF(cx - s * 0.27f, s * 0.26f, cx + s * 0.27f, s * 0.68f);
         c.drawArc(arc, 0f, 180f, false, p);
-        // Stem + base
         c.drawLine(cx, s * 0.68f, cx, s * 0.85f, p);
         c.drawLine(cx - s * 0.18f, s * 0.85f, cx + s * 0.18f, s * 0.85f, p);
         return Icon.createWithBitmap(bmp);
@@ -318,24 +299,39 @@ public final class ReikoFluidCloudController {
         int s = 96;
         Bitmap bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(bmp);
+        // Subtle radial glow halo for Fluid Cloud capsule
+        Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
+        glow.setShader(new RadialGradient(
+                s / 2f, s / 2f, s * 0.49f,
+                decoding ? Color.parseColor("#88E879F9") : Color.parseColor("#88A855F7"),
+                Color.TRANSPARENT,
+                Shader.TileMode.CLAMP));
+        c.drawCircle(s / 2f, s / 2f, s * 0.49f, glow);
+
         Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG);
         bg.setColor(decoding ? COLOR_DECODING : COLOR_STOP_BG);
         bg.setStyle(Paint.Style.FILL);
-        c.drawCircle(s / 2f, s / 2f, s * 0.47f, bg);
+        c.drawCircle(s / 2f, s / 2f, s * 0.40f, bg);
+
+        Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
+        ring.setColor(COLOR_GLOW);
+        ring.setStyle(Paint.Style.STROKE);
+        ring.setStrokeWidth(s * 0.03f);
+        c.drawCircle(s / 2f, s / 2f, s * 0.40f, ring);
 
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         p.setColor(Color.WHITE);
         p.setStyle(Paint.Style.FILL);
         float cx = s / 2f;
-        RectF cap = new RectF(cx - s * 0.11f, s * 0.22f, cx + s * 0.11f, s * 0.54f);
-        c.drawRoundRect(cap, s * 0.11f, s * 0.11f, p);
+        RectF cap = new RectF(cx - s * 0.10f, s * 0.24f, cx + s * 0.10f, s * 0.52f);
+        c.drawRoundRect(cap, s * 0.10f, s * 0.10f, p);
         p.setStyle(Paint.Style.STROKE);
-        p.setStrokeWidth(s * 0.06f);
+        p.setStrokeWidth(s * 0.055f);
         p.setStrokeCap(Paint.Cap.ROUND);
-        RectF arc = new RectF(cx - s * 0.19f, s * 0.34f, cx + s * 0.19f, s * 0.64f);
+        RectF arc = new RectF(cx - s * 0.17f, s * 0.35f, cx + s * 0.17f, s * 0.62f);
         c.drawArc(arc, 0f, 180f, false, p);
-        c.drawLine(cx, s * 0.64f, cx, s * 0.76f, p);
-        c.drawLine(cx - s * 0.12f, s * 0.76f, cx + s * 0.12f, s * 0.76f, p);
+        c.drawLine(cx, s * 0.62f, cx, s * 0.73f, p);
+        c.drawLine(cx - s * 0.11f, s * 0.73f, cx + s * 0.11f, s * 0.73f, p);
         return Icon.createWithBitmap(bmp);
     }
 }

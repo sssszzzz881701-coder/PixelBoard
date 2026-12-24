@@ -27,6 +27,7 @@ public final class ReikoUiTelemetry {
     private static final long SLOW_TOUCH_MS = 25L;
 
     private static volatile long lastDownUpTimeMs = 0L;
+    private static volatile long lastClipTapMs = 0L;
     private static volatile String lastDownTarget = "unknown";
     private static volatile int lastDownX = 0;
     private static volatile int lastDownY = 0;
@@ -57,6 +58,9 @@ public final class ReikoUiTelemetry {
         String target = describeHitView(decor, event.getX(), event.getY());
         lastDownTarget = target;
         ReikoVoiceLogger.incUiTap();
+        if (target != null && target.toLowerCase().contains("clipboard")) {
+            recordClipTap(ctx);
+        }
         try {
             JSONObject d = new JSONObject()
                     .put("target", target)
@@ -79,6 +83,9 @@ public final class ReikoUiTelemetry {
             ReikoVoiceLogger.logEvent(ctx, "UI_TAP", cancelled ? "cancel" : "up", d);
         } catch (Throwable ignored) {}
 
+        if (target != null && target.toLowerCase().contains("clipboard")) {
+            recordClipOpen(ctx);
+        }
         // Arm main-thread freeze watchdog after button release (catches clipboard / panel opening freezes!)
         armWatchdog(ctx.getApplicationContext(), target);
     }
@@ -215,5 +222,38 @@ public final class ReikoUiTelemetry {
             }
         }
         return v;
+    }
+
+    private static void recordClipTap(Context ctx) {
+        lastClipTapMs = SystemClock.uptimeMillis();
+        try {
+            String clipKind = detectClipKind(ctx);
+            ReikoVoiceLogger.logEvent(ctx, "CLIP", "CLIP_TAP",
+                    new JSONObject().put("clip_kind", clipKind));
+        } catch (Throwable ignored) {}
+    }
+
+    private static void recordClipOpen(Context ctx) {
+        long dt = lastClipTapMs > 0L ? Math.max(0L, SystemClock.uptimeMillis() - lastClipTapMs) : -1L;
+        try {
+            String clipKind = detectClipKind(ctx);
+            ReikoVoiceLogger.logEvent(ctx, "CLIP", "CLIP_OPEN",
+                    new JSONObject().put("dt_ms", dt).put("clip_kind", clipKind));
+        } catch (Throwable ignored) {}
+    }
+
+    private static String detectClipKind(Context ctx) {
+        try {
+            android.content.ClipboardManager cm = (android.content.ClipboardManager)
+                    ctx.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm == null || !cm.hasPrimaryClip()) return "empty";
+            android.content.ClipDescription desc = cm.getPrimaryClipDescription();
+            if (desc == null) return "empty";
+            if (desc.hasMimeType("image/*")) return "image";
+            if (desc.hasMimeType("text/plain") || desc.hasMimeType("text/html")) return "text";
+            return "other";
+        } catch (Throwable t) {
+            return "unknown";
+        }
     }
 }

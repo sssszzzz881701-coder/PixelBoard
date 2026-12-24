@@ -15,7 +15,7 @@ import java.util.HashSet;
 import java.util.Set;
 
 /**
- * Reiko v2.0.0-alpha.1 hybrid voice & post-processing engine preference model (step4-eva4).
+ * Reiko v2.0.0-alpha.1 hybrid voice & post-processing engine preference model (0925-9).
  * Uses Device-Protected Storage file mirror (reiko_voice_engine.txt) + GboardPatchesSettings.preferences(context)
  * so InputMethodService (directBootAware DE context) and GboardPatchesSettingsActivity (CE context)
  * ALWAYS read/write the exact same engine even across process/cache boundaries.
@@ -27,6 +27,20 @@ public final class GboardVoiceSelectorSettings {
     public static final String PREF_ENABLED_ENGINES = "pref_reiko_enabled_engines";
     public static final String PREF_POSTPROC_MODE = "pref_reiko_postproc_mode";
     public static final String PREF_VOICE_UI_MODE = "pref_reiko_voice_ui_mode";
+    public static final String PREF_LIVE_PARTIAL_TEXT = "pref_reiko_live_partial_text";
+
+    // 0925-9 open test toggles & device tuning
+    public static final String PREF_VAD_NS_ENABLED = "pref_reiko_vad_ns_enabled";
+    public static final String PREF_HEADSET_LE_ENABLED = "pref_reiko_headset_le_enabled";
+    public static final String PREF_AUDIO_FOCUS_MODE = "pref_reiko_audio_focus_mode";
+    public static final String PREF_BEEP_ENABLED = "pref_reiko_beep_enabled";
+    public static final String PREF_GIGAAM_THREADS = "pref_reiko_gigaam_threads";
+    public static final String PREF_CLOUD_SOFTNESS = "pref_reiko_cloud_softness";
+
+    public static final String AUDIO_FOCUS_NONE = "none";
+    public static final String AUDIO_FOCUS_DUCK = "duck";
+    public static final String AUDIO_FOCUS_PAUSE = "pause";
+
     public static final String LEGACY_PREF_GOVORUN = "pref_govorun_voice_enabled";
     private static final String ENGINE_MIRROR_FILE = "reiko_voice_engine.txt";
 
@@ -136,10 +150,6 @@ public final class GboardVoiceSelectorSettings {
         }
     }
 
-    /**
-     * Ensures any legacy CE preference or GboardGovorunSettings flag is mirrored into
-     * Device-Protected Storage so the IME process immediately sees the same engine.
-     */
     public static void ensureSyncedToDeviceStorage(Context context) {
         if (context == null) return;
         String mirror = readMirrorEngine(context);
@@ -153,13 +163,11 @@ public final class GboardVoiceSelectorSettings {
     public static String getActiveEngine(Context context) {
         if (context == null) return ENGINE_RAMBLER;
 
-        // 1. Primary: DE file mirror (immune to SharedPreferences cross-process & CE/DE drift)
         String mirror = readMirrorEngine(context);
         if (isValidEngine(mirror)) {
             return mirror;
         }
 
-        // 2. SharedPreferences via GboardPatchesSettings (DE)
         SharedPreferences p = prefs(context);
         if (p != null) {
             if (p.contains(PREF_VOICE_ENGINE)) {
@@ -176,7 +184,6 @@ public final class GboardVoiceSelectorSettings {
             }
         }
 
-        // 3. Legacy CE pixelboard_prefs migration (from step4-eva2)
         try {
             SharedPreferences legacyCe = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
             if (legacyCe != null && legacyCe.contains(PREF_VOICE_ENGINE)) {
@@ -189,7 +196,6 @@ public final class GboardVoiceSelectorSettings {
         } catch (Throwable ignored) {
         }
 
-        // 4. Fallback to GboardGovorunSettings flag
         try {
             if (GboardGovorunSettings.isEnabled(context)) {
                 setActiveEngine(context, ENGINE_GOVORUN);
@@ -276,6 +282,20 @@ public final class GboardVoiceSelectorSettings {
         return UI_MODE_OVAL;
     }
 
+    public static boolean isLivePartialTextEnabled(Context context) {
+        if (context == null) return true;
+        SharedPreferences p = prefs(context);
+        return p == null || p.getBoolean(PREF_LIVE_PARTIAL_TEXT, true);
+    }
+
+    public static void setLivePartialTextEnabled(Context context, boolean enabled) {
+        if (context == null) return;
+        SharedPreferences p = prefs(context);
+        if (p != null) {
+            p.edit().putBoolean(PREF_LIVE_PARTIAL_TEXT, enabled).commit();
+        }
+    }
+
     public static void setVoiceUiMode(Context context, String mode) {
         if (context == null) return;
         String safe = (UI_MODE_TOOLBAR.equals(mode) || UI_MODE_FIELD.equals(mode)) ? mode : UI_MODE_OVAL;
@@ -292,5 +312,92 @@ public final class GboardVoiceSelectorSettings {
         if (p != null) {
             p.edit().putString(PREF_POSTPROC_MODE, safe).commit();
         }
+    }
+
+    // --- 0925-9 toggles & parameters ---
+
+    public static boolean isVadNsEnabled(Context context) {
+        if (context == null) return true;
+        SharedPreferences p = prefs(context);
+        return p == null || p.getBoolean(PREF_VAD_NS_ENABLED, true);
+    }
+
+    public static void setVadNsEnabled(Context context, boolean enabled) {
+        if (context == null) return;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putBoolean(PREF_VAD_NS_ENABLED, enabled).commit();
+    }
+
+    public static boolean isHeadsetLeEnabled(Context context) {
+        if (context == null) return true;
+        SharedPreferences p = prefs(context);
+        return p == null || p.getBoolean(PREF_HEADSET_LE_ENABLED, true);
+    }
+
+    public static void setHeadsetLeEnabled(Context context, boolean enabled) {
+        if (context == null) return;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putBoolean(PREF_HEADSET_LE_ENABLED, enabled).commit();
+    }
+
+    public static String getAudioFocusMode(Context context) {
+        if (context == null) return AUDIO_FOCUS_DUCK;
+        SharedPreferences p = prefs(context);
+        String v = p == null ? AUDIO_FOCUS_DUCK : p.getString(PREF_AUDIO_FOCUS_MODE, AUDIO_FOCUS_DUCK);
+        if (AUDIO_FOCUS_NONE.equals(v) || AUDIO_FOCUS_PAUSE.equals(v)) return v;
+        return AUDIO_FOCUS_DUCK;
+    }
+
+    public static void setAudioFocusMode(Context context, String mode) {
+        if (context == null) return;
+        String safe = (AUDIO_FOCUS_NONE.equals(mode) || AUDIO_FOCUS_PAUSE.equals(mode)) ? mode : AUDIO_FOCUS_DUCK;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putString(PREF_AUDIO_FOCUS_MODE, safe).commit();
+    }
+
+    public static String describeAudioFocusMode(String mode) {
+        if (AUDIO_FOCUS_NONE.equals(mode)) return "Не трогать";
+        if (AUDIO_FOCUS_PAUSE.equals(mode)) return "На паузу";
+        return "Приглушать";
+    }
+
+    public static boolean isBeepEnabled(Context context) {
+        if (context == null) return true;
+        SharedPreferences p = prefs(context);
+        return p == null || p.getBoolean(PREF_BEEP_ENABLED, true);
+    }
+
+    public static void setBeepEnabled(Context context, boolean enabled) {
+        if (context == null) return;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putBoolean(PREF_BEEP_ENABLED, enabled).commit();
+    }
+
+    public static int getGigaAmThreads(Context context) {
+        if (context == null) return 4;
+        SharedPreferences p = prefs(context);
+        int t = p == null ? 4 : p.getInt(PREF_GIGAAM_THREADS, 4);
+        return (t == 6) ? 6 : 4;
+    }
+
+    public static void setGigaAmThreads(Context context, int threads) {
+        if (context == null) return;
+        int safe = (threads == 6) ? 6 : 4;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putInt(PREF_GIGAAM_THREADS, safe).commit();
+    }
+
+    public static int getCloudSoftness(Context context) {
+        if (context == null) return 45;
+        SharedPreferences p = prefs(context);
+        int v = p == null ? 45 : p.getInt(PREF_CLOUD_SOFTNESS, 45);
+        return Math.max(30, Math.min(60, v));
+    }
+
+    public static void setCloudSoftness(Context context, int softness) {
+        if (context == null) return;
+        int safe = Math.max(30, Math.min(60, softness));
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putInt(PREF_CLOUD_SOFTNESS, safe).commit();
     }
 }

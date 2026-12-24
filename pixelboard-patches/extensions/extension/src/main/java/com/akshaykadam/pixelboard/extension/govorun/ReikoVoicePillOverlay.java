@@ -17,6 +17,10 @@ import android.os.SystemClock;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.VibratorManager;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.TextUtils;
+import android.text.style.StyleSpan;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
@@ -31,15 +35,15 @@ import android.widget.TextView;
 import com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings;
 
 /**
- * PixelBoard 1.4.2-voice-step4-eva14-0925-5 hybrid dictation overlay attached inside the IME Window decorView:
+ * PixelBoard 1.4.2-voice-step4-eva14-0925-9 dictation overlay attached inside the IME Window decorView:
  * - Zero extra permissions (no SYSTEM_ALERT_WINDOW).
- * - Anchored low just above the keyboard toolbar (never covering top search bars in launcher / YouTube).
- * - Translucent glass dark-purple background (~68% opacity) so underlying text stays readable.
- * - 3-phase morphing when Fluid Cloud is active:
- *     1) Start (0..1.4s): wide translucent pill "Слушаю…"
- *     2) Active (>1.4s): smoothly collapses into compact glowing orb (48x48dp) driven by live RMS
- *     3) Decode: smoothly expands into "Распознаю…" then fades out cleanly on hide().
- * - Fallback mode (when Fluid Cloud / Live Updates are off): shows the full purple-violet floating bar.
+ * - Borderless translucent purple RadialGradient cloud (dense violet core fading to 0% transparent edge; no blur).
+ * - Smooth GPU breathing (~60 FPS frame step) with asymmetric EMA (attack=0.32, release=0.10, amp=+16%).
+ * - Scales ONLY the background cloud layer (bgView) via scaleX/scaleY/alpha (zero requestLayout during speech).
+ * - Without live text: keeps "Слушаю…" + waveform UNTIL speech actually starts (notifySpeechStarted()),
+ *   then smoothly collapses into compact waveform-only mini-cloud, and expands again with "Распознаю…" on Stop.
+ * - With live text: starts with "Слушаю…", shifts waveform slightly left on first word, shows smooth marquee
+ *   with soft fade-in/out and renders ONLY the last recognized word in BOLD.
  */
 public final class ReikoVoicePillOverlay {
     public static final int HAPTIC_START = 1;
@@ -48,49 +52,59 @@ public final class ReikoVoicePillOverlay {
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final String TAG_PILL = "reiko_voice_pill_eva14";
-    private static final long INTRO_EXPAND_MS = 1400L;
-    private static final long TICK_INTERVAL_MS = 65L;
+    private static final long TICK_INTERVAL_MS = 16L; // ~60 FPS smooth GPU animation
+
+    private static final float EMA_ATTACK = 0.32f;
+    private static final float EMA_RELEASE = 0.10f;
+    private static final float BREATH_AMP = 0.16f;
 
     private static ViewGroup currentHost;
-    private static LinearLayout currentPill;
+    private static FrameLayout currentRoot;
+    private static CloudGlowBgView currentCloudBg;
+    private static LinearLayout currentContent;
     private static WaveformView currentWaveform;
     private static TextView currentTimerView;
     private static View currentStopBtn;
 
     private static OrbPulseView currentOrbPulse;
     private static TextView currentOrbLabel;
-    private static GradientDrawable orbListenBg;
-    private static GradientDrawable orbDecodeBg;
     private static boolean orbMode;
     private static boolean orbCollapsed;
+    private static boolean speechStarted;
+    private static boolean liveTextMode;
+    private static boolean hasPartialText;
 
     private static boolean showing;
     private static boolean decodingMode;
     private static long recordingStartMs;
     private static volatile int latestRms;
-
-    private static final Runnable COLLAPSE_TO_ORB_RUNNABLE = new Runnable() {
-        @Override
-        public void run() {
-            if (!showing || !orbMode || decodingMode || currentPill == null || orbCollapsed) return;
-            collapsePillToOrb();
-        }
-    };
+    private static float smoothedEnergy = 0f;
 
     private static final Runnable TICK_RUNNABLE = new Runnable() {
         @Override
         public void run() {
-            if (!showing || currentPill == null) return;
+            if (!showing || currentRoot == null) return;
+            float norm = (float) Math.min(1.0, Math.sqrt(Math.max(0, latestRms) / 4200.0));
+            if (decodingMode) {
+                float idlePulse = 0.28f + 0.10f * (float) Math.sin(SystemClock.uptimeMillis() / 220.0);
+                smoothedEnergy += (idlePulse - smoothedEnergy) * 0.12f;
+            } else {
+                float alpha = norm > smoothedEnergy ? EMA_ATTACK : EMA_RELEASE;
+                smoothedEnergy += (norm - smoothedEnergy) * alpha;
+            }
+
             if (orbMode) {
                 if (currentOrbPulse != null) {
-                    currentOrbPulse.stepAndInvalidate(latestRms, decodingMode);
+                    currentOrbPulse.stepAndInvalidate(smoothedEnergy, decodingMode);
                 }
-                if (orbCollapsed && !decodingMode) {
-                    float norm = (float) Math.min(1.0, Math.sqrt(Math.max(0, latestRms) / 4800.0));
-                    float breath = 0.014f * (float) Math.sin(SystemClock.uptimeMillis() / 280.0);
-                    float scale = 1.0f + breath + norm * 0.09f;
-                    currentPill.setScaleX(scale);
-                    currentPill.setScaleY(scale);
+                if (currentCloudBg != null) {
+                    // Scale ONLY the background cloud layer on GPU — text stays crisp and steady!
+                    float idleBreath = 0.018f * (float) Math.sin(SystemClock.uptimeMillis() / 420.0);
+                    float scale = 1.0f + idleBreath + smoothedEnergy * BREATH_AMP;
+                    currentCloudBg.setScaleX(scale);
+                    currentCloudBg.setScaleY(scale * (1.0f + smoothedEnergy * 0.04f));
+                    currentCloudBg.setAlpha(Math.min(1.0f, 0.78f + smoothedEnergy * 0.22f));
+                    currentCloudBg.setDecoding(decodingMode);
                 }
             } else {
                 if (!decodingMode && currentTimerView != null) {
@@ -131,11 +145,62 @@ public final class ReikoVoicePillOverlay {
             }
         } catch (Throwable ignored) {}
         try {
-            View pill = currentPill;
-            if (pill != null) {
-                pill.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+            View root = currentRoot;
+            if (root != null) {
+                root.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
             }
         } catch (Throwable ignored) {}
+    }
+
+    /**
+     * Triggered when RMS/VAD confirms real speech started.
+     * In non-live-text mode, collapses "Слушаю…" into compact waveform-only mini-cloud.
+     */
+    public static void notifySpeechStarted() {
+        MAIN.post(new Runnable() {
+            @Override
+            public void run() {
+                if (!showing || decodingMode || speechStarted) return;
+                speechStarted = true;
+                if (orbMode && !liveTextMode && !hasPartialText) {
+                    collapsePillToCompactWaveform();
+                }
+            }
+        });
+    }
+
+    public static void updatePartialText(final String partial) {
+        if (partial == null) return;
+        final String clean = partial.trim();
+        if (clean.isEmpty()) return;
+        MAIN.post(new Runnable() {
+            @Override
+            public void run() {
+                if (!showing || decodingMode || currentOrbLabel == null) return;
+                if (!hasPartialText) {
+                    hasPartialText = true;
+                    orbCollapsed = false;
+                    // Gently shift waveform slightly left when live text arrives
+                    if (currentOrbPulse != null) {
+                        currentOrbPulse.animate().translationX(-4f).setDuration(140L).start();
+                    }
+                    if (currentOrbLabel.getVisibility() != View.VISIBLE) {
+                        currentOrbLabel.setVisibility(View.VISIBLE);
+                        currentOrbLabel.setAlpha(0f);
+                        currentOrbLabel.animate().alpha(1f).setDuration(140L).start();
+                    }
+                }
+                currentOrbLabel.setText(formatLastWordBold(clean));
+            }
+        });
+    }
+
+    private static CharSequence formatLastWordBold(String text) {
+        SpannableStringBuilder ssb = new SpannableStringBuilder(text);
+        int lastSpace = text.lastIndexOf(' ');
+        int boldStart = (lastSpace >= 0 && lastSpace + 1 < text.length()) ? lastSpace + 1 : 0;
+        ssb.setSpan(new StyleSpan(Typeface.BOLD), boldStart, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        return ssb;
     }
 
     public static void updateRms(int rms) {
@@ -152,16 +217,18 @@ public final class ReikoVoicePillOverlay {
                 recordingStartMs = SystemClock.uptimeMillis();
                 decodingMode = false;
                 orbCollapsed = false;
+                speechStarted = false;
+                hasPartialText = false;
+                liveTextMode = fallbackCtx != null && GboardVoiceSelectorSettings.isLivePartialTextEnabled(fallbackCtx);
                 latestRms = 0;
+                smoothedEnergy = 0f;
                 showing = true;
-                MAIN.removeCallbacks(COLLAPSE_TO_ORB_RUNNABLE);
                 boolean fluidPosted = ReikoFluidCloudController.showListeningSync(fallbackCtx);
                 if (fluidPosted) {
                     orbMode = true;
                     attachOrb(fallbackCtx);
                     MAIN.removeCallbacks(TICK_RUNNABLE);
                     MAIN.post(TICK_RUNNABLE);
-                    MAIN.postDelayed(COLLAPSE_TO_ORB_RUNNABLE, INTRO_EXPAND_MS);
                     ReikoScreenDebugStore.captureLater(fallbackCtx, "fluid_orb", 350L);
                     return;
                 }
@@ -184,12 +251,11 @@ public final class ReikoVoicePillOverlay {
         MAIN.post(new Runnable() {
             @Override
             public void run() {
-                if (!showing && currentPill == null) {
+                if (!showing && currentRoot == null) {
                     return;
                 }
-                MAIN.removeCallbacks(COLLAPSE_TO_ORB_RUNNABLE);
                 ReikoFluidCloudController.showDecoding(fallbackCtx);
-                if (currentPill == null) {
+                if (currentRoot == null) {
                     return;
                 }
                 decodingMode = true;
@@ -216,8 +282,10 @@ public final class ReikoVoicePillOverlay {
                 decodingMode = false;
                 orbMode = false;
                 orbCollapsed = false;
+                speechStarted = false;
+                hasPartialText = false;
                 latestRms = 0;
-                MAIN.removeCallbacks(COLLAPSE_TO_ORB_RUNNABLE);
+                smoothedEnergy = 0f;
                 MAIN.removeCallbacks(TICK_RUNNABLE);
                 ReikoFluidCloudController.hide(currentHost != null ? currentHost.getContext() : null);
                 fadeOutAndRemoveCurrentPill();
@@ -227,12 +295,14 @@ public final class ReikoVoicePillOverlay {
 
     private static void fadeOutAndRemoveCurrentPill() {
         final ViewGroup host = currentHost;
-        final LinearLayout pill = currentPill;
-        if (pill == null || host == null) {
+        final FrameLayout root = currentRoot;
+        if (root == null || host == null) {
             removeCurrentPill();
             return;
         }
-        currentPill = null;
+        currentRoot = null;
+        currentCloudBg = null;
+        currentContent = null;
         currentWaveform = null;
         currentTimerView = null;
         currentStopBtn = null;
@@ -240,33 +310,33 @@ public final class ReikoVoicePillOverlay {
         currentOrbLabel = null;
         currentHost = null;
         try {
-            pill.animate().cancel();
-            pill.animate()
+            root.animate().cancel();
+            root.animate()
                     .alpha(0f)
-                    .scaleX(0.86f)
-                    .scaleY(0.86f)
+                    .scaleX(0.88f)
+                    .scaleY(0.88f)
                     .setDuration(150L)
                     .withEndAction(new Runnable() {
                         @Override
                         public void run() {
                             try {
-                                host.removeView(pill);
+                                host.removeView(root);
                             } catch (Throwable ignored) {}
                         }
                     })
                     .start();
         } catch (Throwable t) {
             try {
-                host.removeView(pill);
+                host.removeView(root);
             } catch (Throwable ignored) {}
         }
     }
 
     private static void removeCurrentPill() {
         try {
-            if (currentHost != null && currentPill != null) {
-                currentPill.animate().cancel();
-                currentHost.removeView(currentPill);
+            if (currentHost != null && currentRoot != null) {
+                currentRoot.animate().cancel();
+                currentHost.removeView(currentRoot);
             }
         } catch (Throwable ignored) {}
         try {
@@ -278,7 +348,9 @@ public final class ReikoVoicePillOverlay {
                 }
             }
         } catch (Throwable ignored) {}
-        currentPill = null;
+        currentRoot = null;
+        currentCloudBg = null;
+        currentContent = null;
         currentWaveform = null;
         currentTimerView = null;
         currentStopBtn = null;
@@ -304,37 +376,37 @@ public final class ReikoVoicePillOverlay {
         String uiMode = GboardVoiceSelectorSettings.getVoiceUiMode(ctx);
         boolean isToolbarMode = GboardVoiceSelectorSettings.UI_MODE_TOOLBAR.equals(uiMode);
         boolean isFieldMode = GboardVoiceSelectorSettings.UI_MODE_FIELD.equals(uiMode);
-        int pillHeightPx = Math.round((isToolbarMode ? 36f : 44f) * d);
+        int pillHeightPx = Math.round((isToolbarMode ? 40f : 48f) * d);
         int topMarginPx = computeAnchorTopInDecor(w, decor, pillHeightPx, d, isToolbarMode);
 
-        orbListenBg = new GradientDrawable();
-        orbListenBg.setShape(GradientDrawable.RECTANGLE);
-        orbListenBg.setCornerRadius(pillHeightPx / 2f);
-        orbListenBg.setColor(Color.parseColor("#8A161426"));
+        // Outer host so background RadialGradient scales on GPU independently of text/waveform
+        FrameLayout root = new FrameLayout(ctx);
+        root.setTag(TAG_PILL);
+        root.setClipChildren(false);
+        root.setClipToPadding(false);
 
-        orbDecodeBg = new GradientDrawable();
-        orbDecodeBg.setShape(GradientDrawable.RECTANGLE);
-        orbDecodeBg.setCornerRadius(pillHeightPx / 2f);
-        orbDecodeBg.setColor(Color.parseColor("#A3161426"));
+        int softness = GboardVoiceSelectorSettings.getCloudSoftness(ctx);
+        CloudGlowBgView cloudBg = new CloudGlowBgView(ctx, softness);
+        FrameLayout.LayoutParams bgLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        root.addView(cloudBg, bgLp);
 
-        LinearLayout container = new LinearLayout(ctx);
-        container.setTag(TAG_PILL);
-        container.setOrientation(LinearLayout.HORIZONTAL);
-        container.setGravity(Gravity.CENTER);
-        container.setPadding(Math.round(12f * d), 0, Math.round(16f * d), 0);
-        container.setMinimumWidth(Math.round((isFieldMode ? 148f : (isToolbarMode ? 210f : 248f)) * d));
-        if (Build.VERSION.SDK_INT >= 21) {
-            container.setElevation(8f * d);
-        }
-        container.setBackground(orbListenBg);
+        LinearLayout content = new LinearLayout(ctx);
+        content.setOrientation(LinearLayout.HORIZONTAL);
+        content.setGravity(Gravity.CENTER);
+        content.setPadding(Math.round(18f * d), 0, Math.round(20f * d), 0);
+        content.setMinimumWidth(Math.round((isFieldMode ? 148f : (isToolbarMode ? 186f : 196f)) * d));
+        FrameLayout.LayoutParams contentLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, pillHeightPx, Gravity.CENTER);
+        root.addView(content, contentLp);
 
         OrbPulseView pulse = new OrbPulseView(ctx);
         LinearLayout.LayoutParams pulseLp = new LinearLayout.LayoutParams(
                 Math.round(30f * d), Math.round(30f * d));
         pulse.setLayoutParams(pulseLp);
-        container.addView(pulse);
+        content.addView(pulse);
 
-        // Phase 1: starts as wide translucent capsule "Слушаю…"
+        // Phase 1: "Слушаю…" held until speech actually starts (non-live mode) or replaced by live text
         TextView label = new TextView(ctx);
         LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -343,12 +415,16 @@ public final class ReikoVoicePillOverlay {
         label.setText("Слушаю…");
         label.setTextColor(Color.parseColor("#F5F3FF"));
         label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-        label.setTypeface(Typeface.DEFAULT_BOLD);
+        label.setTypeface(Typeface.DEFAULT, Typeface.NORMAL);
         label.setSingleLine(true);
+        label.setEllipsize(TextUtils.TruncateAt.START);
+        label.setHorizontalFadingEdgeEnabled(true);
+        label.setFadingEdgeLength(Math.round(22f * d));
+        label.setMaxWidth(Math.round((isFieldMode ? 144f : (isToolbarMode ? 196f : 232f)) * d));
         label.setVisibility(View.VISIBLE);
-        container.addView(label);
+        content.addView(label);
 
-        container.setOnClickListener(new View.OnClickListener() {
+        root.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 if (!decodingMode) {
@@ -361,59 +437,71 @@ public final class ReikoVoicePillOverlay {
                 ViewGroup.LayoutParams.WRAP_CONTENT, pillHeightPx, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         flp.topMargin = topMarginPx;
 
-        decor.addView(container, flp);
-        container.setAlpha(0f);
-        container.setScaleX(0.84f);
-        container.setScaleY(0.84f);
-        container.animate()
+        decor.addView(root, flp);
+        root.setAlpha(0f);
+        root.setScaleX(0.86f);
+        root.setScaleY(0.86f);
+        root.animate()
                 .alpha(1f)
                 .scaleX(1f)
                 .scaleY(1f)
-                .setDuration(150L)
+                .setDuration(180L)
                 .setInterpolator(new DecelerateInterpolator())
                 .start();
 
         currentHost = decor;
-        currentPill = container;
+        currentRoot = root;
+        currentCloudBg = cloudBg;
+        currentContent = content;
         currentOrbPulse = pulse;
         currentOrbLabel = label;
     }
 
-    private static void collapsePillToOrb() {
-        // 0925-6: Keep fixed comfortable pill width (zero jumping/resizing!)
-        if (currentPill == null) return;
+    private static void collapsePillToCompactWaveform() {
+        if (currentRoot == null || currentContent == null || orbCollapsed) return;
         orbCollapsed = true;
+        final float d = currentRoot.getContext().getResources().getDisplayMetrics().density;
+        if (currentOrbLabel != null) {
+            currentOrbLabel.animate().cancel();
+            currentOrbLabel.animate()
+                    .alpha(0f)
+                    .setDuration(160L)
+                    .withEndAction(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (orbCollapsed && !decodingMode && !hasPartialText && currentOrbLabel != null) {
+                                currentOrbLabel.setVisibility(View.GONE);
+                                if (currentContent != null) {
+                                    currentContent.setMinimumWidth(Math.round(74f * d));
+                                    currentContent.setPadding(Math.round(18f * d), 0, Math.round(18f * d), 0);
+                                }
+                            }
+                        }
+                    })
+                    .start();
+        }
     }
 
     private static void expandOrbToDecoding() {
-        if (currentPill == null) return;
+        if (currentRoot == null || currentContent == null) return;
         orbCollapsed = false;
-        final float d = currentPill.getContext().getResources().getDisplayMetrics().density;
-        int pillHeightPx = Math.round(44f * d);
-        currentPill.animate().cancel();
-        currentPill.setScaleX(1f);
-        currentPill.setScaleY(1f);
-        currentPill.setPadding(Math.round(12f * d), 0, Math.round(16f * d), 0);
-        currentPill.setMinimumWidth(Math.round(154f * d));
-        if (orbDecodeBg != null) {
-            orbDecodeBg.setCornerRadius(pillHeightPx / 2f);
-            currentPill.setBackground(orbDecodeBg);
+        final float d = currentRoot.getContext().getResources().getDisplayMetrics().density;
+        currentContent.setPadding(Math.round(18f * d), 0, Math.round(20f * d), 0);
+        currentContent.setMinimumWidth(Math.round(156f * d));
+        if (currentOrbPulse != null) {
+            currentOrbPulse.animate().translationX(0f).setDuration(120L).start();
+        }
+        if (currentCloudBg != null) {
+            currentCloudBg.setDecoding(true);
         }
         if (currentOrbLabel != null) {
             currentOrbLabel.animate().cancel();
             currentOrbLabel.setText("Распознаю…");
+            currentOrbLabel.setTypeface(Typeface.DEFAULT, Typeface.NORMAL);
             currentOrbLabel.setVisibility(View.VISIBLE);
             currentOrbLabel.setAlpha(0f);
-            currentOrbLabel.animate().alpha(1f).setDuration(120L).start();
+            currentOrbLabel.animate().alpha(1f).setDuration(160L).start();
         }
-        ViewGroup.LayoutParams lp = currentPill.getLayoutParams();
-        if (lp instanceof FrameLayout.LayoutParams) {
-            FrameLayout.LayoutParams flp = (FrameLayout.LayoutParams) lp;
-            flp.width = ViewGroup.LayoutParams.WRAP_CONTENT;
-            flp.height = pillHeightPx;
-            currentPill.setLayoutParams(flp);
-        }
-        currentPill.requestLayout();
     }
 
     private static void attachAndStyle(Context fallbackCtx) {
@@ -430,26 +518,23 @@ public final class ReikoVoicePillOverlay {
         final Context ctx = ime;
         final float d = ctx.getResources().getDisplayMetrics().density;
 
-        int pillHeightPx = Math.round(40f * d);
+        int pillHeightPx = Math.round(42f * d);
         int topMarginPx = computeAnchorTopInDecor(w, decor, pillHeightPx, d, false);
 
+        FrameLayout root = new FrameLayout(ctx);
+        root.setTag(TAG_PILL);
+        root.setClipChildren(false);
+
+        int softness = GboardVoiceSelectorSettings.getCloudSoftness(ctx);
+        CloudGlowBgView cloudBg = new CloudGlowBgView(ctx, softness);
+        root.addView(cloudBg, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
         LinearLayout pill = new LinearLayout(ctx);
-        pill.setTag(TAG_PILL);
         pill.setOrientation(LinearLayout.HORIZONTAL);
         pill.setGravity(Gravity.CENTER_VERTICAL);
-        pill.setPadding(Math.round(6f * d), Math.round(4f * d), Math.round(6f * d), Math.round(4f * d));
-        if (Build.VERSION.SDK_INT >= 21) {
-            pill.setElevation(8f * d);
-        }
+        pill.setPadding(Math.round(12f * d), Math.round(4f * d), Math.round(12f * d), Math.round(4f * d));
 
-        GradientDrawable bg = new GradientDrawable();
-        bg.setShape(GradientDrawable.RECTANGLE);
-        bg.setCornerRadius(pillHeightPx / 2f);
-        bg.setColor(Color.parseColor("#B51B1F24"));
-        bg.setStroke(Math.max(1, Math.round(1.2f * d)), Color.parseColor("#77A855F7"));
-        pill.setBackground(bg);
-
-        // Cancel button (x)
         TextView cancelBtn = new TextView(ctx);
         int btnSize = Math.round(30f * d);
         LinearLayout.LayoutParams cancelLp = new LinearLayout.LayoutParams(btnSize, btnSize);
@@ -470,7 +555,6 @@ public final class ReikoVoicePillOverlay {
         });
         pill.addView(cancelBtn);
 
-        // Live RMS waveform
         WaveformView wave = new WaveformView(ctx);
         LinearLayout.LayoutParams waveLp = new LinearLayout.LayoutParams(
                 Math.round(78f * d), Math.round(24f * d));
@@ -479,7 +563,6 @@ public final class ReikoVoicePillOverlay {
         wave.setLayoutParams(waveLp);
         pill.addView(wave);
 
-        // Timer / status text
         TextView timer = new TextView(ctx);
         LinearLayout.LayoutParams timerLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -493,7 +576,6 @@ public final class ReikoVoicePillOverlay {
         timer.setGravity(Gravity.CENTER);
         pill.addView(timer);
 
-        // Stop button (purple circle with white square)
         StopIconView stopBtn = new StopIconView(ctx);
         LinearLayout.LayoutParams stopLp = new LinearLayout.LayoutParams(btnSize, btnSize);
         stopBtn.setLayoutParams(stopLp);
@@ -509,8 +591,10 @@ public final class ReikoVoicePillOverlay {
         });
         pill.addView(stopBtn);
 
-        // Tapping the pill body also stops & transcribes
-        pill.setOnClickListener(new View.OnClickListener() {
+        root.addView(pill, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, pillHeightPx, Gravity.CENTER));
+
+        root.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 if (!decodingMode) {
@@ -523,40 +607,98 @@ public final class ReikoVoicePillOverlay {
                 ViewGroup.LayoutParams.WRAP_CONTENT, pillHeightPx, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         flp.topMargin = topMarginPx;
 
-        decor.addView(pill, flp);
+        decor.addView(root, flp);
         currentHost = decor;
-        currentPill = pill;
+        currentRoot = root;
+        currentCloudBg = cloudBg;
+        currentContent = pill;
         currentWaveform = wave;
         currentTimerView = timer;
         currentStopBtn = stopBtn;
     }
 
-    /**
-     * Anchor just above the visible keyboard toolbar, safely BELOW any top search bar.
-     */
     private static int computeAnchorTopInDecor(Window w, ViewGroup decor, int pillHeightPx, float d, boolean toolbarMode) {
         int decorH = decor.getHeight();
         int[] dLoc = new int[2];
         decor.getLocationInWindow(dLoc);
 
-        int gapPx = Math.round((toolbarMode ? 4f : 112f) * d);
-        int minTopSafe = Math.round(decorH * 0.30f); // Safely below top search bars, at the "bird" sweet spot
+        if (!toolbarMode) {
+            int topZone = Math.round(decorH * 0.135f);
+            int maxTop = Math.max(topZone, decorH - pillHeightPx - Math.round(16f * d));
+            return Math.min(topZone, maxTop);
+        }
 
+        int minTopSafe = Math.round(decorH * 0.135f);
         try {
             View inputArea = w.findViewById(android.R.id.inputArea);
             if (inputArea != null && inputArea.getHeight() > 0 && inputArea.getHeight() < decorH * 0.72f) {
                 int[] aLoc = new int[2];
                 inputArea.getLocationInWindow(aLoc);
-                int topInDecor = (aLoc[1] - dLoc[1]) - pillHeightPx - gapPx;
+                int topInDecor = (aLoc[1] - dLoc[1]) - pillHeightPx;
                 if (topInDecor >= minTopSafe && topInDecor < decorH - pillHeightPx) {
                     return topInDecor;
                 }
             }
         } catch (Throwable ignored) {}
 
-        float fallbackFromBottom = toolbarMode ? 336f : 448f;
+        float fallbackFromBottom = 332f;
         int fallbackTop = decorH - Math.round(fallbackFromBottom * d) - pillHeightPx;
         return Math.max(minTopSafe, Math.min(fallbackTop, decorH - pillHeightPx - Math.round(16f * d)));
+    }
+
+    /**
+     * Borderless purple RadialGradient cloud background scaled on GPU independently of text.
+     */
+    private static final class CloudGlowBgView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final float softnessRatio;
+        private boolean decoding;
+        private int lastW;
+        private int lastH;
+        private boolean lastDecoding;
+
+        CloudGlowBgView(Context context, int softnessPct) {
+            super(context);
+            this.softnessRatio = Math.max(0.30f, Math.min(0.60f, softnessPct / 100f));
+        }
+
+        void setDecoding(boolean dec) {
+            if (this.decoding != dec) {
+                this.decoding = dec;
+                invalidate();
+            }
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            float w = getWidth();
+            float h = getHeight();
+            if (w <= 0f || h <= 0f) return;
+
+            if ((int) w != lastW || (int) h != lastH || decoding != lastDecoding) {
+                lastW = (int) w;
+                lastH = (int) h;
+                lastDecoding = decoding;
+
+                int core = decoding ? Color.parseColor("#E63B1D6E") : Color.parseColor("#E62A154D");
+                int mid = decoding ? Color.parseColor("#A87E22CE") : Color.parseColor("#B06D28D9");
+                int fade = Color.parseColor("#004C1D95");
+                float midStop = 0.42f + (0.60f - softnessRatio) * 0.45f;
+                float r = Math.max(w * 0.54f, h * 0.72f);
+
+                paint.setShader(new RadialGradient(
+                        w * 0.5f, h * 0.5f, r,
+                        new int[] { core, mid, fade },
+                        new float[] { 0.0f, midStop, 1.0f },
+                        Shader.TileMode.CLAMP));
+            }
+            canvas.save();
+            float scaleY = (h * 0.92f) / Math.max(1f, Math.max(w * 0.54f, h * 0.72f));
+            canvas.scale(1.0f, Math.max(0.45f, Math.min(1.0f, scaleY)), w * 0.5f, h * 0.5f);
+            float r = Math.max(w * 0.54f, h * 0.72f);
+            canvas.drawCircle(w * 0.5f, h * 0.5f, r, paint);
+            canvas.restore();
+        }
     }
 
     private static final class OrbPulseView extends View {
@@ -572,7 +714,7 @@ public final class ReikoVoicePillOverlay {
 
         OrbPulseView(Context context) {
             super(context);
-            barPaint.setColor(Color.parseColor("#C084FC"));
+            barPaint.setColor(Color.parseColor("#D8B4FE"));
             barPaint.setStyle(Paint.Style.FILL);
             glowPaint.setStyle(Paint.Style.FILL);
             for (int i = 0; i < BAR_COUNT; i++) {
@@ -580,26 +722,24 @@ public final class ReikoVoicePillOverlay {
             }
         }
 
-        void stepAndInvalidate(int rms, boolean decoding) {
-            phase += decoding ? 0.38f : 0.42f;
+        void stepAndInvalidate(float smoothed, boolean decoding) {
+            phase += decoding ? 0.14f : 0.18f;
+            energy = smoothed;
             if (decoding) {
-                barPaint.setColor(Color.parseColor("#E879F9"));
-                energy = energy * 0.7f + 0.35f * 0.3f;
+                barPaint.setColor(Color.parseColor("#F0ABFC"));
                 for (int i = 0; i < BAR_COUNT; i++) {
-                    float target = 0.24f + 0.36f * (0.5f + 0.5f * (float) Math.sin(phase + i * 0.9f));
-                    levels[i] = levels[i] * 0.62f + target * 0.38f;
+                    float target = 0.24f + 0.34f * (0.5f + 0.5f * (float) Math.sin(phase + i * 0.85f));
+                    levels[i] = levels[i] * 0.80f + target * 0.20f;
                 }
             } else {
-                barPaint.setColor(Color.parseColor("#C084FC"));
-                float norm = (float) Math.min(1.0, Math.sqrt(Math.max(0, rms) / 4200.0));
-                energy = norm > energy ? (energy * 0.45f + norm * 0.55f) : (energy * 0.78f + norm * 0.22f);
+                barPaint.setColor(Color.parseColor("#E9D5FF"));
                 for (int i = 0; i < BAR_COUNT; i++) {
                     float centerWeight = 1.0f - 0.18f * Math.abs(i - 2);
                     float wave = 0.16f + 0.10f * (float) Math.sin(phase + i * 0.85f);
-                    float target = Math.min(0.96f, (wave + energy * 0.85f) * centerWeight);
+                    float target = Math.min(0.96f, (wave + energy * 0.88f) * centerWeight);
                     levels[i] = target > levels[i]
-                            ? (levels[i] * 0.38f + target * 0.62f)
-                            : (levels[i] * 0.72f + target * 0.28f);
+                            ? (levels[i] * 0.62f + target * 0.38f)
+                            : (levels[i] * 0.86f + target * 0.14f);
                 }
             }
             invalidate();
@@ -620,11 +760,11 @@ public final class ReikoVoicePillOverlay {
                 lastH = (int) h;
                 glowPaint.setShader(new RadialGradient(
                         cx, cy, glowR,
-                        Color.parseColor("#44A855F7"),
+                        Color.parseColor("#55C084FC"),
                         Color.TRANSPARENT,
                         Shader.TileMode.CLAMP));
             }
-            glowPaint.setAlpha(Math.min(255, Math.round(120 + energy * 120)));
+            glowPaint.setAlpha(Math.min(255, Math.round(110 + energy * 140)));
             canvas.drawCircle(cx, cy, glowR, glowPaint);
 
             float innerW = w * 0.68f;
@@ -677,29 +817,29 @@ public final class ReikoVoicePillOverlay {
 
         WaveformView(Context context) {
             super(context);
-            paint.setColor(Color.parseColor("#C084FC"));
+            paint.setColor(Color.parseColor("#D8B4FE"));
             paint.setStyle(Paint.Style.FILL);
         }
 
         void stepAndInvalidate(int rms, boolean decoding) {
-            phase += decoding ? 0.35f : 0.45f;
+            phase += decoding ? 0.14f : 0.18f;
             if (decoding) {
-                paint.setColor(Color.parseColor("#E879F9"));
+                paint.setColor(Color.parseColor("#F0ABFC"));
                 for (int i = 0; i < BAR_COUNT; i++) {
                     float target = 0.22f + 0.18f * (float) Math.sin(phase + i * 0.55f);
-                    levels[i] = levels[i] * 0.65f + target * 0.35f;
+                    levels[i] = levels[i] * 0.80f + target * 0.20f;
                 }
             } else {
-                paint.setColor(Color.parseColor("#C084FC"));
+                paint.setColor(Color.parseColor("#D8B4FE"));
                 for (int i = 0; i < BAR_COUNT - 1; i++) {
-                    levels[i] = levels[i] * 0.40f + levels[i + 1] * 0.60f;
+                    levels[i] = levels[i] * 0.72f + levels[i + 1] * 0.28f;
                 }
                 float norm = (float) Math.min(1.0, Math.sqrt(Math.max(0, rms) / 4500.0));
                 float waveFloor = 0.12f + 0.05f * (float) Math.sin(phase);
                 float next = Math.max(waveFloor, norm);
                 levels[BAR_COUNT - 1] = next > levels[BAR_COUNT - 1]
-                        ? next
-                        : (levels[BAR_COUNT - 1] * 0.55f + next * 0.45f);
+                        ? (levels[BAR_COUNT - 1] * 0.55f + next * 0.45f)
+                        : (levels[BAR_COUNT - 1] * 0.85f + next * 0.15f);
             }
             invalidate();
         }
