@@ -114,6 +114,13 @@ public final class ReikoVoicePillOverlay {
                 decodingMode = false;
                 latestRms = 0;
                 showing = true;
+                boolean fluidPosted = ReikoFluidCloudController.showListeningSync(fallbackCtx);
+                if (fluidPosted) {
+                    removeCurrentPill();
+                    MAIN.removeCallbacks(TICK_RUNNABLE);
+                    ReikoScreenDebugStore.captureLater(fallbackCtx, "fluid_pill", 350L);
+                    return;
+                }
                 attachAndStyle(fallbackCtx);
                 if (currentTimerView != null) {
                     currentTimerView.setText("0:00");
@@ -123,7 +130,6 @@ public final class ReikoVoicePillOverlay {
                 }
                 MAIN.removeCallbacks(TICK_RUNNABLE);
                 MAIN.post(TICK_RUNNABLE);
-                ReikoFluidCloudController.showListening(fallbackCtx);
                 ReikoScreenDebugStore.captureLater(fallbackCtx, "pill", 350L);
             }
         });
@@ -136,6 +142,10 @@ public final class ReikoVoicePillOverlay {
                 if (!showing && currentPill == null) {
                     return;
                 }
+                ReikoFluidCloudController.showDecoding(fallbackCtx);
+                if (currentPill == null) {
+                    return;
+                }
                 decodingMode = true;
                 latestRms = 0;
                 if (currentTimerView != null) {
@@ -144,7 +154,6 @@ public final class ReikoVoicePillOverlay {
                 if (currentStopBtn != null) {
                     currentStopBtn.setVisibility(View.GONE);
                 }
-                ReikoFluidCloudController.showDecoding(fallbackCtx);
             }
         });
     }

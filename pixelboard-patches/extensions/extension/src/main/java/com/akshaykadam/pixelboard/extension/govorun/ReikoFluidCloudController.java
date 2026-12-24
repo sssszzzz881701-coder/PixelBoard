@@ -73,24 +73,35 @@ public final class ReikoFluidCloudController {
 
     private ReikoFluidCloudController() {}
 
+    public static boolean showListeningSync(Context ctx) {
+        if (ctx == null) return false;
+        final Context appCtx = ctx.getApplicationContext();
+        try {
+            ensureChannel(appCtx);
+            ensureReceiver(appCtx);
+            startWallMs = System.currentTimeMillis();
+            boolean ok = postNotification(appCtx, false, false);
+            active = ok;
+            ReikoVoiceLogger.log(appCtx, "FLUID", "show_listening posted=" + ok);
+            MAIN.removeCallbacks(COLLAPSE_RUNNABLE);
+            if (ok) {
+                MAIN.postDelayed(COLLAPSE_RUNNABLE, 5000L);
+            }
+            return ok;
+        } catch (Throwable t) {
+            active = false;
+            ReikoVoiceLogger.log(appCtx, "FLUID", "show_err=" + t.getClass().getSimpleName());
+            return false;
+        }
+    }
+
     public static void showListening(Context ctx) {
         if (ctx == null) return;
         final Context appCtx = ctx.getApplicationContext();
         MAIN.post(new Runnable() {
             @Override
             public void run() {
-                try {
-                    ensureChannel(appCtx);
-                    ensureReceiver(appCtx);
-                    startWallMs = System.currentTimeMillis();
-                    active = true;
-                    boolean ok = postNotification(appCtx, false, false);
-                    ReikoVoiceLogger.log(appCtx, "FLUID", "show_listening posted=" + ok);
-                    MAIN.removeCallbacks(COLLAPSE_RUNNABLE);
-                    MAIN.postDelayed(COLLAPSE_RUNNABLE, 5000L);
-                } catch (Throwable t) {
-                    ReikoVoiceLogger.log(appCtx, "FLUID", "show_err=" + t.getClass().getSimpleName());
-                }
+                showListeningSync(appCtx);
             }
         });
     }

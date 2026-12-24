@@ -101,10 +101,34 @@ public final class ReikoGigaAmEngine {
         Class<?> recCls = rec.getClass();
 
         int numSamples = lengthBytes / 2;
+        long durMs = (numSamples * 1000L) / 16000L;
+        long sumSq = 0L;
+        int peakAbs = 0;
+        int silentSamples = 0;
         float[] samples = new float[numSamples];
         for (int i = 0; i < numSamples; i++) {
             short s = (short) ((pcmBytes[i * 2] & 0xff) | (pcmBytes[i * 2 + 1] << 8));
+            int a = Math.abs((int) s);
+            if (a > peakAbs) peakAbs = a;
+            if (a < 250) silentSamples++;
+            sumSq += (long) s * (long) s;
             samples[i] = s / 32768.0f;
+        }
+        int rmsAvg = (int) Math.round(Math.sqrt(sumSq / (double) Math.max(1, numSamples)));
+        double silentRatio = silentSamples / (double) Math.max(1, numSamples);
+        boolean dropMicro = (durMs < 500L && rmsAvg < 120 && peakAbs < 500);
+        boolean dropSilence = (rmsAvg < 60 && peakAbs < 350);
+        boolean dropMostlySilent = (silentRatio > 0.97 && rmsAvg < 110);
+        if (dropMicro || dropSilence || dropMostlySilent) {
+            try {
+                ReikoVoiceLogger.logEvent(ctx, "GIGAAM", "noise_gate_drop",
+                        new JSONObject()
+                                .put("dur_ms", durMs)
+                                .put("rms_avg", rmsAvg)
+                                .put("peak_abs", peakAbs)
+                                .put("silent_ratio", Math.round(silentRatio * 1000.0) / 1000.0));
+            } catch (Throwable ignored) {}
+            return "";
         }
 
         long t0 = SystemClock.uptimeMillis();

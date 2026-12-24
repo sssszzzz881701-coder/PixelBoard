@@ -263,6 +263,60 @@ public final class ReikoAudioDebugStore {
                             zos.closeEntry();
                         }
                     }
+                    // 5. Unified chronological timeline.jsonl linking telemetry + audio manifest + refs
+                    try {
+                        StringBuilder tl = new StringBuilder();
+                        int uttIdx = 0;
+                        String[] tLines = telemetry.split("\n");
+                        for (String line : tLines) {
+                            String trimmed = line.trim();
+                            if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) continue;
+                            try {
+                                JSONObject obj = new JSONObject(trimmed);
+                                obj.put("stream", "telemetry");
+                                String msg = obj.optString("msg", "");
+                                if (msg.startsWith("saved=")) {
+                                    int sp = msg.indexOf(' ');
+                                    String fn = sp > 6 ? msg.substring(6, sp) : msg.substring(6);
+                                    obj.put("ref", "shots/" + fn);
+                                }
+                                if ("AUDIO".equals(obj.optString("tag")) && "started".equals(msg)) {
+                                    uttIdx++;
+                                }
+                                if (uttIdx > 0) obj.put("utterance_id", "u_" + uttIdx);
+                                tl.append(obj.toString()).append("\n");
+                            } catch (Throwable ignored) {}
+                        }
+                        if (dir != null && dir.exists()) {
+                            File manifestFile = new File(dir, MANIFEST_NAME);
+                            if (manifestFile.exists()) {
+                                byte[] mb = new byte[(int) Math.min(manifestFile.length(), 256 * 1024)];
+                                FileInputStream fis = new FileInputStream(manifestFile);
+                                int read = fis.read(mb);
+                                fis.close();
+                                if (read > 0) {
+                                    String mStr = new String(mb, 0, read, StandardCharsets.UTF_8);
+                                    int mIdx = 0;
+                                    for (String ml : mStr.split("\n")) {
+                                        String mt = ml.trim();
+                                        if (!mt.startsWith("{") || !mt.endsWith("}")) continue;
+                                        try {
+                                            mIdx++;
+                                            JSONObject mo = new JSONObject(mt);
+                                            mo.put("stream", "audio_manifest");
+                                            mo.put("utterance_id", "u_" + mIdx);
+                                            String wavName = mo.optString("wav", "");
+                                            if (wavName.length() > 0) mo.put("ref", "audio/" + wavName);
+                                            tl.append(mo.toString()).append("\n");
+                                        } catch (Throwable ignored) {}
+                                    }
+                                }
+                            }
+                        }
+                        zos.putNextEntry(new ZipEntry("timeline.jsonl"));
+                        zos.write(tl.toString().getBytes(StandardCharsets.UTF_8));
+                        zos.closeEntry();
+                    } catch (Throwable ignored) {}
                 } finally {
                     zos.close();
                 }
