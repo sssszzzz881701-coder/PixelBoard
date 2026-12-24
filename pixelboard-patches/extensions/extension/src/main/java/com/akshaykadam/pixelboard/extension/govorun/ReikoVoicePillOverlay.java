@@ -40,7 +40,7 @@ import android.widget.TextView;
 import com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings;
 
 /**
- * PixelBoard 1.4.2-voice-step4-eva14-0925-19 dictation overlay attached inside the IME Window decorView:
+ * PixelBoard 1.4.2-voice-step4-eva14-0925-20 dictation overlay attached inside the IME Window decorView:
  * - Zero extra permissions (no SYSTEM_ALERT_WINDOW).
  * - Borderless translucent purple RadialGradient cloud (dense violet core fading to 0% transparent edge; no blur).
  * - Smooth GPU breathing (~60 FPS frame step) with asymmetric EMA (attack=0.32, release=0.10, amp=+16%).
@@ -330,7 +330,7 @@ public final class ReikoVoicePillOverlay {
                         currentLeftFade.setVisibility(View.GONE);
                     }
                 }
-                // 0925-19: User-selected animation mode (default = Teleprompter right->left with bold last word!)
+                // 0925-20: User-selected animation mode (default = Teleprompter right->left with bold last word!)
                 Context ovCtx = currentOrbLabel.getContext();
                 String animMode = GboardVoiceSelectorSettings.getCloudAnimMode(ovCtx);
                 if (GboardVoiceSelectorSettings.CLOUD_ANIM_MIST.equals(animMode)) {
@@ -1011,7 +1011,7 @@ public final class ReikoVoicePillOverlay {
 
             }
 
-            // 0925-19: Exact 7-lobe organic uneven cloud (3-lobe in compact orb mode) matching Sergey's approved Canvas!
+            // 0925-20: Exact 7-lobe organic uneven cloud (3-lobe in compact orb mode) matching Sergey's approved Canvas!
             int coreR = Math.round(34 + (92 - 34) * violetRatio);
             int coreG = Math.round(38 + (38 - 38) * violetRatio);
             int coreB = Math.round(54 + (192 - 54) * violetRatio);

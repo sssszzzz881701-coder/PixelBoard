@@ -15,7 +15,7 @@ import java.util.HashSet;
 import java.util.Set;
 
 /**
- * Reiko v2.0.0-alpha.1 hybrid voice & post-processing engine preference model (0925-19).
+ * Reiko v2.0.0-alpha.1 hybrid voice & post-processing engine preference model (0925-20).
  * Uses Device-Protected Storage file mirror (reiko_voice_engine.txt) + GboardPatchesSettings.preferences(context)
  * so InputMethodService (directBootAware DE context) and GboardPatchesSettingsActivity (CE context)
  * ALWAYS read/write the exact same engine even across process/cache boundaries.
@@ -29,7 +29,7 @@ public final class GboardVoiceSelectorSettings {
     public static final String PREF_VOICE_UI_MODE = "pref_reiko_voice_ui_mode";
     public static final String PREF_LIVE_PARTIAL_TEXT = "pref_reiko_live_partial_text";
 
-    // 0925-19 open test toggles & device tuning
+    // 0925-20 open test toggles & device tuning
     public static final String PREF_VAD_NS_ENABLED = "pref_reiko_vad_ns_enabled";
     public static final String PREF_HEADSET_LE_ENABLED = "pref_reiko_headset_le_enabled";
     public static final String PREF_AUDIO_FOCUS_MODE = "pref_reiko_audio_focus_mode";
@@ -338,7 +338,7 @@ public final class GboardVoiceSelectorSettings {
         }
     }
 
-    // --- 0925-19 toggles & parameters ---
+    // --- 0925-20 toggles & parameters ---
 
     public static boolean isVadNsEnabled(Context context) {
         if (context == null) return true;
@@ -428,9 +428,9 @@ public final class GboardVoiceSelectorSettings {
     }
 
     public static int getCloudViolet(Context context) {
-        if (context == null) return 39;
+        if (context == null) return 63;
         SharedPreferences p = prefs(context);
-        int v = p == null ? 39 : p.getInt(PREF_CLOUD_VIOLET, 39);
+        int v = p == null ? 63 : p.getInt(PREF_CLOUD_VIOLET, 63);
         return Math.max(0, Math.min(100, v));
     }
 
@@ -442,9 +442,9 @@ public final class GboardVoiceSelectorSettings {
     }
 
     public static int getCloudOpacity(Context context) {
-        if (context == null) return 20;
+        if (context == null) return 51;
         SharedPreferences p = prefs(context);
-        int v = p == null ? 20 : p.getInt(PREF_CLOUD_OPACITY, 20);
+        int v = p == null ? 51 : p.getInt(PREF_CLOUD_OPACITY, 51);
         return Math.max(10, Math.min(96, v));
     }
 
@@ -560,9 +560,9 @@ public final class GboardVoiceSelectorSettings {
     }
 
     public static int getCloudWaveScale(Context context) {
-        if (context == null) return 155;
+        if (context == null) return 144;
         SharedPreferences p = prefs(context);
-        int v = p == null ? 155 : p.getInt(PREF_CLOUD_WAVE_SCALE, 155);
+        int v = p == null ? 144 : p.getInt(PREF_CLOUD_WAVE_SCALE, 144);
         return Math.max(60, Math.min(180, v));
     }
 
@@ -588,9 +588,9 @@ public final class GboardVoiceSelectorSettings {
     }
 
     public static int getCloudOrganic(Context context) {
-        if (context == null) return 65;
+        if (context == null) return 100;
         SharedPreferences p = prefs(context);
-        int v = p == null ? 65 : p.getInt(PREF_CLOUD_ORGANIC, 65);
+        int v = p == null ? 100 : p.getInt(PREF_CLOUD_ORGANIC, 100);
         return Math.max(0, Math.min(100, v));
     }
 
@@ -602,9 +602,9 @@ public final class GboardVoiceSelectorSettings {
     }
 
     public static int getCloudLensBlur(Context context) {
-        if (context == null) return 4;
+        if (context == null) return 8;
         SharedPreferences p = prefs(context);
-        int v = p == null ? 4 : p.getInt(PREF_CLOUD_LENS_BLUR, 4);
+        int v = p == null ? 8 : p.getInt(PREF_CLOUD_LENS_BLUR, 8);
         return Math.max(0, Math.min(22, v));
     }
 
