@@ -224,8 +224,8 @@ public final class ReikoFluidCloudController {
 
         String title = decoding ? "Распознаю речь…" : "Рэйко слушает";
         String text = decoding
-                ? "GigaAM-v4 обрабатывает запись"
-                : (compactPhase ? "Диктовка активна · нажми «Стоп»" : "Говори — запись идёт во Fluid Cloud");
+                ? "Перевожу речь в текст…"
+                : "Запись с клавиатуры";
         String chipText = decoding ? "Распозн." : "Запись";
 
         b.setSmallIcon(smallIcon)
