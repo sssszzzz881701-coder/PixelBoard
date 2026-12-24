@@ -3357,7 +3357,7 @@ public final class GboardPatchesSettingsActivity extends Activity
         sections.add(new GboardPatchesSettingsContract.Section(
                 GboardSettingsText.get(context, R.string.gboard_patches_section_writing_tools),
                 writingToolsRows));
-        // 0925-13: Open test toggles & thematic cards
+        // 0925-14: Open test toggles & thematic cards
         List<GboardPatchesSettingsContract.Row> audioHeadsetRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         boolean vadNsOn = GboardVoiceSelectorSettings.isVadNsEnabled(context);
@@ -3459,7 +3459,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                     }, "ReikoBench").start();
                 }));
 
-        // 0925-13: Offline multi-profile Speaker Verification ("только я")
+        // 0925-14: Offline multi-profile Speaker Verification ("только я")
         boolean svOn = GboardVoiceSelectorSettings.isSpeakerVerifyEnabled(context);
         String svStatus = com.akshaykadam.pixelboard.extension.govorun.ReikoSpeakerVerifier.getStatusSummary(context);
         audioHeadsetRows.add(new GboardPatchesSettingsContract.ToggleRow(
@@ -3581,6 +3581,58 @@ public final class GboardPatchesSettingsActivity extends Activity
                             } catch (Throwable ignored) {}
                             renderCurrentScreenSafely();
                         })));
+        int voiceDraftCount = com.akshaykadam.pixelboard.extension.govorun.ReikoVoiceDraftStore.getCount(context);
+        audioHeadsetRows.add(new GboardPatchesSettingsContract.ActionRow(
+                "Черновики голоса (" + voiceDraftCount + ")",
+                voiceDraftCount == 0
+                        ? "Отдельный буфер для недовставленных диктовок — системный буфер обмена не засоряется."
+                        : "Недовставленные при сворачивании фразы. Нажми, чтобы скопировать нужную или удалить.",
+                true,
+                () -> {
+                    final java.util.List<com.akshaykadam.pixelboard.extension.govorun.ReikoVoiceDraftStore.DraftEntry> drafts =
+                            com.akshaykadam.pixelboard.extension.govorun.ReikoVoiceDraftStore.listDrafts(context);
+                    if (drafts.isEmpty()) {
+                        Toast.makeText(context, "Черновики голоса пока пусты", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    String[] labels = new String[drafts.size()];
+                    for (int i = 0; i < drafts.size(); i++) {
+                        com.akshaykadam.pixelboard.extension.govorun.ReikoVoiceDraftStore.DraftEntry e = drafts.get(i);
+                        String preview = e.text.length() > 70 ? e.text.substring(0, 70) + "…" : e.text;
+                        labels[i] = "[" + com.akshaykadam.pixelboard.extension.govorun.ReikoVoiceDraftStore.formatTime(e.ts) + "] " + preview;
+                    }
+                    new android.app.AlertDialog.Builder(context)
+                            .setTitle("Черновики голоса (" + drafts.size() + ")")
+                            .setItems(labels, (di, which) -> {
+                                final com.akshaykadam.pixelboard.extension.govorun.ReikoVoiceDraftStore.DraftEntry picked = drafts.get(which);
+                                new android.app.AlertDialog.Builder(context)
+                                        .setTitle("Черновик " + com.akshaykadam.pixelboard.extension.govorun.ReikoVoiceDraftStore.formatTime(picked.ts))
+                                        .setMessage(picked.text)
+                                        .setPositiveButton("В буфер обмена", (d2, w2) -> {
+                                            try {
+                                                android.content.ClipboardManager cm = (android.content.ClipboardManager)
+                                                        context.getSystemService(Context.CLIPBOARD_SERVICE);
+                                                if (cm != null) {
+                                                    cm.setPrimaryClip(android.content.ClipData.newPlainText("Рэйко (черновик)", picked.text));
+                                                    Toast.makeText(context, "Скопировано в обычный буфер", Toast.LENGTH_SHORT).show();
+                                                }
+                                            } catch (Throwable ignored) {}
+                                        })
+                                        .setNeutralButton("Удалить", (d2, w2) -> {
+                                            com.akshaykadam.pixelboard.extension.govorun.ReikoVoiceDraftStore.removeDraftAt(context, which);
+                                            renderCurrentScreenSafely();
+                                        })
+                                        .setNegativeButton("Закрыть", null)
+                                        .show();
+                            })
+                            .setNeutralButton("Очистить всё", (di, w) -> {
+                                com.akshaykadam.pixelboard.extension.govorun.ReikoVoiceDraftStore.clearAll(context);
+                                Toast.makeText(context, "Черновики голоса очищены", Toast.LENGTH_SHORT).show();
+                                renderCurrentScreenSafely();
+                            })
+                            .setNegativeButton("Закрыть", null)
+                            .show();
+                }));
         audioHeadsetRows.add(new GboardPatchesSettingsContract.ActionRow(
                 "Сбросить все образцы голоса",
                 "Удалит сохранённые профили (модель останется на устройстве).",
@@ -3594,16 +3646,16 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> aboutRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Версия сборки: (261223-0925-13) Рэйко",
+                "Версия сборки: (261223-0925-14) Рэйко",
                 "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
                 true,
-                () -> Toast.makeText(context, "Рэйко 261223-0925-13 • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+                () -> Toast.makeText(context, "Рэйко 261223-0925-14 • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
 
         sections.add(new GboardPatchesSettingsContract.Section(
                 "🎙️ Голос — " + GboardSettingsText.get(context, R.string.gboard_patches_section_rambler_voice),
                 ramblerRows));
         sections.add(new GboardPatchesSettingsContract.Section(
-                "🎙 Голос, звук и облачко (0925-13)",
+                "🎙 Голос, звук и облачко (0925-14)",
                 audioHeadsetRows));
         sections.add(new GboardPatchesSettingsContract.Section(
                 "ℹ️ О программе",

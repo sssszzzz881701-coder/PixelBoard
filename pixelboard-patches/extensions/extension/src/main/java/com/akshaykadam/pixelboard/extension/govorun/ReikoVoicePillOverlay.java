@@ -40,7 +40,7 @@ import android.widget.TextView;
 import com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings;
 
 /**
- * PixelBoard 1.4.2-voice-step4-eva14-0925-13 dictation overlay attached inside the IME Window decorView:
+ * PixelBoard 1.4.2-voice-step4-eva14-0925-14 dictation overlay attached inside the IME Window decorView:
  * - Zero extra permissions (no SYSTEM_ALERT_WINDOW).
  * - Borderless translucent purple RadialGradient cloud (dense violet core fading to 0% transparent edge; no blur).
  * - Smooth GPU breathing (~60 FPS frame step) with asymmetric EMA (attack=0.32, release=0.10, amp=+16%).
@@ -922,7 +922,7 @@ public final class ReikoVoicePillOverlay {
                 lastH = (int) h;
                 lastDecoding = decoding;
 
-                // 0925-13: Wide feathered frosted-glass cloud (no black hole, no harsh purple halo, no edge)
+                // 0925-14: Wide feathered frosted-glass cloud (no black hole, no harsh purple halo, no edge)
                 int c0 = decoding ? Color.argb(214, 48, 56, 78) : Color.argb(206, 38, 44, 62);
                 int c1 = decoding ? Color.argb(188, 52, 62, 86) : Color.argb(182, 42, 48, 68);
                 int c2 = Color.argb(118, 56, 66, 90);

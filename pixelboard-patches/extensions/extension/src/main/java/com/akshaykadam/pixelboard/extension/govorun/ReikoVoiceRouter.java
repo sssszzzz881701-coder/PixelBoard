@@ -774,24 +774,20 @@ public final class ReikoVoiceRouter {
                         committed = false;
                     }
                     if (!committed) {
+                        ReikoVoiceDraftStore.addDraft(appCtx, trimmed);
                         try {
-                            android.content.ClipboardManager cm = (android.content.ClipboardManager)
-                                    appCtx.getSystemService(Context.CLIPBOARD_SERVICE);
-                            if (cm != null) {
-                                cm.setPrimaryClip(android.content.ClipData.newPlainText("Рэйко", trimmed));
-                            }
+                            ReikoVoiceLogger.logEvent(appCtx, "DRAFT", "saved_commit_false",
+                                    new JSONObject().put("len", trimmed.length()));
                         } catch (Throwable ignored) {}
-                        toast(appCtx, "Не успела вставить в поле — сохранила в буфер");
+                        toast(appCtx, "Не успела в поле — сохранила в черновики голоса");
                     }
                 } else {
+                    ReikoVoiceDraftStore.addDraft(appCtx, trimmed);
                     try {
-                        android.content.ClipboardManager cm = (android.content.ClipboardManager)
-                                appCtx.getSystemService(Context.CLIPBOARD_SERVICE);
-                        if (cm != null) {
-                            cm.setPrimaryClip(android.content.ClipData.newPlainText("Рэйко", trimmed));
-                        }
+                        ReikoVoiceLogger.logEvent(appCtx, "DRAFT", "saved_no_ic",
+                                new JSONObject().put("len", trimmed.length()));
                     } catch (Throwable ignored) {}
-                    toast(appCtx, "Не успела вставить в поле — сохранила в буфер");
+                    toast(appCtx, "Не успела в поле — сохранила в черновики голоса");
                 }
             }
         });
