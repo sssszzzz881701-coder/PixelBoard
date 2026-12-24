@@ -589,7 +589,7 @@ public final class ReikoVoicePillOverlay {
             }
         } catch (Throwable ignored) {}
 
-        int fallbackFromBottom = toolbarMode ? 336f : 448f;
+        float fallbackFromBottom = toolbarMode ? 336f : 448f;
         int fallbackTop = decorH - Math.round(fallbackFromBottom * d) - pillHeightPx;
         return Math.max(minTopSafe, Math.min(fallbackTop, decorH - pillHeightPx - Math.round(16f * d)));
     }
