@@ -383,41 +383,6 @@ public final class ReikoVoicePillOverlay {
         // 0925-6: Keep fixed comfortable pill width (zero jumping/resizing!)
         if (currentPill == null) return;
         orbCollapsed = true;
-        return;
-        if (currentPill == null) return;
-        orbCollapsed = true;
-        final float d = currentPill.getContext().getResources().getDisplayMetrics().density;
-        final int orbSizePx = Math.round(46f * d);
-
-        if (currentOrbLabel != null) {
-            currentOrbLabel.animate()
-                    .alpha(0f)
-                    .setDuration(110L)
-                    .withEndAction(new Runnable() {
-                        @Override
-                        public void run() {
-                            if (!showing || decodingMode || currentPill == null || !orbCollapsed) return;
-                            if (currentOrbLabel != null) {
-                                currentOrbLabel.setVisibility(View.GONE);
-                            }
-                            currentPill.setPadding(0, 0, 0, 0);
-                            currentPill.setMinimumWidth(0);
-                            if (orbListenBg != null) {
-                                orbListenBg.setCornerRadius(orbSizePx / 2f);
-                                currentPill.setBackground(orbListenBg);
-                            }
-                            ViewGroup.LayoutParams lp = currentPill.getLayoutParams();
-                            if (lp instanceof FrameLayout.LayoutParams) {
-                                FrameLayout.LayoutParams flp = (FrameLayout.LayoutParams) lp;
-                                flp.width = orbSizePx;
-                                flp.height = orbSizePx;
-                                currentPill.setLayoutParams(flp);
-                            }
-                            currentPill.requestLayout();
-                        }
-                    })
-                    .start();
-        }
     }
 
     private static void expandOrbToDecoding() {
