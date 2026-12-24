@@ -26,6 +26,7 @@ public final class GboardVoiceSelectorSettings {
     public static final String PREF_VOICE_MODE = "pref_reiko_voice_mode";
     public static final String PREF_ENABLED_ENGINES = "pref_reiko_enabled_engines";
     public static final String PREF_POSTPROC_MODE = "pref_reiko_postproc_mode";
+    public static final String PREF_VOICE_UI_MODE = "pref_reiko_voice_ui_mode";
     public static final String LEGACY_PREF_GOVORUN = "pref_govorun_voice_enabled";
     private static final String ENGINE_MIRROR_FILE = "reiko_voice_engine.txt";
 
@@ -42,6 +43,10 @@ public final class GboardVoiceSelectorSettings {
     public static final String POSTPROC_QWEN = "qwen";
     public static final String POSTPROC_GEMMA = "gemma";
     public static final String POSTPROC_OPENAI = "openai";
+
+    public static final String UI_MODE_OVAL = "oval";
+    public static final String UI_MODE_TOOLBAR = "toolbar";
+    public static final String UI_MODE_FIELD = "field";
 
     private static volatile String cachedMirrorEngine;
     private static volatile long cachedMirrorMtime = -1L;
@@ -261,6 +266,23 @@ public final class GboardVoiceSelectorSettings {
         if (context == null) return POSTPROC_E2E;
         SharedPreferences p = prefs(context);
         return p == null ? POSTPROC_E2E : p.getString(PREF_POSTPROC_MODE, POSTPROC_E2E);
+    }
+
+    public static String getVoiceUiMode(Context context) {
+        if (context == null) return UI_MODE_OVAL;
+        SharedPreferences p = prefs(context);
+        String v = p == null ? UI_MODE_OVAL : p.getString(PREF_VOICE_UI_MODE, UI_MODE_OVAL);
+        if (UI_MODE_TOOLBAR.equals(v) || UI_MODE_FIELD.equals(v)) return v;
+        return UI_MODE_OVAL;
+    }
+
+    public static void setVoiceUiMode(Context context, String mode) {
+        if (context == null) return;
+        String safe = (UI_MODE_TOOLBAR.equals(mode) || UI_MODE_FIELD.equals(mode)) ? mode : UI_MODE_OVAL;
+        SharedPreferences p = prefs(context);
+        if (p != null) {
+            p.edit().putString(PREF_VOICE_UI_MODE, safe).commit();
+        }
     }
 
     public static void setPostProcMode(Context context, String mode) {

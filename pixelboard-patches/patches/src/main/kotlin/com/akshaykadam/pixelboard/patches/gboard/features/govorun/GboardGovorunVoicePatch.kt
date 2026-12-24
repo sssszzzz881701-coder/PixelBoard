@@ -92,7 +92,13 @@ internal val gboardGovorunVoicePatch = bytecodePatch(
             }
             if (finishMethod != null) {
                 if (finishMethod.implementation?.instructions?.none { it.isMethodReference(finishRef) } == true) {
-                    finishMethod.addInstructions(0, "invoke-static/range {p0 .. p0}, $finishRef")
+                    finishMethod.addInstructions(
+                    0,
+                    """
+                    invoke-static/range {p0 .. p0}, $finishRef
+                    invoke-static/range {p0 .. p0}, Lcom/akshaykadam/pixelboard/extension/govorun/ReikoVoiceRouter;->onKeyboardHidden(Landroid/content/Context;)V
+                    """.trimIndent(),
+                )
                 }
             }
         }

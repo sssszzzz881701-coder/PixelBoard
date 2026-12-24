@@ -28,6 +28,8 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings;
+
 /**
  * PixelBoard 1.4.2-voice-step4-eva14-0925-5 hybrid dictation overlay attached inside the IME Window decorView:
  * - Zero extra permissions (no SYSTEM_ALERT_WINDOW).
@@ -118,8 +120,8 @@ public final class ReikoVoicePillOverlay {
                 v = (Vibrator) ctx.getSystemService(Context.VIBRATOR_SERVICE);
             }
             if (v != null && v.hasVibrator()) {
-                long dur = kind == HAPTIC_START ? 22L : (kind == HAPTIC_CANCEL ? 30L : 16L);
-                int amp = kind == HAPTIC_START ? 190 : (kind == HAPTIC_CANCEL ? 150 : 140);
+                long dur = kind == HAPTIC_START ? 38L : (kind == HAPTIC_CANCEL ? 42L : 30L);
+                int amp = kind == HAPTIC_START ? 245 : (kind == HAPTIC_CANCEL ? 200 : 225);
                 if (Build.VERSION.SDK_INT >= 26) {
                     v.vibrate(VibrationEffect.createOneShot(dur, amp));
                 } else {
@@ -299,27 +301,28 @@ public final class ReikoVoicePillOverlay {
         final Context ctx = ime;
         final float d = ctx.getResources().getDisplayMetrics().density;
 
-        int pillHeightPx = Math.round(44f * d);
-        int topMarginPx = computeAnchorTopInDecor(w, decor, pillHeightPx, d);
+        String uiMode = GboardVoiceSelectorSettings.getVoiceUiMode(ctx);
+        boolean isToolbarMode = GboardVoiceSelectorSettings.UI_MODE_TOOLBAR.equals(uiMode);
+        boolean isFieldMode = GboardVoiceSelectorSettings.UI_MODE_FIELD.equals(uiMode);
+        int pillHeightPx = Math.round((isToolbarMode ? 36f : 44f) * d);
+        int topMarginPx = computeAnchorTopInDecor(w, decor, pillHeightPx, d, isToolbarMode);
 
         orbListenBg = new GradientDrawable();
         orbListenBg.setShape(GradientDrawable.RECTANGLE);
         orbListenBg.setCornerRadius(pillHeightPx / 2f);
-        orbListenBg.setColor(Color.parseColor("#AD161426"));
-        orbListenBg.setStroke(Math.max(2, Math.round(1.4f * d)), Color.parseColor("#99A855F7"));
+        orbListenBg.setColor(Color.parseColor("#8A161426"));
 
         orbDecodeBg = new GradientDrawable();
         orbDecodeBg.setShape(GradientDrawable.RECTANGLE);
         orbDecodeBg.setCornerRadius(pillHeightPx / 2f);
-        orbDecodeBg.setColor(Color.parseColor("#B5161426"));
-        orbDecodeBg.setStroke(Math.max(2, Math.round(1.4f * d)), Color.parseColor("#AAE879F9"));
+        orbDecodeBg.setColor(Color.parseColor("#A3161426"));
 
         LinearLayout container = new LinearLayout(ctx);
         container.setTag(TAG_PILL);
         container.setOrientation(LinearLayout.HORIZONTAL);
         container.setGravity(Gravity.CENTER);
         container.setPadding(Math.round(12f * d), 0, Math.round(16f * d), 0);
-        container.setMinimumWidth(Math.round(142f * d));
+        container.setMinimumWidth(Math.round((isFieldMode ? 148f : (isToolbarMode ? 210f : 248f)) * d));
         if (Build.VERSION.SDK_INT >= 21) {
             container.setElevation(8f * d);
         }
@@ -377,6 +380,10 @@ public final class ReikoVoicePillOverlay {
     }
 
     private static void collapsePillToOrb() {
+        // 0925-6: Keep fixed comfortable pill width (zero jumping/resizing!)
+        if (currentPill == null) return;
+        orbCollapsed = true;
+        return;
         if (currentPill == null) return;
         orbCollapsed = true;
         final float d = currentPill.getContext().getResources().getDisplayMetrics().density;
@@ -459,7 +466,7 @@ public final class ReikoVoicePillOverlay {
         final float d = ctx.getResources().getDisplayMetrics().density;
 
         int pillHeightPx = Math.round(40f * d);
-        int topMarginPx = computeAnchorTopInDecor(w, decor, pillHeightPx, d);
+        int topMarginPx = computeAnchorTopInDecor(w, decor, pillHeightPx, d, false);
 
         LinearLayout pill = new LinearLayout(ctx);
         pill.setTag(TAG_PILL);
@@ -562,13 +569,13 @@ public final class ReikoVoicePillOverlay {
     /**
      * Anchor just above the visible keyboard toolbar, safely BELOW any top search bar.
      */
-    private static int computeAnchorTopInDecor(Window w, ViewGroup decor, int pillHeightPx, float d) {
+    private static int computeAnchorTopInDecor(Window w, ViewGroup decor, int pillHeightPx, float d, boolean toolbarMode) {
         int decorH = decor.getHeight();
         int[] dLoc = new int[2];
         decor.getLocationInWindow(dLoc);
 
-        int gapPx = Math.round(10f * d);
-        int minTopSafe = Math.round(decorH * 0.42f); // Never sit in the upper half over search bars
+        int gapPx = Math.round((toolbarMode ? 4f : 112f) * d);
+        int minTopSafe = Math.round(decorH * 0.30f); // Safely below top search bars, at the "bird" sweet spot
 
         try {
             View inputArea = w.findViewById(android.R.id.inputArea);
@@ -582,8 +589,8 @@ public final class ReikoVoicePillOverlay {
             }
         } catch (Throwable ignored) {}
 
-        // Reliable screen-relative fallback right above a standard keyboard toolbar
-        int fallbackTop = decorH - Math.round(340f * d) - pillHeightPx;
+        int fallbackFromBottom = toolbarMode ? 336f : 448f;
+        int fallbackTop = decorH - Math.round(fallbackFromBottom * d) - pillHeightPx;
         return Math.max(minTopSafe, Math.min(fallbackTop, decorH - pillHeightPx - Math.round(16f * d)));
     }
 

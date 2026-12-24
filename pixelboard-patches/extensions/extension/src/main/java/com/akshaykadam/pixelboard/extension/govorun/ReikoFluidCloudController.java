@@ -298,19 +298,19 @@ public final class ReikoFluidCloudController {
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         p.setColor(Color.WHITE);
         p.setStyle(Paint.Style.FILL);
-        float[] heights = decoding
-                ? new float[]{0.35f, 0.55f, 0.42f, 0.60f, 0.35f}
-                : (tall ? new float[]{0.32f, 0.66f, 0.90f, 0.62f, 0.36f} : new float[]{0.28f, 0.58f, 0.80f, 0.52f, 0.28f});
-        float step = s / 5f;
-        float barW = step * 0.55f;
-        float cy = s / 2f;
-        RectF r = new RectF();
-        for (int i = 0; i < 5; i++) {
-            float cx = i * step + step / 2f;
-            float hh = (s * 0.42f) * heights[i];
-            r.set(cx - barW / 2f, cy - hh, cx + barW / 2f, cy + hh);
-            c.drawRoundRect(r, barW / 2f, barW / 2f, p);
-        }
+        float cx = s / 2f;
+        // Mic capsule
+        RectF cap = new RectF(cx - s * 0.16f, s * 0.12f, cx + s * 0.16f, s * 0.56f);
+        c.drawRoundRect(cap, s * 0.16f, s * 0.16f, p);
+        // Mic cradle arc
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(s * 0.085f);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        RectF arc = new RectF(cx - s * 0.27f, s * 0.26f, cx + s * 0.27f, s * 0.68f);
+        c.drawArc(arc, 0f, 180f, false, p);
+        // Stem + base
+        c.drawLine(cx, s * 0.68f, cx, s * 0.85f, p);
+        c.drawLine(cx - s * 0.18f, s * 0.85f, cx + s * 0.18f, s * 0.85f, p);
         return Icon.createWithBitmap(bmp);
     }
 
@@ -321,26 +321,21 @@ public final class ReikoFluidCloudController {
         Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG);
         bg.setColor(decoding ? COLOR_DECODING : COLOR_STOP_BG);
         bg.setStyle(Paint.Style.FILL);
-        c.drawCircle(s / 2f, s / 2f, s * 0.46f, bg);
+        c.drawCircle(s / 2f, s / 2f, s * 0.47f, bg);
 
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         p.setColor(Color.WHITE);
         p.setStyle(Paint.Style.FILL);
-        float[] heights = decoding
-                ? new float[]{0.30f, 0.58f, 0.42f, 0.58f, 0.30f}
-                : new float[]{0.30f, 0.62f, 0.92f, 0.62f, 0.30f};
-        float innerW = s * 0.54f;
-        float startX = (s - innerW) / 2f;
-        float step = innerW / 5f;
-        float barW = step * 0.56f;
-        float cy = s / 2f;
-        RectF r = new RectF();
-        for (int i = 0; i < 5; i++) {
-            float cx = startX + i * step + step / 2f;
-            float hh = (s * 0.28f) * heights[i];
-            r.set(cx - barW / 2f, cy - hh, cx + barW / 2f, cy + hh);
-            c.drawRoundRect(r, barW / 2f, barW / 2f, p);
-        }
+        float cx = s / 2f;
+        RectF cap = new RectF(cx - s * 0.11f, s * 0.22f, cx + s * 0.11f, s * 0.54f);
+        c.drawRoundRect(cap, s * 0.11f, s * 0.11f, p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(s * 0.06f);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        RectF arc = new RectF(cx - s * 0.19f, s * 0.34f, cx + s * 0.19f, s * 0.64f);
+        c.drawArc(arc, 0f, 180f, false, p);
+        c.drawLine(cx, s * 0.64f, cx, s * 0.76f, p);
+        c.drawLine(cx - s * 0.12f, s * 0.76f, cx + s * 0.12f, s * 0.76f, p);
         return Icon.createWithBitmap(bmp);
     }
 }

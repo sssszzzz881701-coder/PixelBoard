@@ -60,6 +60,14 @@ public final class ReikoVoiceRouter {
 
     private ReikoVoiceRouter() {}
 
+    public static void onKeyboardHidden(final Context context) {
+        if (!LISTENING.get()) return;
+        try {
+            ReikoVoiceLogger.log(context != null ? context : activeAppContext, "AUTO_STOP", "keyboard_hidden");
+        } catch (Throwable ignored) {}
+        stopGovorunDictation("Вставляю…", false);
+    }
+
     public static boolean isGovorunListening() {
         return LISTENING.get();
     }
@@ -384,7 +392,14 @@ public final class ReikoVoiceRouter {
                     } catch (Throwable ignored) {}
                     ic.commitText(prefix + trimmed, 1);
                 } else {
-                    toast(appCtx, "GigaAM-v4: " + trimmed);
+                    try {
+                        android.content.ClipboardManager cm = (android.content.ClipboardManager)
+                                appCtx.getSystemService(Context.CLIPBOARD_SERVICE);
+                        if (cm != null) {
+                            cm.setPrimaryClip(android.content.ClipData.newPlainText("Рэйко", trimmed));
+                        }
+                    } catch (Throwable ignored) {}
+                    toast(appCtx, "Скопировано в буфер: " + trimmed);
                 }
             }
         });

@@ -3269,6 +3269,37 @@ public final class GboardPatchesSettingsActivity extends Activity
                             renderCurrentScreenSafely();
                         })));
 
+        String curUiMode = GboardVoiceSelectorSettings.getVoiceUiMode(context);
+        String curUiLabel = GboardVoiceSelectorSettings.UI_MODE_TOOLBAR.equals(curUiMode)
+                ? "В тулбаре клавиатуры"
+                : GboardVoiceSelectorSettings.UI_MODE_FIELD.equals(curUiMode)
+                ? "В поле ввода (компактный)"
+                : "Овал над клавиатурой (Material 3)";
+        ramblerRows.add(new GboardPatchesSettingsContract.ActionRow(
+                "Режим индикации голоса: " + curUiLabel,
+                "Лёгкий плоский Material 3 (переключается мгновенно, без перезагрузки).",
+                true,
+                () -> showChoiceDialog(
+                        "Режим индикации голоса",
+                        new String[] {
+                                "Овал над клавиатурой (Material 3)",
+                                "В тулбаре клавиатуры",
+                                "В поле ввода (компактный)"
+                        },
+                        new String[] {
+                                GboardVoiceSelectorSettings.UI_MODE_OVAL,
+                                GboardVoiceSelectorSettings.UI_MODE_TOOLBAR,
+                                GboardVoiceSelectorSettings.UI_MODE_FIELD
+                        },
+                        GboardVoiceSelectorSettings.getVoiceUiMode(context),
+                        null,
+                        null,
+                        selected -> {
+                            GboardVoiceSelectorSettings.setVoiceUiMode(context, selected);
+                            Toast.makeText(context, "Режим индикации: " + selected, Toast.LENGTH_SHORT).show();
+                            renderCurrentScreenSafely();
+                        })));
+
         List<GboardPatchesSettingsContract.Row> uiRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
 
