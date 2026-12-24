@@ -27,6 +27,7 @@ public final class GboardVoiceSelectorSettings {
     public static final String PREF_ENABLED_ENGINES = "pref_reiko_enabled_engines";
     public static final String PREF_POSTPROC_MODE = "pref_reiko_postproc_mode";
     public static final String PREF_VOICE_UI_MODE = "pref_reiko_voice_ui_mode";
+    public static final String PREF_LIVE_PARTIAL_TEXT = "pref_reiko_live_partial_text";
     public static final String LEGACY_PREF_GOVORUN = "pref_govorun_voice_enabled";
     private static final String ENGINE_MIRROR_FILE = "reiko_voice_engine.txt";
 
@@ -274,6 +275,20 @@ public final class GboardVoiceSelectorSettings {
         String v = p == null ? UI_MODE_OVAL : p.getString(PREF_VOICE_UI_MODE, UI_MODE_OVAL);
         if (UI_MODE_TOOLBAR.equals(v) || UI_MODE_FIELD.equals(v)) return v;
         return UI_MODE_OVAL;
+    }
+
+    public static boolean isLivePartialTextEnabled(Context context) {
+        if (context == null) return true;
+        SharedPreferences p = prefs(context);
+        return p == null || p.getBoolean(PREF_LIVE_PARTIAL_TEXT, true);
+    }
+
+    public static void setLivePartialTextEnabled(Context context, boolean enabled) {
+        if (context == null) return;
+        SharedPreferences p = prefs(context);
+        if (p != null) {
+            p.edit().putBoolean(PREF_LIVE_PARTIAL_TEXT, enabled).commit();
+        }
     }
 
     public static void setVoiceUiMode(Context context, String mode) {

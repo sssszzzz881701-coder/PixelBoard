@@ -30,7 +30,7 @@ import java.lang.reflect.Method;
  * - Vivid purple-violet palette (#A855F7 / #C084FC / #9333EA).
  */
 public final class ReikoFluidCloudController {
-    private static final String CHANNEL_ID = "reiko_voice_fluid_v1";
+    private static final String CHANNEL_ID = "reiko_voice_fluid_silent_v2";
     private static final int NOTIF_ID = 4925;
 
     private static final String ACTION_STOP = "com.rpixlboard.keyboard.action.FLUID_VOICE_STOP";
@@ -168,7 +168,7 @@ public final class ReikoFluidCloudController {
         NotificationChannel ch = new NotificationChannel(
                 CHANNEL_ID,
                 "Голосовой ввод Рэйко (Fluid Cloud)",
-                NotificationManager.IMPORTANCE_HIGH
+                NotificationManager.IMPORTANCE_DEFAULT
         );
         ch.setDescription("Живой статус диктовки во Fluid Cloud");
         ch.setShowBadge(false);
@@ -234,13 +234,13 @@ public final class ReikoFluidCloudController {
                 .setContentTitle(title)
                 .setContentText(text)
                 .setOngoing(true)
-                .setOnlyAlertOnce(compactPhase || decoding)
+                .setOnlyAlertOnce(true)
                 .setShowWhen(true)
                 .setWhen(startWallMs > 0L ? startWallMs : System.currentTimeMillis())
                 .setUsesChronometer(!decoding)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setCategory(Notification.CATEGORY_PROGRESS)
-                .setPriority(Notification.PRIORITY_MAX);
+                .setPriority(Notification.PRIORITY_DEFAULT);
 
         if (Build.VERSION.SDK_INT >= 26) {
             b.setColorized(false);

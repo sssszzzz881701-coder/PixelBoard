@@ -285,6 +285,10 @@ public final class ReikoVoiceRouter {
                     } catch (Throwable ignored) {}
 
                     long lastRmsPushMs = 0L;
+                    long lastPartialMs = startMs;
+                    int recentPeakRms = 0;
+                    final java.util.concurrent.atomic.AtomicBoolean partialBusy = new java.util.concurrent.atomic.AtomicBoolean(false);
+                    final boolean livePartialEnabled = GboardVoiceSelectorSettings.isLivePartialTextEnabled(appCtx);
                     while (LISTENING.get() && sessionId.equals(activeSessionId)) {
                         int read = rec.read(chunk, 0, chunk.length);
                         if (read > 0) {
@@ -304,7 +308,34 @@ public final class ReikoVoiceRouter {
                             if (chunkSamples > 0 && nowMs - lastRmsPushMs >= 45L) {
                                 lastRmsPushMs = nowMs;
                                 int chunkRms = (int) Math.sqrt(chunkSumSq / chunkSamples);
+                                if (chunkRms > recentPeakRms) recentPeakRms = chunkRms;
                                 ReikoVoicePillOverlay.updateRms(chunkRms);
+                            }
+                            if (livePartialEnabled
+                                    && totalBytes >= 19200L
+                                    && recentPeakRms >= 140
+                                    && nowMs - lastPartialMs >= 1050L
+                                    && partialBusy.compareAndSet(false, true)) {
+                                lastPartialMs = nowMs;
+                                recentPeakRms = 0;
+                                final byte[] snap = pcm.toByteArray();
+                                final String partialSession = sessionId;
+                                new Thread(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        try {
+                                            if (!LISTENING.get() || !partialSession.equals(activeSessionId)) return;
+                                            String partial = ReikoGigaAmEngine.decodePartialPcm16(appCtx, snap, snap.length);
+                                            if (!LISTENING.get() || !partialSession.equals(activeSessionId)) return;
+                                            if (partial != null && !partial.isEmpty()) {
+                                                ReikoVoicePillOverlay.updatePartialText(partial);
+                                            }
+                                        } catch (Throwable ignored) {
+                                        } finally {
+                                            partialBusy.set(false);
+                                        }
+                                    }
+                                }, "reiko-gigaam-partial").start();
                             }
                         } else if (read < 0) {
                             break;

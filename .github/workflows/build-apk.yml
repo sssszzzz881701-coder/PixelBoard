@@ -9,7 +9,7 @@ on:
       release_tag:
         description: "Release tag (e.g. v1.4.2-voice-step4-eva6-261222-1800)"
         required: true
-        default: "v1.4.2-voice-step4-eva14-0925-6-261223-0925-6"
+        default: "v1.4.2-voice-step4-eva14-0925-6-261223-0925-7"
 permissions:
   contents: write
   packages: read
