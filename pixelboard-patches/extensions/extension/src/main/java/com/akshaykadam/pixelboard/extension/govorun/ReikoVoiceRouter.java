@@ -49,6 +49,7 @@ public final class ReikoVoiceRouter {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final AtomicBoolean LISTENING = new AtomicBoolean(false);
     private static final AtomicBoolean CANCELLED = new AtomicBoolean(false);
+    private static final AtomicBoolean INLINE_COMPOSING = new AtomicBoolean(false);
     private static volatile IRecognitionService activeService;
     private static volatile ServiceConnection activeConnection;
     private static volatile Context activeAppContext;
@@ -328,7 +329,12 @@ public final class ReikoVoiceRouter {
                                             String partial = ReikoGigaAmEngine.decodePartialPcm16(appCtx, snap, snap.length);
                                             if (!LISTENING.get() || !partialSession.equals(activeSessionId)) return;
                                             if (partial != null && !partial.isEmpty()) {
-                                                ReikoVoicePillOverlay.updatePartialText(partial);
+                                                if (GboardVoiceSelectorSettings.UI_MODE_FIELD.equals(
+                                                        GboardVoiceSelectorSettings.getVoiceUiMode(appCtx))) {
+                                                    updateInlineComposing(partial);
+                                                } else {
+                                                    ReikoVoicePillOverlay.updatePartialText(partial);
+                                                }
                                             }
                                         } catch (Throwable ignored) {
                                         } finally {
@@ -352,6 +358,7 @@ public final class ReikoVoiceRouter {
                     } catch (Throwable ignored) {}
 
                     if (CANCELLED.get()) {
+                        clearInlineComposing();
                         byte[] rawCancel = pcm.toByteArray();
                         ReikoAudioDebugStore.saveSample(appCtx, rawCancel, rawCancel.length, durMs, rms, "", true);
                         ReikoVoiceLogger.log(appCtx, "GIGAAM", "cancelled_skip_decode");
@@ -375,6 +382,7 @@ public final class ReikoVoiceRouter {
                     toast(appCtx, "Ошибка GigaAM-v4: " + err.getMessage());
                 } finally {
                     try { if (rec != null) { rec.stop(); rec.release(); } } catch (Throwable ignored) {}
+                    clearInlineComposing();
                     activeInAppGigaAm = false;
                     activeSessionId = null;
                     CANCELLED.set(false);
@@ -403,6 +411,49 @@ public final class ReikoVoiceRouter {
         return c == '.' || c == ',' || c == '!' || c == '?' || c == ':' || c == ';' || c == ')' || c == ']' || c == '\u00BB';
     }
 
+    private static void updateInlineComposing(final String partial) {
+        if (partial == null || partial.trim().isEmpty()) return;
+        final String trimmed = partial.trim();
+        MAIN.post(new Runnable() {
+            @Override
+            public void run() {
+                if (!LISTENING.get() || CANCELLED.get()) return;
+                InputConnection ic = GboardTrackpadRuntime.getCurrentInputConnection();
+                if (ic == null) return;
+                try {
+                    String prefix = "";
+                    if (INLINE_COMPOSING.get()) {
+                        ic.setComposingText("", 1);
+                    }
+                    CharSequence before = ic.getTextBeforeCursor(4, 0);
+                    if (before != null && before.length() > 0) {
+                        char last = before.charAt(before.length() - 1);
+                        if (!Character.isWhitespace(last) && !startsWithClosingPunct(trimmed)) {
+                            prefix = " ";
+                        }
+                    }
+                    ic.setComposingText(prefix + trimmed, 1);
+                    INLINE_COMPOSING.set(true);
+                } catch (Throwable ignored) {}
+            }
+        });
+    }
+
+    private static void clearInlineComposing() {
+        if (!INLINE_COMPOSING.getAndSet(false)) return;
+        MAIN.post(new Runnable() {
+            @Override
+            public void run() {
+                InputConnection ic = GboardTrackpadRuntime.getCurrentInputConnection();
+                if (ic == null) return;
+                try {
+                    ic.setComposingText("", 1);
+                    ic.finishComposingText();
+                } catch (Throwable ignored) {}
+            }
+        });
+    }
+
     private static void commitTextOrToast(final Context appCtx, final String text) {
         if (text == null || text.trim().isEmpty()) return;
         final String trimmed = text.trim();
@@ -411,6 +462,9 @@ public final class ReikoVoiceRouter {
             public void run() {
                 InputConnection ic = GboardTrackpadRuntime.getCurrentInputConnection();
                 if (ic != null) {
+                    if (INLINE_COMPOSING.getAndSet(false)) {
+                        try { ic.setComposingText("", 1); } catch (Throwable ignored) {}
+                    }
                     String prefix = "";
                     try {
                         CharSequence before = ic.getTextBeforeCursor(4, 0);

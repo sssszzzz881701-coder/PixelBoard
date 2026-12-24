@@ -587,8 +587,15 @@ public final class ReikoVoicePillOverlay {
         int[] dLoc = new int[2];
         decor.getLocationInWindow(dLoc);
 
-        int gapPx = Math.round((toolbarMode ? 4f : 148f) * d);
-        int minTopSafe = Math.round(decorH * 0.24f); // Raised to "Название" / red bird sweet spot
+        if (!toolbarMode) {
+            // Target zone from 24915.jpg / 24913.jpg: right below top search bar (~13.5% from top, within 12-18%)
+            int topZone = Math.round(decorH * 0.135f);
+            int maxTop = Math.max(topZone, decorH - pillHeightPx - Math.round(16f * d));
+            return Math.min(topZone, maxTop);
+        }
+
+        int gapPx = 0; // Flush directly against visible keyboard toolbar edge
+        int minTopSafe = Math.round(decorH * 0.135f);
 
         try {
             View inputArea = w.findViewById(android.R.id.inputArea);
@@ -602,7 +609,7 @@ public final class ReikoVoicePillOverlay {
             }
         } catch (Throwable ignored) {}
 
-        float fallbackFromBottom = toolbarMode ? 336f : 500f;
+        float fallbackFromBottom = 332f;
         int fallbackTop = decorH - Math.round(fallbackFromBottom * d) - pillHeightPx;
         return Math.max(minTopSafe, Math.min(fallbackTop, decorH - pillHeightPx - Math.round(16f * d)));
     }
