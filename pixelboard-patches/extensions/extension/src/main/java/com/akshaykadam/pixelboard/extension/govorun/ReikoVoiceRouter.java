@@ -365,6 +365,19 @@ public final class ReikoVoiceRouter {
         }
     }
 
+    private static String filterInterjectionOnly(String text) {
+        if (text == null) return "";
+        String t = text.trim();
+        if (t.isEmpty()) return "";
+        String norm = t.toLowerCase(java.util.Locale.ROOT).replaceAll("[.,!?…—–-]", "").trim();
+        if ("ohh".equals(norm) || "oh".equals(norm) || "uh".equals(norm) || "um".equals(norm)
+                || "hmm".equals(norm) || "mmhmm".equals(norm) || "mhm".equals(norm)
+                || "аа".equals(norm) || "ээ".equals(norm) || "мм".equals(norm)) {
+            return "";
+        }
+        return t;
+    }
+
     private static void appendWithSpace(StringBuilder sb, String chunk) {
         if (chunk == null) return;
         String clean = chunk.trim();
@@ -514,7 +527,15 @@ public final class ReikoVoiceRouter {
                                     ReikoVoiceLogger.logEvent(appCtx, "GIGAAM", "VAD_CUT",
                                             new JSONObject().put("chunk_ms", chunkDurMs).put("silence_ms", silenceDurMs).put("bytes", cutBytes.length));
                                     String cutText = ReikoGigaAmEngine.decodePcm16(appCtx, cutBytes, cutBytes.length);
-                                    appendWithSpace(committedChunks, cutText);
+                                    cutText = filterInterjectionOnly(cutText);
+                                    if (!cutText.isEmpty()) {
+                                        ReikoSpeakerVerifier.VerifyResult sv = ReikoSpeakerVerifier.verifyPcm16(appCtx, cutBytes, cutBytes.length);
+                                        if (sv.passed) {
+                                            appendWithSpace(committedChunks, cutText);
+                                        } else {
+                                            toast(appCtx, "Чужой голос отклонён (" + String.format(java.util.Locale.US, "%.2f", sv.score) + ")");
+                                        }
+                                    }
                                     long cutDecMs = SystemClock.uptimeMillis() - tCut0;
                                     ReikoVoiceLogger.logEvent(appCtx, "GIGAAM", "CHUNK_DEC",
                                             new JSONObject().put("dec_ms", cutDecMs).put("len", cutText == null ? 0 : cutText.length()));
@@ -594,7 +615,15 @@ public final class ReikoVoiceRouter {
                         byte[] tailRaw = activePcm.toByteArray();
                         if (tailRaw.length >= 3200) {
                             String tailText = ReikoGigaAmEngine.decodePcm16(appCtx, tailRaw, tailRaw.length);
-                            appendWithSpace(committedChunks, tailText);
+                            tailText = filterInterjectionOnly(tailText);
+                            if (!tailText.isEmpty()) {
+                                ReikoSpeakerVerifier.VerifyResult sv = ReikoSpeakerVerifier.verifyPcm16(appCtx, tailRaw, tailRaw.length);
+                                if (sv.passed) {
+                                    appendWithSpace(committedChunks, tailText);
+                                } else {
+                                    toast(appCtx, "Чужой голос / фон отклонён (" + String.format(java.util.Locale.US, "%.2f", sv.score) + ")");
+                                }
+                            }
                         }
                         String finalText = committedChunks.toString().trim();
                         if (debugWavOn) {

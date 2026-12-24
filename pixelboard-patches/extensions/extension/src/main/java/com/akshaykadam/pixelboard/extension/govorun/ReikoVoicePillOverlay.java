@@ -22,7 +22,9 @@ import android.text.Spanned;
 import android.text.TextUtils;
 import android.text.style.StyleSpan;
 import android.util.TypedValue;
+import android.view.Choreographer;
 import android.view.Gravity;
+import android.view.WindowManager;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.ViewGroup;
@@ -35,7 +37,7 @@ import android.widget.TextView;
 import com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings;
 
 /**
- * PixelBoard 1.4.2-voice-step4-eva14-0925-10 dictation overlay attached inside the IME Window decorView:
+ * PixelBoard 1.4.2-voice-step4-eva14-0925-11 dictation overlay attached inside the IME Window decorView:
  * - Zero extra permissions (no SYSTEM_ALERT_WINDOW).
  * - Borderless translucent purple RadialGradient cloud (dense violet core fading to 0% transparent edge; no blur).
  * - Smooth GPU breathing (~60 FPS frame step) with asymmetric EMA (attack=0.32, release=0.10, amp=+16%).
@@ -52,7 +54,7 @@ public final class ReikoVoicePillOverlay {
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final String TAG_PILL = "reiko_voice_pill_eva14";
-    private static final long TICK_INTERVAL_MS = 16L; // ~60 FPS smooth GPU animation
+    private static final float TARGET_REFRESH_HZ = 120f;
 
     private static final float EMA_ATTACK = 0.045f;
     private static final float EMA_RELEASE = 0.025f;
@@ -68,6 +70,13 @@ public final class ReikoVoicePillOverlay {
 
     private static OrbPulseView currentOrbPulse;
     private static TextView currentOrbLabel;
+    private static FrameLayout currentMarqueeViewport;
+    private static View currentLeftFade;
+    private static float marqueeTargetTx = 0f;
+    private static float marqueeCurrentTx = 0f;
+    private static long lastFrameNanos = 0L;
+    private static float prevPreferredRefreshRate = 0f;
+    private static boolean refreshRateHintActive = false;
     private static boolean orbMode;
     private static boolean orbCollapsed;
     private static boolean speechStarted;
@@ -80,16 +89,29 @@ public final class ReikoVoicePillOverlay {
     private static volatile int latestRms;
     private static float smoothedEnergy = 0f;
 
-    private static final Runnable TICK_RUNNABLE = new Runnable() {
+    private static final Choreographer.FrameCallback FRAME_CALLBACK = new Choreographer.FrameCallback() {
         @Override
-        public void run() {
-            if (!showing || currentRoot == null) return;
+        public void doFrame(long frameTimeNanos) {
+            if (!showing || currentRoot == null) {
+                lastFrameNanos = 0L;
+                return;
+            }
+            float dtSec;
+            if (lastFrameNanos == 0L || frameTimeNanos <= lastFrameNanos) {
+                dtSec = 1f / TARGET_REFRESH_HZ;
+            } else {
+                dtSec = Math.min(0.05f, (frameTimeNanos - lastFrameNanos) / 1_000_000_000f);
+            }
+            lastFrameNanos = frameTimeNanos;
+            float dtNorm = dtSec * 60f; // normalize EMA gains so motion feels identical at 60/90/120/144 Hz
+
             float norm = (float) Math.min(1.0, Math.sqrt(Math.max(0, latestRms) / 4200.0));
             if (decodingMode) {
                 float idlePulse = 0.28f + 0.10f * (float) Math.sin(SystemClock.uptimeMillis() / 220.0);
-                smoothedEnergy += (idlePulse - smoothedEnergy) * 0.12f;
+                smoothedEnergy += (idlePulse - smoothedEnergy) * (1f - (float) Math.pow(1f - 0.12f, dtNorm));
             } else {
-                float alpha = norm > smoothedEnergy ? EMA_ATTACK : EMA_RELEASE;
+                float baseAlpha = norm > smoothedEnergy ? EMA_ATTACK : EMA_RELEASE;
+                float alpha = 1f - (float) Math.pow(1f - baseAlpha, dtNorm);
                 smoothedEnergy += (norm - smoothedEnergy) * alpha;
             }
 
@@ -106,6 +128,18 @@ public final class ReikoVoicePillOverlay {
                     currentCloudBg.setAlpha(Math.min(1.0f, 0.92f + smoothedEnergy * 0.08f));
                     currentCloudBg.setDecoding(decodingMode);
                 }
+                // 120 FPS GPU teleprompter glide (translationX, zero requestLayout!)
+                if (hasPartialText && !decodingMode && currentOrbLabel != null && currentMarqueeViewport != null) {
+                    float diff = marqueeTargetTx - marqueeCurrentTx;
+                    if (Math.abs(diff) > 0.25f) {
+                        float k = 1f - (float) Math.exp(-10.5 * dtSec);
+                        marqueeCurrentTx += diff * k;
+                        currentOrbLabel.setTranslationX(marqueeCurrentTx);
+                    } else if (diff != 0f) {
+                        marqueeCurrentTx = marqueeTargetTx;
+                        currentOrbLabel.setTranslationX(marqueeCurrentTx);
+                    }
+                }
             } else {
                 if (!decodingMode && currentTimerView != null) {
                     long sec = Math.max(0L, (SystemClock.uptimeMillis() - recordingStartMs) / 1000L);
@@ -117,9 +151,51 @@ public final class ReikoVoicePillOverlay {
                     currentWaveform.stepAndInvalidate(latestRms, decodingMode);
                 }
             }
-            MAIN.postDelayed(this, TICK_INTERVAL_MS);
+            Choreographer.getInstance().postFrameCallback(this);
         }
     };
+
+    private static void startFrameLoop() {
+        stopFrameLoop();
+        lastFrameNanos = 0L;
+        Choreographer.getInstance().postFrameCallback(FRAME_CALLBACK);
+    }
+
+    private static void stopFrameLoop() {
+        lastFrameNanos = 0L;
+        try {
+            Choreographer.getInstance().removeFrameCallback(FRAME_CALLBACK);
+        } catch (Throwable ignored) {}
+    }
+
+    private static void applyHighRefreshRateHint(Window w, View root, boolean enable) {
+        if (w != null) {
+            try {
+                WindowManager.LayoutParams lp = w.getAttributes();
+                if (lp != null) {
+                    if (enable) {
+                        if (!refreshRateHintActive) {
+                            prevPreferredRefreshRate = lp.preferredRefreshRate;
+                            refreshRateHintActive = true;
+                        }
+                        lp.preferredRefreshRate = TARGET_REFRESH_HZ;
+                        w.setAttributes(lp);
+                    } else if (refreshRateHintActive) {
+                        lp.preferredRefreshRate = prevPreferredRefreshRate;
+                        refreshRateHintActive = false;
+                        w.setAttributes(lp);
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }
+        if (root != null) {
+            try {
+                // View.setFrameRate(float, int) available on API 35+; safe reflection
+                java.lang.reflect.Method m = View.class.getMethod("setFrameRate", float.class, int.class);
+                m.invoke(root, enable ? TARGET_REFRESH_HZ : 0f, enable ? 1 : 0);
+            } catch (Throwable ignored) {}
+        }
+    }
 
     private ReikoVoicePillOverlay() {}
 
@@ -177,22 +253,60 @@ public final class ReikoVoicePillOverlay {
             @Override
             public void run() {
                 if (!showing || decodingMode || currentOrbLabel == null) return;
+                final float d = currentOrbLabel.getContext().getResources().getDisplayMetrics().density;
                 if (!hasPartialText) {
                     hasPartialText = true;
                     orbCollapsed = false;
-                    // Gently shift waveform slightly left when live text arrives
+                    marqueeCurrentTx = 0f;
+                    marqueeTargetTx = 0f;
+                    currentOrbLabel.setTranslationX(0f);
+                    // Switch cloud to fixed width ONCE on first word so waveform stays locked left!
+                    if (currentRoot != null && currentContent != null && currentMarqueeViewport != null) {
+                        int screenW = currentRoot.getContext().getResources().getDisplayMetrics().widthPixels;
+                        int fixedW = Math.round(screenW * 0.82f);
+                        ViewGroup.LayoutParams rlp = currentRoot.getLayoutParams();
+                        if (rlp != null) {
+                            rlp.width = fixedW;
+                            currentRoot.setLayoutParams(rlp);
+                        }
+                        ViewGroup.LayoutParams clp = currentContent.getLayoutParams();
+                        if (clp != null) {
+                            clp.width = ViewGroup.LayoutParams.MATCH_PARENT;
+                            currentContent.setLayoutParams(clp);
+                        }
+                        currentContent.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+                        LinearLayout.LayoutParams vlp = (LinearLayout.LayoutParams) currentMarqueeViewport.getLayoutParams();
+                        if (vlp != null) {
+                            vlp.width = 0;
+                            vlp.weight = 1f;
+                            currentMarqueeViewport.setLayoutParams(vlp);
+                        }
+                    }
                     if (currentOrbPulse != null) {
-                        currentOrbPulse.animate().translationX(-4f).setDuration(140L).start();
+                        currentOrbPulse.animate().translationX(0f).setDuration(120L).start();
+                    }
+                    if (currentMarqueeViewport != null) {
+                        currentMarqueeViewport.setVisibility(View.VISIBLE);
                     }
                     if (currentOrbLabel.getVisibility() != View.VISIBLE) {
                         currentOrbLabel.setVisibility(View.VISIBLE);
                         currentOrbLabel.setAlpha(0f);
                         currentOrbLabel.animate().alpha(1f).setDuration(140L).start();
                     }
-                    // Left fading edge ONLY in live marquee text mode
-                    currentOrbLabel.setHorizontalFadingEdgeEnabled(true);
+                    if (currentLeftFade != null) {
+                        currentLeftFade.setVisibility(View.VISIBLE);
+                    }
                 }
-                currentOrbLabel.setText(formatLastWordBold(clean));
+                CharSequence styled = formatLastWordBold(clean);
+                currentOrbLabel.setText(styled);
+                // Measure exact full text width (no ellipsis!) and compute GPU translationX target
+                float textWidth = currentOrbLabel.getPaint().measureText(styled, 0, styled.length()) + Math.round(4f * d);
+                int vpWidth = currentMarqueeViewport != null ? currentMarqueeViewport.getWidth() : 0;
+                if (vpWidth > 0 && textWidth > vpWidth) {
+                    marqueeTargetTx = vpWidth - textWidth;
+                } else {
+                    marqueeTargetTx = 0f;
+                }
             }
         });
     }
@@ -229,8 +343,7 @@ public final class ReikoVoicePillOverlay {
                 if (fluidPosted) {
                     orbMode = true;
                     attachOrb(fallbackCtx);
-                    MAIN.removeCallbacks(TICK_RUNNABLE);
-                    MAIN.post(TICK_RUNNABLE);
+                    startFrameLoop();
                     ReikoScreenDebugStore.captureLater(fallbackCtx, "fluid_orb", 350L);
                     return;
                 }
@@ -242,8 +355,7 @@ public final class ReikoVoicePillOverlay {
                 if (currentStopBtn != null) {
                     currentStopBtn.setVisibility(View.VISIBLE);
                 }
-                MAIN.removeCallbacks(TICK_RUNNABLE);
-                MAIN.post(TICK_RUNNABLE);
+                startFrameLoop();
                 ReikoScreenDebugStore.captureLater(fallbackCtx, "pill", 350L);
             }
         });
@@ -288,8 +400,13 @@ public final class ReikoVoicePillOverlay {
                 hasPartialText = false;
                 latestRms = 0;
                 smoothedEnergy = 0f;
-                MAIN.removeCallbacks(TICK_RUNNABLE);
+                stopFrameLoop();
                 ReikoFluidCloudController.hide(currentHost != null ? currentHost.getContext() : null);
+                try {
+                    InputMethodService ime = GboardTrackpadRuntime.getCurrentIme();
+                    Window w = (ime != null && ime.getWindow() != null) ? ime.getWindow().getWindow() : null;
+                    applyHighRefreshRateHint(w, currentRoot, false);
+                } catch (Throwable ignored) {}
                 fadeOutAndRemoveCurrentPill();
             }
         });
@@ -310,6 +427,10 @@ public final class ReikoVoicePillOverlay {
         currentStopBtn = null;
         currentOrbPulse = null;
         currentOrbLabel = null;
+        currentMarqueeViewport = null;
+        currentLeftFade = null;
+        marqueeTargetTx = 0f;
+        marqueeCurrentTx = 0f;
         currentHost = null;
         try {
             root.animate().cancel();
@@ -358,6 +479,10 @@ public final class ReikoVoicePillOverlay {
         currentStopBtn = null;
         currentOrbPulse = null;
         currentOrbLabel = null;
+        currentMarqueeViewport = null;
+        currentLeftFade = null;
+        marqueeTargetTx = 0f;
+        marqueeCurrentTx = 0f;
         currentHost = null;
     }
 
@@ -411,24 +536,41 @@ public final class ReikoVoicePillOverlay {
         pulse.setLayoutParams(pulseLp);
         content.addView(pulse);
 
-        // Phase 1: "Слушаю…" held until speech actually starts (non-live mode) or replaced by live text
-        TextView label = new TextView(ctx);
-        LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(
+        // Clipped 120 FPS teleprompter viewport (zero "..." ellipsis, GPU translationX glide!)
+        FrameLayout viewport = new FrameLayout(ctx);
+        LinearLayout.LayoutParams vpLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        labelLp.leftMargin = Math.round(8f * d);
+        vpLp.leftMargin = Math.round(8f * d);
+        viewport.setLayoutParams(vpLp);
+        viewport.setClipChildren(true);
+        viewport.setClipToPadding(true);
+        viewport.setVisibility(isFieldMode ? View.GONE : View.VISIBLE);
+
+        TextView label = new TextView(ctx);
+        FrameLayout.LayoutParams labelLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL | Gravity.START);
         label.setLayoutParams(labelLp);
         label.setText("Слушаю…");
         label.setTextColor(Color.parseColor("#F5F3FF"));
         label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         label.setTypeface(Typeface.DEFAULT, Typeface.NORMAL);
         label.setSingleLine(true);
-        label.setEllipsize(TextUtils.TruncateAt.START);
-        // Keep static "Слушаю…" crisp (letter 'С' at 100% opacity); enable left fade only in live marquee
-        label.setHorizontalFadingEdgeEnabled(false);
-        label.setFadingEdgeLength(Math.round(22f * d));
-        label.setMaxWidth(Math.round((isFieldMode ? 108f : (isToolbarMode ? 196f : 228f)) * d));
-        label.setVisibility(isFieldMode ? View.GONE : View.VISIBLE);
-        content.addView(label);
+        label.setMaxLines(1);
+        label.setEllipsize(null);
+        label.setHorizontallyScrolling(true);
+        viewport.addView(label);
+
+        View leftFade = new View(ctx);
+        GradientDrawable fadeGd = new GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[] { 0xCC3B1D6E, 0x003B1D6E });
+        leftFade.setBackground(fadeGd);
+        FrameLayout.LayoutParams fadeLp = new FrameLayout.LayoutParams(
+                Math.round(28f * d), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START);
+        leftFade.setVisibility(View.GONE);
+        viewport.addView(leftFade, fadeLp);
+
+        content.addView(viewport);
 
         root.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -461,6 +603,11 @@ public final class ReikoVoicePillOverlay {
         currentContent = content;
         currentOrbPulse = pulse;
         currentOrbLabel = label;
+        currentMarqueeViewport = viewport;
+        currentLeftFade = leftFade;
+        marqueeTargetTx = 0f;
+        marqueeCurrentTx = 0f;
+        applyHighRefreshRateHint(w, root, true);
     }
 
     private static void collapsePillToCompactWaveform() {
@@ -500,8 +647,36 @@ public final class ReikoVoicePillOverlay {
         if (currentCloudBg != null) {
             currentCloudBg.setDecoding(true);
         }
+        if (currentLeftFade != null) currentLeftFade.setVisibility(View.GONE);
+        marqueeTargetTx = 0f;
+        marqueeCurrentTx = 0f;
+        if (currentMarqueeViewport != null) {
+            ViewGroup.LayoutParams vlp = currentMarqueeViewport.getLayoutParams();
+            if (vlp instanceof LinearLayout.LayoutParams) {
+                vlp.width = ViewGroup.LayoutParams.WRAP_CONTENT;
+                ((LinearLayout.LayoutParams) vlp).weight = 0f;
+                currentMarqueeViewport.setLayoutParams(vlp);
+            }
+            currentMarqueeViewport.setVisibility(View.VISIBLE);
+        }
+        if (currentRoot != null) {
+            ViewGroup.LayoutParams rlp = currentRoot.getLayoutParams();
+            if (rlp != null) {
+                rlp.width = ViewGroup.LayoutParams.WRAP_CONTENT;
+                currentRoot.setLayoutParams(rlp);
+            }
+        }
+        if (currentContent != null) {
+            ViewGroup.LayoutParams clp = currentContent.getLayoutParams();
+            if (clp != null) {
+                clp.width = ViewGroup.LayoutParams.WRAP_CONTENT;
+                currentContent.setLayoutParams(clp);
+            }
+            currentContent.setGravity(Gravity.CENTER);
+        }
         if (currentOrbLabel != null) {
             currentOrbLabel.animate().cancel();
+            currentOrbLabel.setTranslationX(0f);
             currentOrbLabel.setText("Распознаю…");
             currentOrbLabel.setTypeface(Typeface.DEFAULT, Typeface.NORMAL);
             currentOrbLabel.setVisibility(View.VISIBLE);

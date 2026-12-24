@@ -15,7 +15,7 @@ import java.util.HashSet;
 import java.util.Set;
 
 /**
- * Reiko v2.0.0-alpha.1 hybrid voice & post-processing engine preference model (0925-10).
+ * Reiko v2.0.0-alpha.1 hybrid voice & post-processing engine preference model (0925-11).
  * Uses Device-Protected Storage file mirror (reiko_voice_engine.txt) + GboardPatchesSettings.preferences(context)
  * so InputMethodService (directBootAware DE context) and GboardPatchesSettingsActivity (CE context)
  * ALWAYS read/write the exact same engine even across process/cache boundaries.
@@ -29,13 +29,16 @@ public final class GboardVoiceSelectorSettings {
     public static final String PREF_VOICE_UI_MODE = "pref_reiko_voice_ui_mode";
     public static final String PREF_LIVE_PARTIAL_TEXT = "pref_reiko_live_partial_text";
 
-    // 0925-10 open test toggles & device tuning
+    // 0925-11 open test toggles & device tuning
     public static final String PREF_VAD_NS_ENABLED = "pref_reiko_vad_ns_enabled";
     public static final String PREF_HEADSET_LE_ENABLED = "pref_reiko_headset_le_enabled";
     public static final String PREF_AUDIO_FOCUS_MODE = "pref_reiko_audio_focus_mode";
     public static final String PREF_BEEP_ENABLED = "pref_reiko_beep_enabled";
     public static final String PREF_GIGAAM_THREADS = "pref_reiko_gigaam_threads";
     public static final String PREF_CLOUD_SOFTNESS = "pref_reiko_cloud_softness";
+    public static final String PREF_SV_ENABLED = "pref_reiko_sv_enabled";
+    public static final String PREF_SV_THRESHOLD = "pref_reiko_sv_threshold";
+    public static final float SV_THRESHOLD_DEFAULT = 0.52f;
 
     public static final String AUDIO_FOCUS_AUTO = "auto";
     public static final String AUDIO_FOCUS_NONE = "none";
@@ -315,7 +318,7 @@ public final class GboardVoiceSelectorSettings {
         }
     }
 
-    // --- 0925-10 toggles & parameters ---
+    // --- 0925-11 toggles & parameters ---
 
     public static boolean isVadNsEnabled(Context context) {
         if (context == null) return true;
@@ -344,19 +347,21 @@ public final class GboardVoiceSelectorSettings {
     public static String getAudioFocusMode(Context context) {
         if (context == null) return AUDIO_FOCUS_AUTO;
         SharedPreferences p = prefs(context);
-        String v = p == null ? AUDIO_FOCUS_DUCK : p.getString(PREF_AUDIO_FOCUS_MODE, AUDIO_FOCUS_DUCK);
-        if (AUDIO_FOCUS_NONE.equals(v) || AUDIO_FOCUS_PAUSE.equals(v)) return v;
-        return AUDIO_FOCUS_DUCK;
+        String v = p == null ? AUDIO_FOCUS_AUTO : p.getString(PREF_AUDIO_FOCUS_MODE, AUDIO_FOCUS_AUTO);
+        if (AUDIO_FOCUS_NONE.equals(v) || AUDIO_FOCUS_PAUSE.equals(v) || AUDIO_FOCUS_DUCK.equals(v)) return v;
+        return AUDIO_FOCUS_AUTO;
     }
 
     public static void setAudioFocusMode(Context context, String mode) {
         if (context == null) return;
-        String safe = (AUDIO_FOCUS_NONE.equals(mode) || AUDIO_FOCUS_PAUSE.equals(mode)) ? mode : AUDIO_FOCUS_DUCK;
+        String safe = (AUDIO_FOCUS_NONE.equals(mode) || AUDIO_FOCUS_PAUSE.equals(mode) || AUDIO_FOCUS_DUCK.equals(mode))
+                ? mode : AUDIO_FOCUS_AUTO;
         SharedPreferences p = prefs(context);
         if (p != null) p.edit().putString(PREF_AUDIO_FOCUS_MODE, safe).commit();
     }
 
     public static String describeAudioFocusMode(String mode) {
+        if (AUDIO_FOCUS_AUTO.equals(mode)) return "Авто (умный)";
         if (AUDIO_FOCUS_NONE.equals(mode)) return "Не трогать";
         if (AUDIO_FOCUS_PAUSE.equals(mode)) return "На паузу";
         return "Приглушать";
@@ -400,5 +405,37 @@ public final class GboardVoiceSelectorSettings {
         int safe = Math.max(30, Math.min(60, softness));
         SharedPreferences p = prefs(context);
         if (p != null) p.edit().putInt(PREF_CLOUD_SOFTNESS, safe).commit();
+    }
+
+    public static boolean isSpeakerVerifyEnabled(Context context) {
+        if (context == null) return false;
+        SharedPreferences p = prefs(context);
+        return p != null && p.getBoolean(PREF_SV_ENABLED, false);
+    }
+
+    public static void setSpeakerVerifyEnabled(Context context, boolean enabled) {
+        if (context == null) return;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putBoolean(PREF_SV_ENABLED, enabled).commit();
+    }
+
+    public static float getSpeakerVerifyThreshold(Context context) {
+        if (context == null) return SV_THRESHOLD_DEFAULT;
+        SharedPreferences p = prefs(context);
+        float v = p == null ? SV_THRESHOLD_DEFAULT : p.getFloat(PREF_SV_THRESHOLD, SV_THRESHOLD_DEFAULT);
+        return Math.max(0.30f, Math.min(0.80f, v));
+    }
+
+    public static void setSpeakerVerifyThreshold(Context context, float threshold) {
+        if (context == null) return;
+        float safe = Math.max(0.30f, Math.min(0.80f, threshold));
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putFloat(PREF_SV_THRESHOLD, safe).commit();
+    }
+
+    public static String describeSpeakerThreshold(float t) {
+        if (t <= 0.43f) return "Мягкий (" + String.format(java.util.Locale.US, "%.2f", t) + ")";
+        if (t >= 0.60f) return "Строгий (" + String.format(java.util.Locale.US, "%.2f", t) + ")";
+        return "Средний (" + String.format(java.util.Locale.US, "%.2f", t) + ")";
     }
 }
