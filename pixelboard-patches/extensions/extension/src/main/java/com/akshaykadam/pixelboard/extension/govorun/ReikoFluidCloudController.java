@@ -46,6 +46,7 @@ public final class ReikoFluidCloudController {
     private static boolean receiverRegistered;
     private static Context registeredCtx;
     private static boolean active;
+    private static boolean decodingActive;
     private static long startWallMs;
 
     private static final BroadcastReceiver ACTION_RECEIVER = new BroadcastReceiver() {
@@ -83,6 +84,7 @@ public final class ReikoFluidCloudController {
             boolean promotedAllowed = canPostPromoted(appCtx);
             boolean ok = postNotification(appCtx, false, false);
             active = ok;
+            decodingActive = false;
             ReikoVoiceLogger.log(appCtx, "FLUID", "show_listening posted=" + ok + " promoted_allowed=" + promotedAllowed);
             MAIN.removeCallbacks(COLLAPSE_RUNNABLE);
             if (ok) {
@@ -113,7 +115,8 @@ public final class ReikoFluidCloudController {
         MAIN.post(new Runnable() {
             @Override
             public void run() {
-                if (!active) return;
+                if (!active || decodingActive) return;
+                decodingActive = true;
                 try {
                     MAIN.removeCallbacks(COLLAPSE_RUNNABLE);
                     postNotification(appCtx, true, true);
@@ -131,6 +134,7 @@ public final class ReikoFluidCloudController {
             @Override
             public void run() {
                 active = false;
+                decodingActive = false;
                 MAIN.removeCallbacks(COLLAPSE_RUNNABLE);
                 if (target != null) {
                     try {
@@ -235,7 +239,8 @@ public final class ReikoFluidCloudController {
                 .setWhen(startWallMs > 0L ? startWallMs : System.currentTimeMillis())
                 .setUsesChronometer(!decoding)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
-                .setCategory(Notification.CATEGORY_PROGRESS);
+                .setCategory(Notification.CATEGORY_PROGRESS)
+                .setPriority(Notification.PRIORITY_MAX);
 
         if (Build.VERSION.SDK_INT >= 26) {
             b.setColorized(false);

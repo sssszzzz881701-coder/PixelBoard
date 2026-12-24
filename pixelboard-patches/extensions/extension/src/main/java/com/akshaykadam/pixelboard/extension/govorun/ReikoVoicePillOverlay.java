@@ -4,7 +4,9 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.RadialGradient;
 import android.graphics.RectF;
+import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.inputmethodservice.InputMethodService;
@@ -21,15 +23,17 @@ import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /**
- * PixelBoard 1.4.2-voice-step4-eva14-0925-1 floating dictation pill attached directly inside the IME Window decorView:
+ * PixelBoard 1.4.2-voice-step4-eva14-0925-4 hybrid dictation overlay attached directly inside the IME Window decorView:
  * - Zero extra permissions (no SYSTEM_ALERT_WINDOW).
- * - Guaranteed inside the keyboard touchable region so Cancel (x) and Stop buttons always work.
- * - Shows live RMS oscillogram, recording timer (0:00...), cancel (x) and stop buttons.
+ * - Hybrid mode (when ColorOS 17 Fluid Cloud is active & promoted): shows a compact Gemini-style glowing purple orb
+ *   (48x48dp) with live RMS-reactive pulsing waveform bars; expands smoothly into a compact "Распознаю…" pill on decode.
+ * - Fallback mode (when Fluid Cloud / Live Updates are off): shows the full purple-violet floating dictation bar.
  * - Also provides crisp haptic feedback helpers for start / stop / cancel.
  */
 public final class ReikoVoicePillOverlay {
@@ -46,6 +50,10 @@ public final class ReikoVoicePillOverlay {
     private static TextView currentTimerView;
     private static View currentStopBtn;
 
+    private static OrbPulseView currentOrbPulse;
+    private static TextView currentOrbLabel;
+    private static boolean orbMode;
+
     private static boolean showing;
     private static boolean decodingMode;
     private static long recordingStartMs;
@@ -55,14 +63,30 @@ public final class ReikoVoicePillOverlay {
         @Override
         public void run() {
             if (!showing || currentPill == null) return;
-            if (!decodingMode && currentTimerView != null) {
-                long sec = Math.max(0L, (SystemClock.uptimeMillis() - recordingStartMs) / 1000L);
-                long m = sec / 60L;
-                long s = sec % 60L;
-                currentTimerView.setText(m + ":" + (s < 10 ? "0" : "") + s);
-            }
-            if (currentWaveform != null) {
-                currentWaveform.stepAndInvalidate(latestRms, decodingMode);
+            if (orbMode) {
+                if (currentOrbPulse != null) {
+                    currentOrbPulse.stepAndInvalidate(latestRms, decodingMode);
+                }
+                if (!decodingMode) {
+                    float norm = (float) Math.min(1.0, Math.sqrt(Math.max(0, latestRms) / 4800.0));
+                    float breath = 0.015f * (float) Math.sin(SystemClock.uptimeMillis() / 260.0);
+                    float scale = 1.0f + breath + norm * 0.10f;
+                    currentPill.setScaleX(scale);
+                    currentPill.setScaleY(scale);
+                } else {
+                    currentPill.setScaleX(1.0f);
+                    currentPill.setScaleY(1.0f);
+                }
+            } else {
+                if (!decodingMode && currentTimerView != null) {
+                    long sec = Math.max(0L, (SystemClock.uptimeMillis() - recordingStartMs) / 1000L);
+                    long m = sec / 60L;
+                    long s = sec % 60L;
+                    currentTimerView.setText(m + ":" + (s < 10 ? "0" : "") + s);
+                }
+                if (currentWaveform != null) {
+                    currentWaveform.stepAndInvalidate(latestRms, decodingMode);
+                }
             }
             MAIN.postDelayed(this, 45L);
         }
@@ -116,11 +140,14 @@ public final class ReikoVoicePillOverlay {
                 showing = true;
                 boolean fluidPosted = ReikoFluidCloudController.showListeningSync(fallbackCtx);
                 if (fluidPosted) {
-                    removeCurrentPill();
+                    orbMode = true;
+                    attachOrb(fallbackCtx);
                     MAIN.removeCallbacks(TICK_RUNNABLE);
-                    ReikoScreenDebugStore.captureLater(fallbackCtx, "fluid_pill", 350L);
+                    MAIN.post(TICK_RUNNABLE);
+                    ReikoScreenDebugStore.captureLater(fallbackCtx, "fluid_orb", 350L);
                     return;
                 }
+                orbMode = false;
                 attachAndStyle(fallbackCtx);
                 if (currentTimerView != null) {
                     currentTimerView.setText("0:00");
@@ -148,6 +175,10 @@ public final class ReikoVoicePillOverlay {
                 }
                 decodingMode = true;
                 latestRms = 0;
+                if (orbMode) {
+                    expandOrbToDecoding();
+                    return;
+                }
                 if (currentTimerView != null) {
                     currentTimerView.setText("Распознаю…");
                 }
@@ -164,6 +195,7 @@ public final class ReikoVoicePillOverlay {
             public void run() {
                 showing = false;
                 decodingMode = false;
+                orbMode = false;
                 latestRms = 0;
                 MAIN.removeCallbacks(TICK_RUNNABLE);
                 ReikoFluidCloudController.hide(currentHost != null ? currentHost.getContext() : null);
@@ -175,6 +207,7 @@ public final class ReikoVoicePillOverlay {
     private static void removeCurrentPill() {
         try {
             if (currentHost != null && currentPill != null) {
+                currentPill.animate().cancel();
                 currentHost.removeView(currentPill);
             }
         } catch (Throwable ignored) {}
@@ -191,7 +224,123 @@ public final class ReikoVoicePillOverlay {
         currentWaveform = null;
         currentTimerView = null;
         currentStopBtn = null;
+        currentOrbPulse = null;
+        currentOrbLabel = null;
         currentHost = null;
+    }
+
+    private static void attachOrb(Context fallbackCtx) {
+        InputMethodService ime = GboardTrackpadRuntime.getCurrentIme();
+        if (ime == null || ime.getWindow() == null) return;
+        Window w = ime.getWindow().getWindow();
+        if (w == null) return;
+        View decorRaw = w.getDecorView();
+        if (!(decorRaw instanceof ViewGroup)) return;
+        ViewGroup decor = (ViewGroup) decorRaw;
+
+        removeCurrentPill();
+
+        final Context ctx = ime;
+        final float d = ctx.getResources().getDisplayMetrics().density;
+
+        int orbSizePx = Math.round(48f * d);
+        int topMarginPx = computeAnchorTopInDecor(w, decor, orbSizePx, d);
+
+        LinearLayout container = new LinearLayout(ctx);
+        container.setTag(TAG_PILL);
+        container.setOrientation(LinearLayout.HORIZONTAL);
+        container.setGravity(Gravity.CENTER);
+        if (Build.VERSION.SDK_INT >= 21) {
+            container.setElevation(10f * d);
+        }
+
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.RECTANGLE);
+        bg.setCornerRadius(orbSizePx / 2f);
+        bg.setColor(Color.parseColor("#E6161426"));
+        bg.setStroke(Math.max(2, Math.round(1.5f * d)), Color.parseColor("#CC A855F7".replace(" ", "")));
+        container.setBackground(bg);
+
+        OrbPulseView pulse = new OrbPulseView(ctx);
+        LinearLayout.LayoutParams pulseLp = new LinearLayout.LayoutParams(
+                Math.round(34f * d), Math.round(34f * d));
+        pulse.setLayoutParams(pulseLp);
+        container.addView(pulse);
+
+        TextView label = new TextView(ctx);
+        LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        labelLp.leftMargin = Math.round(8f * d);
+        label.setLayoutParams(labelLp);
+        label.setText("Распознаю…");
+        label.setTextColor(Color.parseColor("#F5F3FF"));
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        label.setTypeface(Typeface.DEFAULT_BOLD);
+        label.setSingleLine(true);
+        label.setVisibility(View.GONE);
+        container.addView(label);
+
+        container.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (!decodingMode) {
+                    ReikoVoiceRouter.stopGovorunDictation("Распознаю…", false);
+                }
+            }
+        });
+
+        FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(
+                orbSizePx, orbSizePx, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        flp.topMargin = topMarginPx;
+
+        decor.addView(container, flp);
+        container.setAlpha(0f);
+        container.setScaleX(0.72f);
+        container.setScaleY(0.72f);
+        container.animate()
+                .alpha(1f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(160L)
+                .setInterpolator(new DecelerateInterpolator())
+                .start();
+
+        currentHost = decor;
+        currentPill = container;
+        currentOrbPulse = pulse;
+        currentOrbLabel = label;
+    }
+
+    private static void expandOrbToDecoding() {
+        if (currentPill == null) return;
+        final float d = currentPill.getContext().getResources().getDisplayMetrics().density;
+        int pillHeightPx = Math.round(44f * d);
+        currentPill.animate().cancel();
+        currentPill.setScaleX(1f);
+        currentPill.setScaleY(1f);
+        currentPill.setPadding(Math.round(10f * d), 0, Math.round(16f * d), 0);
+
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.RECTANGLE);
+        bg.setCornerRadius(pillHeightPx / 2f);
+        bg.setColor(Color.parseColor("#E6161426"));
+        bg.setStroke(Math.max(2, Math.round(1.5f * d)), Color.parseColor("#CCE879F9"));
+        currentPill.setBackground(bg);
+
+        if (currentOrbLabel != null) {
+            currentOrbLabel.setVisibility(View.VISIBLE);
+            currentOrbLabel.setAlpha(0f);
+            currentOrbLabel.animate().alpha(1f).setDuration(140L).start();
+        }
+        ViewGroup.LayoutParams lp = currentPill.getLayoutParams();
+        if (lp instanceof FrameLayout.LayoutParams) {
+            FrameLayout.LayoutParams flp = (FrameLayout.LayoutParams) lp;
+            flp.width = ViewGroup.LayoutParams.WRAP_CONTENT;
+            flp.height = pillHeightPx;
+            currentPill.setLayoutParams(flp);
+        }
+        currentPill.setMinimumWidth(Math.round(156f * d));
+        currentPill.requestLayout();
     }
 
     private static void attachAndStyle(Context fallbackCtx) {
@@ -233,7 +382,7 @@ public final class ReikoVoicePillOverlay {
         LinearLayout.LayoutParams cancelLp = new LinearLayout.LayoutParams(btnSize, btnSize);
         cancelBtn.setLayoutParams(cancelLp);
         cancelBtn.setGravity(Gravity.CENTER);
-        cancelBtn.setText("\u2715");
+        cancelBtn.setText("✕");
         cancelBtn.setTextColor(Color.parseColor("#FFE5E7EB"));
         cancelBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
         GradientDrawable cancelBg = new GradientDrawable();
@@ -271,7 +420,7 @@ public final class ReikoVoicePillOverlay {
         timer.setGravity(Gravity.CENTER);
         pill.addView(timer);
 
-        // Stop button (blue circle with white square)
+        // Stop button (purple circle with white square)
         StopIconView stopBtn = new StopIconView(ctx);
         LinearLayout.LayoutParams stopLp = new LinearLayout.LayoutParams(btnSize, btnSize);
         stopBtn.setLayoutParams(stopLp);
@@ -324,6 +473,91 @@ public final class ReikoVoicePillOverlay {
             }
         } catch (Throwable ignored) {}
         return Math.max(0, decor.getHeight() - Math.round(280f * d));
+    }
+
+    private static final class OrbPulseView extends View {
+        private static final int BAR_COUNT = 5;
+        private final float[] levels = new float[BAR_COUNT];
+        private final Paint barPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF rect = new RectF();
+        private float phase = 0f;
+        private float energy = 0f;
+        private int lastW;
+        private int lastH;
+
+        OrbPulseView(Context context) {
+            super(context);
+            barPaint.setColor(Color.parseColor("#C084FC"));
+            barPaint.setStyle(Paint.Style.FILL);
+            glowPaint.setStyle(Paint.Style.FILL);
+            for (int i = 0; i < BAR_COUNT; i++) {
+                levels[i] = 0.25f;
+            }
+        }
+
+        void stepAndInvalidate(int rms, boolean decoding) {
+            phase += decoding ? 0.34f : 0.38f;
+            if (decoding) {
+                barPaint.setColor(Color.parseColor("#E879F9"));
+                energy = energy * 0.7f + 0.35f * 0.3f;
+                for (int i = 0; i < BAR_COUNT; i++) {
+                    float target = 0.24f + 0.36f * (0.5f + 0.5f * (float) Math.sin(phase + i * 0.9f));
+                    levels[i] = levels[i] * 0.62f + target * 0.38f;
+                }
+            } else {
+                barPaint.setColor(Color.parseColor("#C084FC"));
+                float norm = (float) Math.min(1.0, Math.sqrt(Math.max(0, rms) / 4200.0));
+                energy = norm > energy ? (energy * 0.45f + norm * 0.55f) : (energy * 0.78f + norm * 0.22f);
+                for (int i = 0; i < BAR_COUNT; i++) {
+                    float centerWeight = 1.0f - 0.18f * Math.abs(i - 2);
+                    float wave = 0.16f + 0.10f * (float) Math.sin(phase + i * 0.85f);
+                    float target = Math.min(0.96f, (wave + energy * 0.85f) * centerWeight);
+                    levels[i] = target > levels[i]
+                            ? (levels[i] * 0.38f + target * 0.62f)
+                            : (levels[i] * 0.72f + target * 0.28f);
+                }
+            }
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float w = getWidth();
+            float h = getHeight();
+            if (w <= 0f || h <= 0f) return;
+
+            float cx = w / 2f;
+            float cy = h / 2f;
+            float glowR = Math.min(w, h) * 0.49f;
+            if ((int) w != lastW || (int) h != lastH) {
+                lastW = (int) w;
+                lastH = (int) h;
+                glowPaint.setShader(new RadialGradient(
+                        cx, cy, glowR,
+                        Color.parseColor("#55A855F7"),
+                        Color.TRANSPARENT,
+                        Shader.TileMode.CLAMP));
+            }
+            glowPaint.setAlpha(Math.min(255, Math.round(130 + energy * 125)));
+            canvas.drawCircle(cx, cy, glowR, glowPaint);
+
+            float innerW = w * 0.68f;
+            float startX = (w - innerW) / 2f;
+            float step = innerW / BAR_COUNT;
+            float barW = Math.max(2f, step * 0.56f);
+            float maxHalf = h * 0.34f;
+            float minHalf = Math.max(2f, h * 0.08f);
+            float radius = barW / 2f;
+
+            for (int i = 0; i < BAR_COUNT; i++) {
+                float bx = startX + i * step + step / 2f;
+                float half = Math.max(minHalf, maxHalf * levels[i]);
+                rect.set(bx - barW / 2f, cy - half, bx + barW / 2f, cy + half);
+                canvas.drawRoundRect(rect, radius, radius, barPaint);
+            }
+        }
     }
 
     private static final class StopIconView extends View {
