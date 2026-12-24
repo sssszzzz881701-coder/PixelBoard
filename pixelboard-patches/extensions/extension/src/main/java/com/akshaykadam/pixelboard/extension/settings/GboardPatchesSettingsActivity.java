@@ -3385,8 +3385,19 @@ public final class GboardPatchesSettingsActivity extends Activity
                     com.akshaykadam.pixelboard.extension.govorun.ReikoAudioDebugStore.setEnabled(context, value);
                     renderCurrentScreenSafely();
                 }));
+        boolean snapDbgOn = com.akshaykadam.pixelboard.extension.govorun.ReikoScreenDebugStore.isEnabled(context);
+        int snapDbgCount = com.akshaykadam.pixelboard.extension.govorun.ReikoScreenDebugStore.getSavedCount(context);
+        govorunRows.add(new GboardPatchesSettingsContract.ToggleRow(
+                "Авто-снимки окна клавиатуры (JPEG) — " + snapDbgCount + " шт.",
+                "Показывает красный бейдж «● СНИМОК ОТЛАДКИ» при каждом кадре. Снимает ТОЛЬКО клавиатуру (без чатов и разрешений) в моменты плашки диктовки и фризов. По умолчанию выкл.",
+                true,
+                snapDbgOn,
+                value -> {
+                    com.akshaykadam.pixelboard.extension.govorun.ReikoScreenDebugStore.setEnabled(context, value);
+                    renderCurrentScreenSafely();
+                }));
         govorunRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Экспорт диагностики + аудио (.zip) — " + audioDbgCount + " WAV",
+                "Экспорт диагностики + аудио + снимки (.zip) — " + audioDbgCount + " WAV / " + snapDbgCount + " JPG",
                 "Сохраняет в Загрузки и открывает Поделиться: телеметрия нажатий/фризов, manifest.jsonl и WAV-записи.",
                 true,
                 () -> com.akshaykadam.pixelboard.extension.govorun.ReikoAudioDebugStore.exportAndShareZip(
@@ -3399,6 +3410,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                 () -> {
                     com.akshaykadam.pixelboard.extension.govorun.ReikoVoiceLogger.clear(context);
                     com.akshaykadam.pixelboard.extension.govorun.ReikoAudioDebugStore.clear(context);
+                    com.akshaykadam.pixelboard.extension.govorun.ReikoScreenDebugStore.clear(context);
                     renderCurrentScreenSafely();
                 }));
         boolean gigaReady = ReikoGigaAmManager.isModelReady(context);

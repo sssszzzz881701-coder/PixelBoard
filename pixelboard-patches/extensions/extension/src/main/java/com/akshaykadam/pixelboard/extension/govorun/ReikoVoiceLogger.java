@@ -39,8 +39,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * Privacy: never logs typed characters, passwords, recognized speech text, or clipboard contents.
  */
 public final class ReikoVoiceLogger {
-    private static final String BUILD_CODE = "261223-0925-log";
-    private static final String VERSION_NAME = "1.4.2-voice-step4-eva14-log";
+    private static final String BUILD_CODE = "261223-0925-1";
+    private static final String VERSION_NAME = "1.4.2-voice-step4-eva14-0925-1";
     private static final String LOG_FILE_NAME = "reiko_voice_telemetry.jsonl";
     private static final int MAX_LINES = 260;
     private static final Object LOCK = new Object();
@@ -193,6 +193,8 @@ public final class ReikoVoiceLogger {
                 root.put("listening_now", ReikoVoiceRouter.isGovorunListening());
             root.put("audio_debug_on", ReikoAudioDebugStore.isEnabled(app));
             root.put("audio_debug_wavs", ReikoAudioDebugStore.getSavedCount(app));
+            root.put("screen_debug_on", ReikoScreenDebugStore.isEnabled(app));
+            root.put("screen_debug_shots", ReikoScreenDebugStore.getSavedCount(app));
                 root.put("trackpad_scale_on", GboardTrackpadRuntime.isNativeScaleEnabled(app));
                 root.put("trackpad_preset", GboardTrackpadRuntime.getScalePreset(app));
             }

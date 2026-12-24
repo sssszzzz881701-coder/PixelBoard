@@ -254,6 +254,15 @@ public final class ReikoAudioDebugStore {
                             }
                         }
                     }
+                    // 4. Include optional obvious keyboard debug snapshots (JPEG)
+                    File[] shots = ReikoScreenDebugStore.listShots(ctx);
+                    if (shots != null) {
+                        for (File sh : shots) {
+                            zos.putNextEntry(new ZipEntry("shots/" + sh.getName()));
+                            copyFileToStream(sh, zos);
+                            zos.closeEntry();
+                        }
+                    }
                 } finally {
                     zos.close();
                 }

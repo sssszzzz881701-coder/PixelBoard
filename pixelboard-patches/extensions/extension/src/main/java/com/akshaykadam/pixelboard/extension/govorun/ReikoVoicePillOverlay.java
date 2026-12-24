@@ -26,7 +26,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /**
- * PixelBoard 1.4.2-voice-step4-eva14-log floating dictation pill attached directly inside the IME Window decorView:
+ * PixelBoard 1.4.2-voice-step4-eva14-0925-1 floating dictation pill attached directly inside the IME Window decorView:
  * - Zero extra permissions (no SYSTEM_ALERT_WINDOW).
  * - Guaranteed inside the keyboard touchable region so Cancel (x) and Stop buttons always work.
  * - Shows live RMS oscillogram, recording timer (0:00...), cancel (x) and stop buttons.
@@ -123,6 +123,8 @@ public final class ReikoVoicePillOverlay {
                 }
                 MAIN.removeCallbacks(TICK_RUNNABLE);
                 MAIN.post(TICK_RUNNABLE);
+                ReikoFluidCloudController.showListening(fallbackCtx);
+                ReikoScreenDebugStore.captureLater(fallbackCtx, "pill", 350L);
             }
         });
     }
@@ -142,6 +144,7 @@ public final class ReikoVoicePillOverlay {
                 if (currentStopBtn != null) {
                     currentStopBtn.setVisibility(View.GONE);
                 }
+                ReikoFluidCloudController.showDecoding(fallbackCtx);
             }
         });
     }
@@ -154,6 +157,7 @@ public final class ReikoVoicePillOverlay {
                 decodingMode = false;
                 latestRms = 0;
                 MAIN.removeCallbacks(TICK_RUNNABLE);
+                ReikoFluidCloudController.hide(currentHost != null ? currentHost.getContext() : null);
                 removeCurrentPill();
             }
         });
@@ -211,7 +215,7 @@ public final class ReikoVoicePillOverlay {
         bg.setShape(GradientDrawable.RECTANGLE);
         bg.setCornerRadius(pillHeightPx / 2f);
         bg.setColor(Color.parseColor("#EE1B1F24"));
-        bg.setStroke(Math.max(1, Math.round(1f * d)), Color.parseColor("#38FFFFFF"));
+        bg.setStroke(Math.max(1, Math.round(1f * d)), Color.parseColor("#55A855F7"));
         pill.setBackground(bg);
 
         // Cancel button (x)
@@ -264,7 +268,7 @@ public final class ReikoVoicePillOverlay {
         stopBtn.setLayoutParams(stopLp);
         GradientDrawable stopBg = new GradientDrawable();
         stopBg.setShape(GradientDrawable.OVAL);
-        stopBg.setColor(Color.parseColor("#3B82F6"));
+        stopBg.setColor(Color.parseColor("#9333EA"));
         stopBtn.setBackground(stopBg);
         stopBtn.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -346,20 +350,20 @@ public final class ReikoVoicePillOverlay {
 
         WaveformView(Context context) {
             super(context);
-            paint.setColor(Color.parseColor("#6AB4FF"));
+            paint.setColor(Color.parseColor("#C084FC"));
             paint.setStyle(Paint.Style.FILL);
         }
 
         void stepAndInvalidate(int rms, boolean decoding) {
             phase += decoding ? 0.35f : 0.45f;
             if (decoding) {
-                paint.setColor(Color.parseColor("#93C5FD"));
+                paint.setColor(Color.parseColor("#E879F9"));
                 for (int i = 0; i < BAR_COUNT; i++) {
                     float target = 0.22f + 0.18f * (float) Math.sin(phase + i * 0.55f);
                     levels[i] = levels[i] * 0.65f + target * 0.35f;
                 }
             } else {
-                paint.setColor(Color.parseColor("#6AB4FF"));
+                paint.setColor(Color.parseColor("#C084FC"));
                 // Shift history left for smooth scrolling oscillogram feel
                 for (int i = 0; i < BAR_COUNT - 1; i++) {
                     levels[i] = levels[i] * 0.40f + levels[i + 1] * 0.60f;

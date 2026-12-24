@@ -149,6 +149,7 @@ public final class ReikoUiTelemetry {
                                             .put("target", myLabel)
                                             .put("total_stall_ms", totalMs);
                                     ReikoVoiceLogger.logEvent(c, "UI_FREEZE", "recovered", r);
+                                    ReikoScreenDebugStore.captureNow(c, "freeze");
                                 }
                                 break;
                             }
