@@ -321,7 +321,12 @@ public final class ReikoSpeakerVerifier {
                         }
                     });
                 } catch (Throwable t) {
-                    postEnrollError(main, listener, "Ошибка анализа голоса: " + t.getClass().getSimpleName() + ": " + t.getMessage());
+                    String detail = t.getClass().getSimpleName() + ": " + t.getMessage();
+                    try {
+                        ReikoVoiceLogger.logEvent(ctx, "SV", "ENROLL_ERR",
+                                new JSONObject().put("error", detail));
+                    } catch (Throwable ignored) {}
+                    postEnrollError(main, listener, "Ошибка анализа голоса: " + detail);
                 }
             }
         }, "ReikoSvEnroll").start();
@@ -393,24 +398,26 @@ public final class ReikoSpeakerVerifier {
             short s = (short) ((pcmBytes[i * 2] & 0xff) | (pcmBytes[i * 2 + 1] << 8));
             samples[i] = s / 32768.0f;
         }
-        Object stream = extCls.getMethod("createStream").invoke(extractor);
+        Object stream = findAndInvokeNoArg(extCls, extractor, "createStream");
         try {
             Class<?> streamCls = stream.getClass();
-            streamCls.getMethod("acceptWaveform", float[].class, int.class).invoke(stream, samples, SAMPLE_RATE);
+            invokeAcceptWaveform(streamCls, stream, samples, SAMPLE_RATE);
             try {
-                streamCls.getMethod("inputFinished").invoke(stream);
+                findAndInvokeNoArg(streamCls, stream, "inputFinished");
             } catch (Throwable ignored) {}
             boolean ready = true;
             try {
-                Object r = extCls.getMethod("isReady", streamCls).invoke(extractor, stream);
+                Object r = invokeOneStreamArg(extCls, extractor, "isReady", stream);
                 if (r instanceof Boolean) ready = (Boolean) r;
             } catch (Throwable ignored) {}
             if (!ready) return null;
-            Object embObj = extCls.getMethod("compute", streamCls).invoke(extractor, stream);
-            if (!(embObj instanceof float[])) return null;
+            Object embObj = invokeOneStreamArg(extCls, extractor, "compute", stream);
+            if (!(embObj instanceof float[])) {
+                throw new IllegalStateException("compute() returned " + (embObj == null ? "null" : embObj.getClass().getName()));
+            }
             return l2Normalize((float[]) embObj);
         } finally {
-            try { stream.getClass().getMethod("release").invoke(stream); } catch (Throwable ignored) {}
+            try { findAndInvokeNoArg(stream.getClass(), stream, "release"); } catch (Throwable ignored) {}
         }
     }
 
@@ -429,20 +436,29 @@ public final class ReikoSpeakerVerifier {
                 throw new IllegalStateException("Модель SV не найдена");
             }
             Class<?> cfgCls = Class.forName("com.k2fsa.sherpa.onnx.SpeakerEmbeddingExtractorConfig");
-            Object cfg = cfgCls.getDeclaredConstructor().newInstance();
-            invokeSetter(cfgCls, cfg, "setModel", String.class, path);
-            invokeSetter(cfgCls, cfg, "setNumThreads", int.class, 2);
-            invokeSetter(cfgCls, cfg, "setDebug", boolean.class, false);
-            invokeSetter(cfgCls, cfg, "setProvider", String.class, "cpu");
-
+            Object cfg = buildConfig(ctx, cfgCls, path);
             Class<?> extCls = Class.forName("com.k2fsa.sherpa.onnx.SpeakerEmbeddingExtractor");
-            Object ext;
-            try {
-                Constructor<?> ctor = extCls.getConstructor(AssetManager.class, cfgCls);
-                ext = ctor.newInstance(null, cfg);
-            } catch (NoSuchMethodException e) {
-                Constructor<?> ctor = extCls.getConstructor(cfgCls);
-                ext = ctor.newInstance(cfg);
+            Object ext = null;
+            Throwable lastErr = null;
+            for (Constructor<?> ctor : extCls.getConstructors()) {
+                Class<?>[] pt = ctor.getParameterTypes();
+                try {
+                    if (pt.length == 2 && pt[0] == AssetManager.class && pt[1].isAssignableFrom(cfgCls)) {
+                        ext = ctor.newInstance(null, cfg);
+                        break;
+                    } else if (pt.length == 1 && pt[0].isAssignableFrom(cfgCls)) {
+                        ext = ctor.newInstance(cfg);
+                        break;
+                    }
+                } catch (Throwable e) {
+                    lastErr = e;
+                }
+            }
+            if (ext == null) {
+                String msg = "No matching SpeakerEmbeddingExtractor ctor; methods=" + dumpClassApi(extCls);
+                try { ReikoVoiceLogger.logEvent(ctx, "SV", "CTOR_ERR", new JSONObject().put("info", msg)); } catch (Throwable ignored) {}
+                if (lastErr instanceof Exception) throw (Exception) lastErr;
+                throw new NoSuchMethodException(msg);
             }
             cachedExtractor = ext;
             cachedModelPath = path;
@@ -450,9 +466,78 @@ public final class ReikoSpeakerVerifier {
         }
     }
 
-    private static void invokeSetter(Class<?> cls, Object target, String method, Class<?> argType, Object arg) throws Exception {
-        Method m = cls.getMethod(method, argType);
-        m.invoke(target, arg);
+    private static Object buildConfig(Context ctx, Class<?> cfgCls, String modelPath) throws Exception {
+        // 1) Try no-arg constructor + setters (preferred in sherpa-onnx Kotlin data classes)
+        try {
+            Object cfg = cfgCls.getDeclaredConstructor().newInstance();
+            if (!tryInvokeSetter(cfgCls, cfg, new String[]{"setModel", "setModelPath"}, String.class, modelPath)) {
+                throw new NoSuchMethodException("setModel/setModelPath missing; api=" + dumpClassApi(cfgCls));
+            }
+            tryInvokeSetter(cfgCls, cfg, new String[]{"setNumThreads"}, int.class, 2);
+            tryInvokeSetter(cfgCls, cfg, new String[]{"setDebug"}, boolean.class, false);
+            tryInvokeSetter(cfgCls, cfg, new String[]{"setProvider"}, String.class, "cpu");
+            return cfg;
+        } catch (NoSuchMethodException e) {
+            // 2) Fallback: direct constructor (String model, int numThreads, boolean debug, String provider)
+            for (Constructor<?> ctor : cfgCls.getConstructors()) {
+                Class<?>[] pt = ctor.getParameterTypes();
+                if (pt.length == 4 && pt[0] == String.class && pt[1] == int.class && pt[2] == boolean.class && pt[3] == String.class) {
+                    return ctor.newInstance(modelPath, 2, false, "cpu");
+                }
+            }
+            try {
+                ReikoVoiceLogger.logEvent(ctx, "SV", "CFG_ERR", new JSONObject().put("api", dumpClassApi(cfgCls)));
+            } catch (Throwable ignored) {}
+            throw e;
+        }
+    }
+
+    private static boolean tryInvokeSetter(Class<?> cls, Object target, String[] names, Class<?> argType, Object arg) {
+        for (String name : names) {
+            try {
+                Method m = cls.getMethod(name, argType);
+                m.invoke(target, arg);
+                return true;
+            } catch (Throwable ignored) {}
+        }
+        return false;
+    }
+
+    private static Object findAndInvokeNoArg(Class<?> cls, Object target, String name) throws Exception {
+        Method m = cls.getMethod(name);
+        return m.invoke(target);
+    }
+
+    private static void invokeAcceptWaveform(Class<?> streamCls, Object stream, float[] samples, int sampleRate) throws Exception {
+        try {
+            streamCls.getMethod("acceptWaveform", float[].class, int.class).invoke(stream, samples, sampleRate);
+            return;
+        } catch (NoSuchMethodException ignored) {}
+        streamCls.getMethod("acceptWaveform", int.class, float[].class).invoke(stream, sampleRate, samples);
+    }
+
+    private static Object invokeOneStreamArg(Class<?> cls, Object target, String name, Object stream) throws Exception {
+        for (Method m : cls.getMethods()) {
+            if (m.getName().equals(name) && m.getParameterTypes().length == 1
+                    && m.getParameterTypes()[0].isAssignableFrom(stream.getClass())) {
+                return m.invoke(target, stream);
+            }
+        }
+        throw new NoSuchMethodException(cls.getName() + "." + name + "(" + stream.getClass().getName() + "); api=" + dumpClassApi(cls));
+    }
+
+    private static String dumpClassApi(Class<?> cls) {
+        StringBuilder sb = new StringBuilder();
+        for (Constructor<?> c : cls.getConstructors()) {
+            sb.append("ctor(");
+            for (Class<?> pt : c.getParameterTypes()) sb.append(pt.getSimpleName()).append(",");
+            sb.append(") ");
+        }
+        for (Method m : cls.getDeclaredMethods()) {
+            sb.append(m.getName()).append("(").append(m.getParameterTypes().length).append(") ");
+        }
+        String r = sb.toString();
+        return r.length() > 300 ? r.substring(0, 300) : r;
     }
 
     private static int saveProfile(Context ctx, String label, float[] vec) throws Exception {

@@ -3,7 +3,10 @@ package com.akshaykadam.pixelboard.extension.govorun;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.LinearGradient;
 import android.graphics.Paint;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffXfermode;
 import android.graphics.RadialGradient;
 import android.graphics.RectF;
 import android.graphics.Shader;
@@ -37,7 +40,7 @@ import android.widget.TextView;
 import com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings;
 
 /**
- * PixelBoard 1.4.2-voice-step4-eva14-0925-11 dictation overlay attached inside the IME Window decorView:
+ * PixelBoard 1.4.2-voice-step4-eva14-0925-12 dictation overlay attached inside the IME Window decorView:
  * - Zero extra permissions (no SYSTEM_ALERT_WINDOW).
  * - Borderless translucent purple RadialGradient cloud (dense violet core fading to 0% transparent edge; no blur).
  * - Smooth GPU breathing (~60 FPS frame step) with asymmetric EMA (attack=0.32, release=0.10, amp=+16%).
@@ -128,11 +131,24 @@ public final class ReikoVoicePillOverlay {
                     currentCloudBg.setAlpha(Math.min(1.0f, 0.92f + smoothedEnergy * 0.08f));
                     currentCloudBg.setDecoding(decodingMode);
                 }
-                // 120 FPS GPU teleprompter glide (translationX, zero requestLayout!)
+                // 120 FPS GPU teleprompter glide using live measuredWidth (last word ALWAYS stays visible!)
                 if (hasPartialText && !decodingMode && currentOrbLabel != null && currentMarqueeViewport != null) {
+                    int vpW = currentMarqueeViewport.getWidth();
+                    int lblW = currentOrbLabel.getMeasuredWidth();
+                    if (vpW > 0 && lblW > vpW) {
+                        marqueeTargetTx = vpW - lblW;
+                        if (currentMarqueeViewport instanceof AlphaFadeViewport) {
+                            ((AlphaFadeViewport) currentMarqueeViewport).setLeftFadeActive(true);
+                        }
+                    } else if (vpW > 0) {
+                        marqueeTargetTx = 0f;
+                        if (currentMarqueeViewport instanceof AlphaFadeViewport) {
+                            ((AlphaFadeViewport) currentMarqueeViewport).setLeftFadeActive(false);
+                        }
+                    }
                     float diff = marqueeTargetTx - marqueeCurrentTx;
                     if (Math.abs(diff) > 0.25f) {
-                        float k = 1f - (float) Math.exp(-10.5 * dtSec);
+                        float k = 1f - (float) Math.exp(-5.0 * dtSec);
                         marqueeCurrentTx += diff * k;
                         currentOrbLabel.setTranslationX(marqueeCurrentTx);
                     } else if (diff != 0f) {
@@ -294,18 +310,29 @@ public final class ReikoVoicePillOverlay {
                         currentOrbLabel.animate().alpha(1f).setDuration(140L).start();
                     }
                     if (currentLeftFade != null) {
-                        currentLeftFade.setVisibility(View.VISIBLE);
+                        currentLeftFade.setVisibility(View.GONE);
                     }
                 }
                 CharSequence styled = formatLastWordBold(clean);
                 currentOrbLabel.setText(styled);
-                // Measure exact full text width (no ellipsis!) and compute GPU translationX target
-                float textWidth = currentOrbLabel.getPaint().measureText(styled, 0, styled.length()) + Math.round(4f * d);
-                int vpWidth = currentMarqueeViewport != null ? currentMarqueeViewport.getWidth() : 0;
-                if (vpWidth > 0 && textWidth > vpWidth) {
-                    marqueeTargetTx = vpWidth - textWidth;
-                } else {
-                    marqueeTargetTx = 0f;
+                // Re-measure label with UNSPECIFIED width so long sentences NEVER vanish off-screen!
+                if (currentMarqueeViewport != null) {
+                    final int vpW = currentMarqueeViewport.getWidth();
+                    currentOrbLabel.measure(
+                            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+                            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+                    final float fullW = currentOrbLabel.getMeasuredWidth() + Math.round(4f * d);
+                    if (vpW > 0 && fullW > vpW) {
+                        marqueeTargetTx = vpW - fullW;
+                        if (marqueeCurrentTx < marqueeTargetTx - vpW * 0.5f) {
+                            marqueeCurrentTx = marqueeTargetTx;
+                        }
+                    } else {
+                        marqueeTargetTx = 0f;
+                    }
+                    if (currentMarqueeViewport instanceof AlphaFadeViewport) {
+                        ((AlphaFadeViewport) currentMarqueeViewport).setLeftFadeActive(vpW > 0 && fullW > vpW);
+                    }
                 }
             }
         });
@@ -536,8 +563,8 @@ public final class ReikoVoicePillOverlay {
         pulse.setLayoutParams(pulseLp);
         content.addView(pulse);
 
-        // Clipped 120 FPS teleprompter viewport (zero "..." ellipsis, GPU translationX glide!)
-        FrameLayout viewport = new FrameLayout(ctx);
+        // True transparent alpha-fade viewport (zero colored square box!) + unbounded child width
+        AlphaFadeViewport viewport = new AlphaFadeViewport(ctx, Math.round(28f * d));
         LinearLayout.LayoutParams vpLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         vpLp.leftMargin = Math.round(8f * d);
@@ -561,15 +588,7 @@ public final class ReikoVoicePillOverlay {
         viewport.addView(label);
 
         View leftFade = new View(ctx);
-        GradientDrawable fadeGd = new GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
-                new int[] { 0xCC3B1D6E, 0x003B1D6E });
-        leftFade.setBackground(fadeGd);
-        FrameLayout.LayoutParams fadeLp = new FrameLayout.LayoutParams(
-                Math.round(28f * d), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START);
         leftFade.setVisibility(View.GONE);
-        viewport.addView(leftFade, fadeLp);
-
         content.addView(viewport);
 
         root.setOnClickListener(new View.OnClickListener() {
@@ -648,6 +667,9 @@ public final class ReikoVoicePillOverlay {
             currentCloudBg.setDecoding(true);
         }
         if (currentLeftFade != null) currentLeftFade.setVisibility(View.GONE);
+        if (currentMarqueeViewport instanceof AlphaFadeViewport) {
+            ((AlphaFadeViewport) currentMarqueeViewport).setLeftFadeActive(false);
+        }
         marqueeTargetTx = 0f;
         marqueeCurrentTx = 0f;
         if (currentMarqueeViewport != null) {
@@ -1079,6 +1101,67 @@ public final class ReikoVoicePillOverlay {
                 rect.set(cx - barW / 2f, cy - half, cx + barW / 2f, cy + half);
                 canvas.drawRoundRect(rect, radius, radius, paint);
             }
+        }
+    }
+
+    /**
+     * FrameLayout that:
+     * 1) Measures children horizontally with UNSPECIFIED spec so single-line TextView holds its TRUE full width.
+     * 2) Applies a pure transparent DST_IN alpha gradient fade on the left edge (zero colored square box!).
+     */
+    private static final class AlphaFadeViewport extends FrameLayout {
+        private final int fadeWidthPx;
+        private final Paint maskPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private boolean leftFadeActive = false;
+        private int lastW = -1;
+
+        AlphaFadeViewport(Context context, int fadeWidthPx) {
+            super(context);
+            this.fadeWidthPx = Math.max(8, fadeWidthPx);
+            maskPaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_IN));
+            setWillNotDraw(false);
+        }
+
+        void setLeftFadeActive(boolean active) {
+            if (this.leftFadeActive != active) {
+                this.leftFadeActive = active;
+                invalidate();
+            }
+        }
+
+        @Override
+        protected void measureChildWithMargins(View child, int parentWidthMeasureSpec, int widthUsed,
+                                               int parentHeightMeasureSpec, int heightUsed) {
+            final MarginLayoutParams lp = (MarginLayoutParams) child.getLayoutParams();
+            final int childWidthSpec = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
+            final int childHeightSpec = getChildMeasureSpec(
+                    parentHeightMeasureSpec,
+                    getPaddingTop() + getPaddingBottom() + lp.topMargin + lp.bottomMargin + heightUsed,
+                    lp.height);
+            child.measure(childWidthSpec, childHeightSpec);
+        }
+
+        @Override
+        protected void dispatchDraw(Canvas canvas) {
+            int w = getWidth();
+            int h = getHeight();
+            if (!leftFadeActive || w <= fadeWidthPx || h <= 0) {
+                super.dispatchDraw(canvas);
+                return;
+            }
+            if (w != lastW || maskPaint.getShader() == null) {
+                lastW = w;
+                float stop = Math.min(0.45f, fadeWidthPx / (float) w);
+                maskPaint.setShader(new LinearGradient(
+                        0f, 0f, w, 0f,
+                        new int[] { 0x00000000, 0xFF000000, 0xFF000000 },
+                        new float[] { 0f, stop, 1f },
+                        Shader.TileMode.CLAMP));
+            }
+            int save = canvas.saveLayer(0f, 0f, w, h, null);
+            super.dispatchDraw(canvas);
+            canvas.drawRect(0f, 0f, w, h, maskPaint);
+            canvas.restoreToCount(save);
         }
     }
 }
