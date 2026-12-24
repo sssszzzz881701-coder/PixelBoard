@@ -3357,7 +3357,7 @@ public final class GboardPatchesSettingsActivity extends Activity
         sections.add(new GboardPatchesSettingsContract.Section(
                 GboardSettingsText.get(context, R.string.gboard_patches_section_writing_tools),
                 writingToolsRows));
-        // 0925-17A: Open test toggles & thematic cards
+        // 0925-19: Open test toggles & thematic cards
         List<GboardPatchesSettingsContract.Row> engineVoiceRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         List<GboardPatchesSettingsContract.Row> soundHeadsetRows =
@@ -3467,7 +3467,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                     }, "ReikoBench").start();
                 }));
 
-        // 0925-17A: Offline multi-profile Speaker Verification ("только я")
+        // 0925-19: Offline multi-profile Speaker Verification ("только я")
         boolean svOn = GboardVoiceSelectorSettings.isSpeakerVerifyEnabled(context);
         String svStatus = com.akshaykadam.pixelboard.extension.govorun.ReikoSpeakerVerifier.getStatusSummary(context);
         svGroupRows.add(new GboardPatchesSettingsContract.ToggleRow(
@@ -3607,7 +3607,11 @@ public final class GboardPatchesSettingsActivity extends Activity
                             GboardVoiceSelectorSettings.getCloudViolet(context),
                             GboardVoiceSelectorSettings.getCloudOpacity(context),
                             GboardVoiceSelectorSettings.getCloudWidthPct(context),
-                            GboardVoiceSelectorSettings.getCloudTopPct(context)
+                            GboardVoiceSelectorSettings.getCloudTopPct(context),
+                            GboardVoiceSelectorSettings.getCloudWaveScale(context),
+                            GboardVoiceSelectorSettings.getCloudTextSp(context),
+                            GboardVoiceSelectorSettings.getCloudOrganic(context),
+                            GboardVoiceSelectorSettings.getCloudLensBlur(context)
                     };
                     final String[] animState = new String[] { GboardVoiceSelectorSettings.getCloudAnimMode(context) };
                     final String[] styleState = new String[] { GboardVoiceSelectorSettings.getCloudStyle(context) };
@@ -3662,6 +3666,10 @@ public final class GboardPatchesSettingsActivity extends Activity
                     final android.widget.TextView lblOpacity = new android.widget.TextView(context);
                     final android.widget.TextView lblWidth = new android.widget.TextView(context);
                     final android.widget.TextView lblTop = new android.widget.TextView(context);
+                    final android.widget.TextView lblWave = new android.widget.TextView(context);
+                    final android.widget.TextView lblFont = new android.widget.TextView(context);
+                    final android.widget.TextView lblOrganic = new android.widget.TextView(context);
+                    final android.widget.TextView lblLens = new android.widget.TextView(context);
                     final android.widget.Button btnAnim = new android.widget.Button(context);
                     final String[] styleKeys = new String[] {
                             GboardVoiceSelectorSettings.CLOUD_STYLE_GLASS_PILL,
@@ -3679,7 +3687,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                         cpLp.width = cw;
                         cpLp.topMargin = Math.max(2, topPx);
                         cloudPreview.setLayoutParams(cpLp);
-                        cloudPreview.setPreviewParams(vState[0], vState[1], softnessCur, styleState[0]);
+                        cloudPreview.setPreviewParams(vState[0], vState[1], softnessCur, styleState[0], vState[6], vState[7]);
 
                         ptLp.topMargin = cpLp.topMargin + Math.round(19f * d);
                         previewText.setLayoutParams(ptLp);
@@ -3699,10 +3707,15 @@ public final class GboardPatchesSettingsActivity extends Activity
                                     : android.graphics.Color.parseColor("#CBD5E1"));
                         }
 
+                        previewText.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, vState[5]);
                         lblViolet.setText("Фиолетовость: " + vState[0] + "%");
                         lblOpacity.setText("Плотность фона: " + vState[1] + "%");
                         lblWidth.setText("Ширина облачка: " + vState[2] + "%");
                         lblTop.setText("Высота (отступ сверху): " + vState[3] + "%");
+                        lblWave.setText("Размер осциллограммы: " + vState[4] + "%");
+                        lblFont.setText("Размер шрифта: " + vState[5] + " sp");
+                        lblOrganic.setText("Неровность / облачность краёв: " + vState[6] + "%");
+                        lblLens.setText("Сила линзы (дымка): " + vState[7] + " px");
                         boolean isMist = GboardVoiceSelectorSettings.CLOUD_ANIM_MIST.equals(animState[0]);
                         btnAnim.setText(isMist ? "Анимация: Из тумана (нажми для смены)" : "Анимация: Телесуфлёр (нажми для смены)");
                     };
@@ -3777,10 +3790,10 @@ public final class GboardPatchesSettingsActivity extends Activity
                     btnLp.topMargin = Math.round(8f * d);
                     root.addView(btnAnim, btnLp);
 
-                    final int[] mins = new int[] { 0, 40, 65, 6 };
-                    final int[] maxs = new int[] { 100, 96, 96, 40 };
-                    final android.widget.TextView[] lbls = new android.widget.TextView[] { lblViolet, lblOpacity, lblWidth, lblTop };
-                    for (int si = 0; si < 4; si++) {
+                    final int[] mins = new int[] { 0, 10, 65, 6, 60, 11, 0, 0 };
+                    final int[] maxs = new int[] { 100, 96, 96, 40, 180, 20, 100, 22 };
+                    final android.widget.TextView[] lbls = new android.widget.TextView[] { lblViolet, lblOpacity, lblWidth, lblTop, lblWave, lblFont, lblOrganic, lblLens };
+                    for (int si = 0; si < 8; si++) {
                         final int idx = si;
                         lbls[idx].setTextSize(13f);
                         android.widget.LinearLayout.LayoutParams llp = new android.widget.LinearLayout.LayoutParams(
@@ -3812,6 +3825,10 @@ public final class GboardPatchesSettingsActivity extends Activity
                                 GboardVoiceSelectorSettings.setCloudOpacity(context, vState[1]);
                                 GboardVoiceSelectorSettings.setCloudWidthPct(context, vState[2]);
                                 GboardVoiceSelectorSettings.setCloudTopPct(context, vState[3]);
+                                GboardVoiceSelectorSettings.setCloudWaveScale(context, vState[4]);
+                                GboardVoiceSelectorSettings.setCloudTextSp(context, vState[5]);
+                                GboardVoiceSelectorSettings.setCloudOrganic(context, vState[6]);
+                                GboardVoiceSelectorSettings.setCloudLensBlur(context, vState[7]);
                                 GboardVoiceSelectorSettings.setCloudAnimMode(context, animState[0]);
                                 GboardVoiceSelectorSettings.setCloudStyle(context, styleState[0]);
                                 Toast.makeText(context, "Облачко сохранено (" + GboardVoiceSelectorSettings.describeCloudStyle(styleState[0]) + ")", Toast.LENGTH_SHORT).show();
@@ -3895,12 +3912,12 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> aboutRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Версия сборки: (261223-0925-17A) Рэйко",
+                "Версия сборки: (261223-0925-19) Рэйко",
                 "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
                 true,
-                () -> Toast.makeText(context, "Рэйко 261223-0925-17A • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+                () -> Toast.makeText(context, "Рэйко 261223-0925-19 • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
 
-        // 0925-17A: Clean thematic grouping + live 3-variant menu switcher (Табы / Хаб 2×2 / Аккордеон)
+        // 0925-19: Clean thematic grouping + live 3-variant menu switcher (Табы / Хаб 2×2 / Аккордеон)
         String curLayout = GboardVoiceSelectorSettings.getSettingsLayout(context);
         String curTab = GboardVoiceSelectorSettings.getSettingsTab(context);
         List<GboardPatchesSettingsContract.Row> modeRows = new ArrayList<GboardPatchesSettingsContract.Row>();

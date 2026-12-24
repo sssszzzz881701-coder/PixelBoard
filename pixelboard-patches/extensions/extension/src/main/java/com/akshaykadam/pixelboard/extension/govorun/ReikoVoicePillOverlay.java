@@ -40,7 +40,7 @@ import android.widget.TextView;
 import com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings;
 
 /**
- * PixelBoard 1.4.2-voice-step4-eva14-0925-17 dictation overlay attached inside the IME Window decorView:
+ * PixelBoard 1.4.2-voice-step4-eva14-0925-19 dictation overlay attached inside the IME Window decorView:
  * - Zero extra permissions (no SYSTEM_ALERT_WINDOW).
  * - Borderless translucent purple RadialGradient cloud (dense violet core fading to 0% transparent edge; no blur).
  * - Smooth GPU breathing (~60 FPS frame step) with asymmetric EMA (attack=0.32, release=0.10, amp=+16%).
@@ -54,6 +54,7 @@ public final class ReikoVoicePillOverlay {
     public static final int HAPTIC_START = 1;
     public static final int HAPTIC_STOP = 2;
     public static final int HAPTIC_CANCEL = 3;
+    public static final int HAPTIC_DONE = 4;
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final String TAG_PILL = "reiko_voice_pill_eva14";
@@ -230,8 +231,20 @@ public final class ReikoVoicePillOverlay {
                 v = (Vibrator) ctx.getSystemService(Context.VIBRATOR_SERVICE);
             }
             if (v != null && v.hasVibrator()) {
-                long dur = kind == HAPTIC_START ? 38L : (kind == HAPTIC_CANCEL ? 42L : 30L);
-                int amp = kind == HAPTIC_START ? 245 : (kind == HAPTIC_CANCEL ? 200 : 225);
+                if (kind == HAPTIC_DONE) {
+                    // Two crisp, slightly stronger pulses when recognition finishes (tactile, not jarring)
+                    long[] timings = new long[] { 0L, 28L, 62L, 34L };
+                    int[] amps = new int[] { 0, 175, 0, 205 };
+                    if (Build.VERSION.SDK_INT >= 26) {
+                        v.vibrate(VibrationEffect.createWaveform(timings, amps, -1));
+                    } else {
+                        v.vibrate(timings, -1);
+                    }
+                    return;
+                }
+                // HAPTIC_START: slightly stronger single pulse; HAPTIC_STOP: 1 small crisp click
+                long dur = kind == HAPTIC_START ? 46L : (kind == HAPTIC_CANCEL ? 42L : 20L);
+                int amp = kind == HAPTIC_START ? 255 : (kind == HAPTIC_CANCEL ? 200 : 140);
                 if (Build.VERSION.SDK_INT >= 26) {
                     v.vibrate(VibrationEffect.createOneShot(dur, amp));
                 } else {
@@ -317,7 +330,7 @@ public final class ReikoVoicePillOverlay {
                         currentLeftFade.setVisibility(View.GONE);
                     }
                 }
-                // 0925-17: User-selected animation mode (default = Teleprompter right->left with bold last word!)
+                // 0925-19: User-selected animation mode (default = Teleprompter right->left with bold last word!)
                 Context ovCtx = currentOrbLabel.getContext();
                 String animMode = GboardVoiceSelectorSettings.getCloudAnimMode(ovCtx);
                 if (GboardVoiceSelectorSettings.CLOUD_ANIM_MIST.equals(animMode)) {
@@ -591,8 +604,9 @@ public final class ReikoVoicePillOverlay {
         root.addView(content, contentLp);
 
         OrbPulseView pulse = new OrbPulseView(ctx);
-        LinearLayout.LayoutParams pulseLp = new LinearLayout.LayoutParams(
-                Math.round(30f * d), Math.round(30f * d));
+        float waveScale = GboardVoiceSelectorSettings.getCloudWaveScale(ctx) / 100f;
+        int pulsePx = Math.round(30f * waveScale * d);
+        LinearLayout.LayoutParams pulseLp = new LinearLayout.LayoutParams(pulsePx, pulsePx);
         pulse.setLayoutParams(pulseLp);
         content.addView(pulse);
 
@@ -612,8 +626,8 @@ public final class ReikoVoicePillOverlay {
         label.setLayoutParams(labelLp);
         label.setText("Слушаю…");
         label.setTextColor(Color.parseColor("#F8FAFC"));
-        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        label.setShadowLayer(4f * d, 0f, 1f * d, Color.argb(130, 0, 0, 0));
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, GboardVoiceSelectorSettings.getCloudTextSp(ctx));
+        label.setShadowLayer(5f * d, 0f, 1.5f * d, Color.argb(215, 6, 4, 16));
         label.setTypeface(Typeface.DEFAULT, Typeface.NORMAL);
         label.setSingleLine(true);
         label.setMaxLines(1);
@@ -909,6 +923,8 @@ public final class ReikoVoicePillOverlay {
         private float softnessRatio;
         private float violetRatio;
         private float opacityRatio;
+        private float organicRatio;
+        private float lensBlurPx;
         private String styleMode;
         private boolean decoding;
         private int lastW;
@@ -922,14 +938,22 @@ public final class ReikoVoicePillOverlay {
             this.softnessRatio = Math.max(0.30f, Math.min(0.60f, softnessPct / 100f));
             this.violetRatio = GboardVoiceSelectorSettings.getCloudViolet(context) / 100f;
             this.opacityRatio = GboardVoiceSelectorSettings.getCloudOpacity(context) / 100f;
+            this.organicRatio = GboardVoiceSelectorSettings.getCloudOrganic(context) / 100f;
+            this.lensBlurPx = GboardVoiceSelectorSettings.getCloudLensBlur(context);
             this.styleMode = GboardVoiceSelectorSettings.getCloudStyle(context);
             this.glowPaint.setStyle(Paint.Style.FILL);
         }
 
         public void setPreviewParams(int violetPct, int opacityPct, int softnessPct, String style) {
+            setPreviewParams(violetPct, opacityPct, softnessPct, style, Math.round(organicRatio * 100f), Math.round(lensBlurPx));
+        }
+
+        public void setPreviewParams(int violetPct, int opacityPct, int softnessPct, String style, int organicPct, int blurPx) {
             this.violetRatio = Math.max(0f, Math.min(1f, violetPct / 100f));
-            this.opacityRatio = Math.max(0.40f, Math.min(0.96f, opacityPct / 100f));
+            this.opacityRatio = Math.max(0.10f, Math.min(0.96f, opacityPct / 100f));
             this.softnessRatio = Math.max(0.30f, Math.min(0.60f, softnessPct / 100f));
+            this.organicRatio = Math.max(0f, Math.min(1f, organicPct / 100f));
+            this.lensBlurPx = Math.max(0f, Math.min(22f, blurPx));
             if (GboardVoiceSelectorSettings.CLOUD_STYLE_FROSTED_BAR.equals(style)) {
                 this.styleMode = GboardVoiceSelectorSettings.CLOUD_STYLE_FROSTED_BAR;
             } else if (GboardVoiceSelectorSettings.CLOUD_STYLE_NEON_PILL.equals(style)) {
@@ -987,38 +1011,60 @@ public final class ReikoVoicePillOverlay {
 
             }
 
-            // 0925-17: Pure feathered capsule-cloud (no hard edge, no outline, no pointed ellipse tips!)
-            // Layered concentric rounded rects emulate a silky Gaussian blur edge at 120 FPS on GPU.
-            int cloudR = Math.round((isBar ? 40 : 48) + ((isBar ? 86 : 112) - (isBar ? 40 : 48)) * violetRatio);
-            int cloudG = Math.round((isBar ? 44 : 46) + ((isBar ? 44 : 50) - (isBar ? 44 : 46)) * violetRatio);
-            int cloudB = Math.round((isBar ? 62 : 70) + ((isBar ? 162 : 216) - (isBar ? 62 : 70)) * violetRatio);
+            // 0925-19: Exact 7-lobe organic uneven cloud (3-lobe in compact orb mode) matching Sergey's approved Canvas!
+            int coreR = Math.round(34 + (92 - 34) * violetRatio);
+            int coreG = Math.round(38 + (38 - 38) * violetRatio);
+            int coreB = Math.round(54 + (192 - 54) * violetRatio);
+            int mistR = Math.round(54 + (136 - 54) * violetRatio);
+            int mistG = Math.round(56 + (72 - 56) * violetRatio);
+            int mistB = Math.round(84 + (242 - 84) * violetRatio);
             if (decoding) {
-                cloudR = Math.min(255, cloudR + 20);
-                cloudB = Math.min(255, cloudB + 26);
+                coreR = Math.min(255, coreR + 20);
+                coreB = Math.min(255, coreB + 26);
             }
-            float feather = Math.min(
-                    Math.min(bodyH * 0.44f, w * 0.14f),
-                    (isNeon ? 18f : (isBar ? 12f : 15f)) * density * (0.72f + softnessRatio));
-            int layers = 14;
-            float maxA = Math.max(90f, Math.min(242f, 240f * opacityRatio * (isBar ? 1.02f : 0.94f)));
-            // Outer-to-inner alpha ramp: total composited opacity reaches maxA softly at the capsule core.
-            float stepAlphaFactor = (isNeon ? 0.19f : 0.165f);
-            for (int i = layers; i >= 0; i--) {
-                float t = (float) i / (float) layers; // 1 = outermost transparent halo, 0 = inner capsule core
-                float inset = (1f - t) * feather;
-                float l = Math.max(0f, inset);
-                float tp = Math.max(0f, inset * 0.78f);
-                float rgt = Math.min(w, w - inset);
-                float btm = Math.min(h, h - inset * 0.78f);
-                if (rgt <= l + 1f || btm <= tp + 1f) continue;
-                glowRect.set(l, tp, rgt, btm);
-                float lh = btm - tp;
-                float lr = isBar ? Math.min(lh * 0.5f, 18f * density) : lh * 0.5f;
-                // Smooth squared falloff so the outer edge dissolves like fog with zero visible seam
-                float falloff = (1f - t * 0.88f);
-                int layerA = Math.max(2, Math.min(235, Math.round(maxA * stepAlphaFactor * (falloff * falloff + 0.16f))));
-                glowPaint.setColor(Color.argb(layerA, cloudR, cloudG, cloudB));
-                canvas.drawRoundRect(glowRect, lr, lr, glowPaint);
+            boolean isCompactOrb = (w / Math.max(1f, h)) < 2.0f;
+            float[][] lobes = isCompactOrb
+                    ? new float[][] {
+                            { 0.50f, 0.50f, 0.44f, 0.44f, 0.88f, 0.0f },
+                            { 0.38f, 0.46f, 0.34f, 0.36f, 0.45f, 1.4f },
+                            { 0.62f, 0.54f, 0.34f, 0.36f, 0.45f, 2.7f }
+                    }
+                    : new float[][] {
+                            { 0.50f, 0.50f, 0.34f, 0.36f, 0.72f, 0.0f },
+                            { 0.31f, 0.51f, 0.25f, 0.32f, 0.58f, 1.1f },
+                            { 0.69f, 0.49f, 0.25f, 0.32f, 0.58f, 2.2f },
+                            { 0.18f, 0.48f, 0.19f, 0.27f, 0.36f, 3.3f },
+                            { 0.82f, 0.52f, 0.19f, 0.27f, 0.36f, 4.1f },
+                            { 0.41f, 0.41f, 0.22f, 0.25f, 0.28f, 5.0f },
+                            { 0.59f, 0.59f, 0.22f, 0.25f, 0.28f, 0.7f }
+                    };
+            float phase = (SystemClock.uptimeMillis() % 60000L) * 0.0012f;
+            float veilBoost = 1.0f + Math.min(0.18f, lensBlurPx * 0.012f);
+            float midStop = Math.max(0.28f, Math.min(0.56f, softnessRatio));
+            for (int li = 0; li < lobes.length; li++) {
+                float[] lb = lobes[li];
+                float driftX = (float) Math.sin(phase * 0.9f + lb[5]) * 0.024f * organicRatio;
+                float driftY = (float) Math.cos(phase * 0.7f + lb[5]) * 0.045f * organicRatio;
+                float pulse = 1.0f + (float) Math.sin(phase * 1.1f + lb[5]) * 0.06f * organicRatio;
+                float cx = (lb[0] + driftX) * w;
+                float cy = (lb[1] + driftY) * h;
+                float rx = Math.max(1f, lb[2] * w * pulse);
+                float ry = Math.max(1f, lb[3] * h * (1.0f + (organicRatio - 0.5f) * 0.18f));
+                float aPeak = Math.min(0.95f, lb[4] * opacityRatio * veilBoost);
+                int c0 = Color.argb(Math.round(255f * aPeak), coreR, coreG, coreB);
+                int c1 = Color.argb(Math.round(255f * aPeak * 0.64f), coreR, coreG, coreB);
+                int c2 = Color.argb(Math.round(255f * aPeak * 0.22f), mistR, mistG, mistB);
+                int c3 = Color.argb(0, mistR, mistG, mistB);
+                glowPaint.setShader(new RadialGradient(
+                        0f, 0f, rx,
+                        new int[] { c0, c1, c2, c3 },
+                        new float[] { 0.0f, midStop, Math.min(0.86f, midStop + 0.30f), 1.0f },
+                        Shader.TileMode.CLAMP));
+                canvas.save();
+                canvas.translate(cx, cy);
+                canvas.scale(1.0f, Math.max(0.25f, ry / rx));
+                canvas.drawCircle(0f, 0f, rx, glowPaint);
+                canvas.restore();
             }
         }
     }

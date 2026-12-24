@@ -15,7 +15,7 @@ import java.util.HashSet;
 import java.util.Set;
 
 /**
- * Reiko v2.0.0-alpha.1 hybrid voice & post-processing engine preference model (0925-17).
+ * Reiko v2.0.0-alpha.1 hybrid voice & post-processing engine preference model (0925-19).
  * Uses Device-Protected Storage file mirror (reiko_voice_engine.txt) + GboardPatchesSettings.preferences(context)
  * so InputMethodService (directBootAware DE context) and GboardPatchesSettingsActivity (CE context)
  * ALWAYS read/write the exact same engine even across process/cache boundaries.
@@ -29,7 +29,7 @@ public final class GboardVoiceSelectorSettings {
     public static final String PREF_VOICE_UI_MODE = "pref_reiko_voice_ui_mode";
     public static final String PREF_LIVE_PARTIAL_TEXT = "pref_reiko_live_partial_text";
 
-    // 0925-17 open test toggles & device tuning
+    // 0925-19 open test toggles & device tuning
     public static final String PREF_VAD_NS_ENABLED = "pref_reiko_vad_ns_enabled";
     public static final String PREF_HEADSET_LE_ENABLED = "pref_reiko_headset_le_enabled";
     public static final String PREF_AUDIO_FOCUS_MODE = "pref_reiko_audio_focus_mode";
@@ -52,6 +52,10 @@ public final class GboardVoiceSelectorSettings {
     public static final String LAYOUT_HUB = "hub";
     public static final String LAYOUT_ACCORDION = "accordion";
     public static final String PREF_SETTINGS_TAB = "pref_reiko_settings_tab";
+    public static final String PREF_CLOUD_WAVE_SCALE = "pref_reiko_cloud_wave_scale";
+    public static final String PREF_CLOUD_TEXT_SP = "pref_reiko_cloud_text_sp";
+    public static final String PREF_CLOUD_ORGANIC = "pref_reiko_cloud_organic";
+    public static final String PREF_CLOUD_LENS_BLUR = "pref_reiko_cloud_lens_blur";
     public static final String PREF_SV_ENABLED = "pref_reiko_sv_enabled";
     public static final String PREF_SV_THRESHOLD = "pref_reiko_sv_threshold";
     public static final float SV_THRESHOLD_DEFAULT = 0.52f;
@@ -334,7 +338,7 @@ public final class GboardVoiceSelectorSettings {
         }
     }
 
-    // --- 0925-17 toggles & parameters ---
+    // --- 0925-19 toggles & parameters ---
 
     public static boolean isVadNsEnabled(Context context) {
         if (context == null) return true;
@@ -424,9 +428,9 @@ public final class GboardVoiceSelectorSettings {
     }
 
     public static int getCloudViolet(Context context) {
-        if (context == null) return 68;
+        if (context == null) return 39;
         SharedPreferences p = prefs(context);
-        int v = p == null ? 68 : p.getInt(PREF_CLOUD_VIOLET, 68);
+        int v = p == null ? 39 : p.getInt(PREF_CLOUD_VIOLET, 39);
         return Math.max(0, Math.min(100, v));
     }
 
@@ -438,15 +442,15 @@ public final class GboardVoiceSelectorSettings {
     }
 
     public static int getCloudOpacity(Context context) {
-        if (context == null) return 88;
+        if (context == null) return 20;
         SharedPreferences p = prefs(context);
-        int v = p == null ? 88 : p.getInt(PREF_CLOUD_OPACITY, 88);
-        return Math.max(40, Math.min(96, v));
+        int v = p == null ? 20 : p.getInt(PREF_CLOUD_OPACITY, 20);
+        return Math.max(10, Math.min(96, v));
     }
 
     public static void setCloudOpacity(Context context, int pct) {
         if (context == null) return;
-        int safe = Math.max(40, Math.min(96, pct));
+        int safe = Math.max(10, Math.min(96, pct));
         SharedPreferences p = prefs(context);
         if (p != null) p.edit().putInt(PREF_CLOUD_OPACITY, safe).commit();
     }
@@ -553,6 +557,62 @@ public final class GboardVoiceSelectorSettings {
         String safe = (tab == null || tab.isEmpty()) ? "voice" : tab;
         SharedPreferences p = prefs(context);
         if (p != null) p.edit().putString(PREF_SETTINGS_TAB, safe).commit();
+    }
+
+    public static int getCloudWaveScale(Context context) {
+        if (context == null) return 155;
+        SharedPreferences p = prefs(context);
+        int v = p == null ? 155 : p.getInt(PREF_CLOUD_WAVE_SCALE, 155);
+        return Math.max(60, Math.min(180, v));
+    }
+
+    public static void setCloudWaveScale(Context context, int pct) {
+        if (context == null) return;
+        int safe = Math.max(60, Math.min(180, pct));
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putInt(PREF_CLOUD_WAVE_SCALE, safe).commit();
+    }
+
+    public static int getCloudTextSp(Context context) {
+        if (context == null) return 18;
+        SharedPreferences p = prefs(context);
+        int v = p == null ? 18 : p.getInt(PREF_CLOUD_TEXT_SP, 18);
+        return Math.max(11, Math.min(20, v));
+    }
+
+    public static void setCloudTextSp(Context context, int sp) {
+        if (context == null) return;
+        int safe = Math.max(11, Math.min(20, sp));
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putInt(PREF_CLOUD_TEXT_SP, safe).commit();
+    }
+
+    public static int getCloudOrganic(Context context) {
+        if (context == null) return 65;
+        SharedPreferences p = prefs(context);
+        int v = p == null ? 65 : p.getInt(PREF_CLOUD_ORGANIC, 65);
+        return Math.max(0, Math.min(100, v));
+    }
+
+    public static void setCloudOrganic(Context context, int pct) {
+        if (context == null) return;
+        int safe = Math.max(0, Math.min(100, pct));
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putInt(PREF_CLOUD_ORGANIC, safe).commit();
+    }
+
+    public static int getCloudLensBlur(Context context) {
+        if (context == null) return 4;
+        SharedPreferences p = prefs(context);
+        int v = p == null ? 4 : p.getInt(PREF_CLOUD_LENS_BLUR, 4);
+        return Math.max(0, Math.min(22, v));
+    }
+
+    public static void setCloudLensBlur(Context context, int px) {
+        if (context == null) return;
+        int safe = Math.max(0, Math.min(22, px));
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putInt(PREF_CLOUD_LENS_BLUR, safe).commit();
     }
 
     public static boolean isSpeakerVerifyEnabled(Context context) {

@@ -761,6 +761,7 @@ public final class ReikoVoiceRouter {
 
     private static void commitTextOrToast(final Context appCtx, final String text) {
         if (text == null || text.trim().isEmpty()) return;
+        ReikoVoicePillOverlay.haptic(appCtx, ReikoVoicePillOverlay.HAPTIC_DONE);
         final String trimmed = text.trim();
         final boolean backupOnHide = keyboardHiddenDuringSession;
         MAIN.post(new Runnable() {
