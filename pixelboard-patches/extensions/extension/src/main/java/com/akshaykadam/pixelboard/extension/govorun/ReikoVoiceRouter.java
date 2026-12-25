@@ -80,6 +80,7 @@ public final class ReikoVoiceRouter {
     private ReikoVoiceRouter() {}
 
     public static void onKeyboardHidden(final Context context) {
+        GboardTrackpadRuntime.stopSelectionWatcher();
         ReikoAiFloatingOverlay.hideAll();
         if (!LISTENING.get()) return;
         keyboardHiddenDuringSession = true;

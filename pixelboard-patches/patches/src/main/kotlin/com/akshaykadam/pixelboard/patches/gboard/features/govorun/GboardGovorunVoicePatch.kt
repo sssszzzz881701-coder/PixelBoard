@@ -67,6 +67,7 @@ internal val gboardGovorunVoicePatch = bytecodePatch(
         val startRef = RuntimeAbiCatalog.abi(RuntimeCallId.GOVORUN_RUNTIME_ON_START_INPUT_VIEW).reference
         val finishRef = RuntimeAbiCatalog.abi(RuntimeCallId.GOVORUN_RUNTIME_ON_FINISH_INPUT_VIEW).reference
         val trackpadAttachRef = "Lcom/akshaykadam/pixelboard/extension/govorun/GboardTrackpadRuntime;->attachToService(Landroid/inputmethodservice/InputMethodService;)V"
+        val updateSelectionRef = "Lcom/akshaykadam/pixelboard/extension/govorun/GboardTrackpadRuntime;->onUpdateSelection(Landroid/inputmethodservice/InputMethodService;)V"
 
         for (imeClass in imeClasses) {
             val mutableClass = mutableClassDefBy(imeClass)
@@ -99,6 +100,17 @@ internal val gboardGovorunVoicePatch = bytecodePatch(
                     invoke-static/range {p0 .. p0}, Lcom/akshaykadam/pixelboard/extension/govorun/ReikoVoiceRouter;->onKeyboardHidden(Landroid/content/Context;)V
                     """.trimIndent(),
                 )
+                }
+            }
+            val updateSelMethod = mutableClass.methods.firstOrNull { m ->
+                m.name == "onUpdateSelection" &&
+                    m.parameterTypes == listOf("I", "I", "I", "I", "I", "I") &&
+                    m.returnType == "V" &&
+                    m.implementation != null
+            }
+            if (updateSelMethod != null) {
+                if (updateSelMethod.implementation?.instructions?.none { it.isMethodReference(updateSelectionRef) } == true) {
+                    updateSelMethod.addInstructions(0, "invoke-static/range {p0 .. p0}, $updateSelectionRef")
                 }
             }
         }

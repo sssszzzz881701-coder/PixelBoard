@@ -36,6 +36,7 @@ import android.view.Window;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.PopupWindow;
 import android.widget.TextView;
 
 import com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings;
@@ -75,6 +76,8 @@ public final class ReikoVoicePillOverlay {
 
     private static OrbPulseView currentOrbPulse;
     private static TextView currentOrbLabel;
+    private static View currentOrbCancelAnchor;
+    private static PopupWindow currentCancelPopup;
     private static CancelHoldButtonView currentOrbCancelBtn;
     private static FrameLayout currentMarqueeViewport;
     private static View currentLeftFade;
@@ -267,21 +270,85 @@ public final class ReikoVoicePillOverlay {
      * Triggered when RMS/VAD confirms real speech started.
      * In non-live-text mode, collapses "Слушаю…" into compact waveform-only mini-cloud.
      */
-    private static void showOrbCancelButtonIfNeeded() {
-        if (decodingMode || currentOrbCancelBtn == null) return;
-        if (currentOrbCancelBtn.getVisibility() != View.VISIBLE) {
-            currentOrbCancelBtn.setVisibility(View.VISIBLE);
-            currentOrbCancelBtn.setAlpha(0f);
-            currentOrbCancelBtn.setScaleX(0.72f);
-            currentOrbCancelBtn.setScaleY(0.72f);
-            currentOrbCancelBtn.animate()
-                    .alpha(1f)
-                    .scaleX(1f)
-                    .scaleY(1f)
-                    .setDuration(160L)
-                    .setInterpolator(new DecelerateInterpolator())
-                    .start();
+    private static void dismissCancelPopup() {
+        if (currentOrbCancelBtn != null) {
+            currentOrbCancelBtn.cancelPendingHold();
         }
+        try {
+            if (currentCancelPopup != null && currentCancelPopup.isShowing()) {
+                currentCancelPopup.dismiss();
+            }
+        } catch (Throwable ignored) {}
+        currentCancelPopup = null;
+        currentOrbCancelBtn = null;
+    }
+
+    private static void syncCancelPopupPosition(final boolean animateIn) {
+        final View anchor = currentOrbCancelAnchor;
+        final ViewGroup host = currentHost;
+        if (decodingMode || !showing || anchor == null || host == null) return;
+        if (!host.isAttachedToWindow() || host.getWindowToken() == null) return;
+        anchor.post(new Runnable() {
+            @Override
+            public void run() {
+                if (decodingMode || !showing || currentOrbCancelAnchor != anchor || currentHost != host) return;
+                if (!anchor.isAttachedToWindow() || !host.isAttachedToWindow() || host.getWindowToken() == null) return;
+                final Context ctx = anchor.getContext();
+                final float d = ctx.getResources().getDisplayMetrics().density;
+                final int touchSz = Math.round(36f * d);
+                int[] aLoc = new int[2];
+                anchor.getLocationOnScreen(aLoc);
+                int anchorW = anchor.getWidth() > 0 ? anchor.getWidth() : Math.round(26f * d);
+                int anchorH = anchor.getHeight() > 0 ? anchor.getHeight() : Math.round(26f * d);
+                int popX = aLoc[0] + (anchorW - touchSz) / 2;
+                int popY = aLoc[1] + (anchorH - touchSz) / 2;
+
+                if (currentCancelPopup != null && currentCancelPopup.isShowing()) {
+                    try {
+                        currentCancelPopup.update(popX, popY, touchSz, touchSz);
+                    } catch (Throwable ignored) {}
+                    return;
+                }
+                dismissCancelPopup();
+                CancelHoldButtonView btn = new CancelHoldButtonView(ctx, d);
+                PopupWindow popup = new PopupWindow(btn, touchSz, touchSz, false);
+                popup.setFocusable(false);
+                popup.setTouchable(true);
+                popup.setOutsideTouchable(false);
+                popup.setClippingEnabled(false);
+                popup.setBackgroundDrawable(null);
+                if (Build.VERSION.SDK_INT >= 23) {
+                    try {
+                        popup.setWindowLayoutType(WindowManager.LayoutParams.TYPE_APPLICATION_PANEL);
+                    } catch (Throwable ignored) {}
+                }
+                try {
+                    popup.showAtLocation(host, Gravity.TOP | Gravity.START, popX, popY);
+                    currentCancelPopup = popup;
+                    currentOrbCancelBtn = btn;
+                    if (animateIn) {
+                        btn.setAlpha(0f);
+                        btn.setScaleX(0.72f);
+                        btn.setScaleY(0.72f);
+                        btn.animate()
+                                .alpha(1f)
+                                .scaleX(1f)
+                                .scaleY(1f)
+                                .setDuration(160L)
+                                .setInterpolator(new DecelerateInterpolator())
+                                .start();
+                    }
+                } catch (Throwable ignored) {}
+            }
+        });
+    }
+
+    private static void showOrbCancelButtonIfNeeded() {
+        if (decodingMode || !showing || currentOrbCancelAnchor == null) return;
+        if (currentOrbCancelAnchor.getVisibility() != View.INVISIBLE) {
+            currentOrbCancelAnchor.setVisibility(View.INVISIBLE);
+        }
+        syncCancelPopupPosition(currentCancelPopup == null || !currentCancelPopup.isShowing());
     }
 
     public static void notifySpeechStarted() {
@@ -290,9 +357,10 @@ public final class ReikoVoicePillOverlay {
             public void run() {
                 if (!showing || decodingMode || speechStarted) return;
                 speechStarted = true;
-                showOrbCancelButtonIfNeeded();
+                // 0925-24: Do NOT show × during "Слушаю…" in liveTextMode; wait for first partial word!
                 if (orbMode && !liveTextMode && !hasPartialText) {
                     collapsePillToCompactWaveform();
+                    showOrbCancelButtonIfNeeded();
                 }
             }
         });
@@ -351,6 +419,8 @@ public final class ReikoVoicePillOverlay {
                     if (currentLeftFade != null) {
                         currentLeftFade.setVisibility(View.GONE);
                     }
+                    // Re-sync × popup after fixed-width layout settles on first recognized word
+                    syncCancelPopupPosition(true);
                 }
                 // 0925-20: User-selected animation mode (default = Teleprompter right->left with bold last word!)
                 Context ovCtx = currentOrbLabel.getContext();
@@ -519,8 +589,8 @@ public final class ReikoVoicePillOverlay {
         currentWaveform = null;
         currentTimerView = null;
         currentStopBtn = null;
-        if (currentOrbCancelBtn != null) currentOrbCancelBtn.cancelPendingHold();
-        currentOrbCancelBtn = null;
+        dismissCancelPopup();
+        currentOrbCancelAnchor = null;
         currentOrbPulse = null;
         currentOrbLabel = null;
         currentMarqueeViewport = null;
@@ -574,8 +644,8 @@ public final class ReikoVoicePillOverlay {
         currentWaveform = null;
         currentTimerView = null;
         currentStopBtn = null;
-        if (currentOrbCancelBtn != null) currentOrbCancelBtn.cancelPendingHold();
-        currentOrbCancelBtn = null;
+        dismissCancelPopup();
+        currentOrbCancelAnchor = null;
         currentOrbPulse = null;
         currentOrbLabel = null;
         currentMarqueeViewport = null;
@@ -604,7 +674,9 @@ public final class ReikoVoicePillOverlay {
         boolean isToolbarMode = GboardVoiceSelectorSettings.UI_MODE_TOOLBAR.equals(uiMode);
         boolean isFieldMode = GboardVoiceSelectorSettings.UI_MODE_FIELD.equals(uiMode);
         int contentHeightPx = Math.round((isFieldMode ? 36f : (isToolbarMode ? 40f : 50f)) * d);
-        int haloPadX = Math.round((isFieldMode ? 22f : (isToolbarMode ? 28f : 36f)) * d);
+        // 0925-24: Shift waveform leftward (aligned under Notes ←) & cancel × rightward (aligned under Готово)
+        int haloPadLeft = Math.round((isFieldMode ? 14f : (isToolbarMode ? 14f : 12f)) * d);
+        int haloPadRight = Math.round((isFieldMode ? 14f : (isToolbarMode ? 14f : 10f)) * d);
         int haloPadY = Math.round((isFieldMode ? 14f : (isToolbarMode ? 16f : 22f)) * d);
         int pillHeightPx = contentHeightPx + haloPadY * 2;
         int topMarginPx = computeAnchorTopInDecor(w, decor, pillHeightPx, d, isToolbarMode, isFieldMode);
@@ -624,7 +696,7 @@ public final class ReikoVoicePillOverlay {
         LinearLayout content = new LinearLayout(ctx);
         content.setOrientation(LinearLayout.HORIZONTAL);
         content.setGravity(Gravity.CENTER);
-        content.setPadding(haloPadX, haloPadY, haloPadX, haloPadY);
+        content.setPadding(haloPadLeft, haloPadY, haloPadRight, haloPadY);
         content.setMinimumWidth(Math.round((isFieldMode ? 68f : (isToolbarMode ? 168f : 192f)) * d));
         FrameLayout.LayoutParams contentLp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, pillHeightPx, Gravity.CENTER);
@@ -666,13 +738,14 @@ public final class ReikoVoicePillOverlay {
         leftFade.setVisibility(View.GONE);
         content.addView(viewport);
 
-        CancelHoldButtonView cancelHoldBtn = new CancelHoldButtonView(ctx, d);
-        int cancelPx = Math.max(Math.round(30f * d), pulsePx);
-        LinearLayout.LayoutParams cancelHoldLp = new LinearLayout.LayoutParams(cancelPx, cancelPx);
-        cancelHoldLp.leftMargin = Math.round(8f * d);
-        cancelHoldBtn.setLayoutParams(cancelHoldLp);
-        cancelHoldBtn.setVisibility(View.GONE);
-        content.addView(cancelHoldBtn);
+        // Invisible layout anchor reserving exact right-side space; real clickable × lives in PopupWindow
+        View cancelAnchor = new View(ctx);
+        int cancelAnchorPx = Math.round(26f * d);
+        LinearLayout.LayoutParams cancelAnchorLp = new LinearLayout.LayoutParams(cancelAnchorPx, cancelAnchorPx);
+        cancelAnchorLp.leftMargin = Math.round(6f * d);
+        cancelAnchor.setLayoutParams(cancelAnchorLp);
+        cancelAnchor.setVisibility(View.GONE);
+        content.addView(cancelAnchor);
 
         root.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -707,7 +780,9 @@ public final class ReikoVoicePillOverlay {
         currentContent = content;
         currentOrbPulse = pulse;
         currentOrbLabel = label;
-        currentOrbCancelBtn = cancelHoldBtn;
+        currentOrbCancelAnchor = cancelAnchor;
+        currentOrbCancelBtn = null;
+        currentCancelPopup = null;
         currentMarqueeViewport = viewport;
         currentLeftFade = leftFade;
         marqueeTargetTx = 0f;
@@ -747,9 +822,9 @@ public final class ReikoVoicePillOverlay {
         final float d = currentRoot.getContext().getResources().getDisplayMetrics().density;
         currentContent.setPadding(Math.round(18f * d), 0, Math.round(20f * d), 0);
         currentContent.setMinimumWidth(Math.round(156f * d));
-        if (currentOrbCancelBtn != null) {
-            currentOrbCancelBtn.cancelPendingHold();
-            currentOrbCancelBtn.setVisibility(View.GONE);
+        dismissCancelPopup();
+        if (currentOrbCancelAnchor != null) {
+            currentOrbCancelAnchor.setVisibility(View.GONE);
         }
         if (currentOrbPulse != null) {
             currentOrbPulse.animate().translationX(0f).setDuration(120L).start();
@@ -1341,11 +1416,15 @@ public final class ReikoVoicePillOverlay {
      * Fool-proof ~240 ms conscious hold with ring progress feedback: accidental taps/brushes (< 240 ms)
      * or finger sliding off are safely ignored and do not stop or cancel dictation.
      */
+    /**
+     * Soft smoky white circular cancel button (×) rendered in a dedicated PopupWindow
+     * so touches on × work reliably while the dictation cloud itself stays 100% pass-through.
+     * Zero harsh white border; soft feathered RadialGradient halo; 240 ms conscious hold.
+     */
     private static final class CancelHoldButtonView extends View {
         private static final long HOLD_THRESHOLD_MS = 240L;
         private final float density;
-        private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint ringTrackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint haloPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint ringProgressPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint crossPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF ringRect = new RectF();
@@ -1368,20 +1447,15 @@ public final class ReikoVoicePillOverlay {
         CancelHoldButtonView(Context context, float density) {
             super(context);
             this.density = density;
-            bgPaint.setStyle(Paint.Style.FILL);
-            bgPaint.setColor(Color.parseColor("#38FFFFFF"));
-
-            ringTrackPaint.setStyle(Paint.Style.STROKE);
-            ringTrackPaint.setStrokeWidth(1.4f * density);
-            ringTrackPaint.setColor(Color.parseColor("#55FFFFFF"));
+            haloPaint.setStyle(Paint.Style.FILL);
 
             ringProgressPaint.setStyle(Paint.Style.STROKE);
-            ringProgressPaint.setStrokeWidth(2.4f * density);
+            ringProgressPaint.setStrokeWidth(2.2f * density);
             ringProgressPaint.setStrokeCap(Paint.Cap.ROUND);
-            ringProgressPaint.setColor(Color.parseColor("#FFF87171"));
+            ringProgressPaint.setColor(Color.parseColor("#FFFCA5A5"));
 
             crossPaint.setStyle(Paint.Style.STROKE);
-            crossPaint.setStrokeWidth(2.0f * density);
+            crossPaint.setStrokeWidth(1.85f * density);
             crossPaint.setStrokeCap(Paint.Cap.ROUND);
             crossPaint.setColor(Color.WHITE);
         }
@@ -1413,7 +1487,7 @@ public final class ReikoVoicePillOverlay {
             }
             if (action == MotionEvent.ACTION_MOVE) {
                 if (holding && !fired) {
-                    float slop = 10f * density;
+                    float slop = 12f * density;
                     float x = event.getX();
                     float y = event.getY();
                     if (x < -slop || x > getWidth() + slop || y < -slop || y > getHeight() + slop) {
@@ -1440,23 +1514,44 @@ public final class ReikoVoicePillOverlay {
             if (w <= 0f || h <= 0f) return;
             float cx = w * 0.5f;
             float cy = h * 0.5f;
-            float r = Math.min(w, h) * 0.44f;
+            // Visual smoky disc is ~26dp inside a generous 36dp touch target; ZERO harsh stroke!
+            float haloR = Math.min(Math.min(w, h) * 0.48f, 14f * density);
 
-            bgPaint.setColor(holding ? Color.parseColor("#66EF4444") : Color.parseColor("#38FFFFFF"));
-            canvas.drawCircle(cx, cy, r, bgPaint);
-            canvas.drawCircle(cx, cy, r, ringTrackPaint);
+            if (holding) {
+                haloPaint.setShader(new RadialGradient(
+                        cx, cy, Math.max(1f, haloR),
+                        new int[] {
+                                Color.argb(185, 239, 68, 68),
+                                Color.argb(115, 220, 38, 38),
+                                Color.argb(0, 220, 38, 38)
+                        },
+                        new float[] { 0f, 0.58f, 1f },
+                        Shader.TileMode.CLAMP));
+            } else {
+                haloPaint.setShader(new RadialGradient(
+                        cx, cy, Math.max(1f, haloR),
+                        new int[] {
+                                Color.argb(88, 255, 255, 255),
+                                Color.argb(46, 255, 255, 255),
+                                Color.argb(0, 255, 255, 255)
+                        },
+                        new float[] { 0f, 0.56f, 1f },
+                        Shader.TileMode.CLAMP));
+            }
+            canvas.drawCircle(cx, cy, haloR, haloPaint);
 
             if (holding && !fired) {
                 long elapsed = Math.max(0L, SystemClock.uptimeMillis() - holdStartMs);
                 float progress = Math.min(1f, elapsed / (float) HOLD_THRESHOLD_MS);
-                ringRect.set(cx - r, cy - r, cx + r, cy + r);
+                float arcR = haloR * 0.78f;
+                ringRect.set(cx - arcR, cy - arcR, cx + arcR, cy + arcR);
                 canvas.drawArc(ringRect, -90f, 360f * progress, false, ringProgressPaint);
                 if (progress < 1f) {
                     postInvalidateOnAnimation();
                 }
             }
 
-            float arm = r * 0.40f;
+            float arm = haloR * 0.34f;
             canvas.drawLine(cx - arm, cy - arm, cx + arm, cy + arm, crossPaint);
             canvas.drawLine(cx + arm, cy - arm, cx - arm, cy + arm, crossPaint);
         }

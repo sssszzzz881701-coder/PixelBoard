@@ -1,10 +1,16 @@
 package com.akshaykadam.pixelboard.extension.govorun;
 
 import android.content.Context;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.RadialGradient;
+import android.graphics.Shader;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.inputmethodservice.InputMethodService;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.TypedValue;
@@ -13,38 +19,48 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.view.WindowManager;
 import android.view.animation.DecelerateInterpolator;
 import android.view.inputmethod.InputConnection;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.PopupWindow;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings;
+
 /**
- * Floating AI button (И✨) directly ABOVE the toolbar mic, 1-tap Undo (↺), compact 4-mode menu,
- * and dictation gesture overlays (swipe-left red × cancel & swipe-up И✨ improve).
- * Attached inside the IME Window decorView (zero extra permissions).
+ * Floating AI button (И✨) lifted above app formatting toolbars via PopupWindow,
+ * 1-tap Undo (↺), compact 4-mode menu, and dictation gesture overlays
+ * (soft smoky purple swipe-left cancel with red × & circular smoky purple swipe-up И✨).
+ * Zero extra permissions (uses IME window token TYPE_APPLICATION_PANEL).
  */
 public final class ReikoAiFloatingOverlay {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    private static final String TAG_AI_CLUSTER = "reiko_ai_cluster_0925_23";
-    private static final String TAG_AI_MENU = "reiko_ai_menu_0925_23";
-    private static final String TAG_SWIPE_LEFT = "reiko_swipe_left_cancel_0925_23";
-    private static final String TAG_SWIPE_UP = "reiko_swipe_up_ai_0925_23";
+    private static final String TAG_SWIPE_LEFT = "reiko_swipe_left_cancel_0925_24";
     private static final long UNDO_TTL_MS = 12000L;
 
     private static ViewGroup currentHost;
-    private static LinearLayout aiCluster;
-    private static TextView undoBtn;
-    private static TextView aiBtn;
-    private static LinearLayout aiMenu;
 
-    private static LinearLayout swipeLeftBar;
+    // PopupWindow-backed floating cluster (↺ + circular И✨) & 4-mode menu
+    private static PopupWindow aiClusterPopup;
+    private static LinearLayout aiCluster;
+    private static FrameLayout undoBtn;
+    private static FrameLayout aiBtn;
+    private static PopupWindow aiMenuPopup;
+
+    // Swipe-left cancel overlay (soft smoky purple enveloping mic + red × on left)
+    private static FrameLayout swipeLeftBar;
+    private static SoftSwipeSmokeBgView swipeLeftBg;
     private static TextView swipeLeftX;
     private static TextView swipeLeftHint;
 
+    // PopupWindow-backed swipe-up target (circular smoky purple И✨ lifted above Notes bar)
+    private static PopupWindow swipeUpPopup;
     private static LinearLayout swipeUpTarget;
-    private static TextView swipeUpCircle;
+    private static FrameLayout swipeUpCircleHost;
+    private static SoftPurpleCircleBgView swipeUpCircleBg;
     private static TextView swipeUpLabel;
 
     private static String currentSelectedText;
@@ -70,23 +86,8 @@ public final class ReikoAiFloatingOverlay {
     private ReikoAiFloatingOverlay() {}
 
     public static boolean isTouchInsideOverlay(View decor, MotionEvent event) {
-        if (decor == null || event == null) return false;
-        return hitTest(decor, aiCluster, event) || hitTest(decor, aiMenu, event);
-    }
-
-    private static boolean hitTest(View decor, View target, MotionEvent event) {
-        if (target == null || !target.isShown() || target.getWidth() <= 0 || target.getHeight() <= 0) {
-            return false;
-        }
-        int[] dLoc = new int[2];
-        int[] tLoc = new int[2];
-        decor.getLocationInWindow(dLoc);
-        target.getLocationInWindow(tLoc);
-        float left = tLoc[0] - dLoc[0];
-        float top = tLoc[1] - dLoc[1];
-        float x = event.getX();
-        float y = event.getY();
-        return x >= left && x <= left + target.getWidth() && y >= top && y <= top + target.getHeight();
+        // aiCluster & aiMenu live in their own PopupWindows and receive touches directly.
+        return false;
     }
 
     public static void showSelectionBadge(final InputMethodService ime, final String selectedText) {
@@ -170,34 +171,37 @@ public final class ReikoAiFloatingOverlay {
                 float d = ime.getResources().getDisplayMetrics().density;
                 if (swipeLeftBar == null || swipeLeftBar.getParent() != decor) {
                     removeSwipeLeftOnly();
-                    LinearLayout bar = new LinearLayout(ime);
+                    int barW = Math.round(236f * d);
+                    int barH = Math.round(46f * d);
+
+                    FrameLayout bar = new FrameLayout(ime);
                     bar.setTag(TAG_SWIPE_LEFT);
-                    bar.setOrientation(LinearLayout.HORIZONTAL);
-                    bar.setGravity(Gravity.CENTER_VERTICAL);
-                    int padH = Math.round(8f * d);
-                    int padV = Math.round(5f * d);
-                    bar.setPadding(padH, padV, Math.round(14f * d), padV);
-                    GradientDrawable bg = new GradientDrawable();
-                    bg.setCornerRadius(22f * d);
-                    bg.setColor(Color.parseColor("#E8261018"));
-                    bg.setStroke(Math.round(1.2f * d), Color.parseColor("#AAEF4444"));
-                    bar.setBackground(bg);
-                    bar.setElevation(8f * d);
+                    bar.setClipChildren(false);
+                    bar.setClipToPadding(false);
+
+                    SoftSwipeSmokeBgView bgView = new SoftSwipeSmokeBgView(ime);
+                    bar.addView(bgView, new FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+                    LinearLayout row = new LinearLayout(ime);
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    row.setGravity(Gravity.CENTER_VERTICAL);
+                    row.setPadding(Math.round(12f * d), 0, Math.round(18f * d), 0);
 
                     TextView xCircle = new TextView(ime);
-                    int sz = Math.round(32f * d);
+                    int sz = Math.round(30f * d);
                     LinearLayout.LayoutParams xLp = new LinearLayout.LayoutParams(sz, sz);
                     xCircle.setLayoutParams(xLp);
                     xCircle.setGravity(Gravity.CENTER);
                     xCircle.setText("×");
                     xCircle.setTextColor(Color.WHITE);
-                    xCircle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f);
+                    xCircle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f);
                     xCircle.setTypeface(Typeface.DEFAULT_BOLD);
                     GradientDrawable xBg = new GradientDrawable();
                     xBg.setShape(GradientDrawable.OVAL);
-                    xBg.setColor(Color.parseColor("#DC2626"));
+                    xBg.setColor(Color.parseColor("#B91C1C"));
                     xCircle.setBackground(xBg);
-                    bar.addView(xCircle);
+                    row.addView(xCircle);
 
                     TextView hint = new TextView(ime);
                     LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(
@@ -205,24 +209,35 @@ public final class ReikoAiFloatingOverlay {
                     hLp.leftMargin = Math.round(10f * d);
                     hint.setLayoutParams(hLp);
                     hint.setText("‹ Влево — отмена");
-                    hint.setTextColor(Color.parseColor("#FECACA"));
+                    hint.setTextColor(Color.parseColor("#F5F3FF"));
                     hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
                     hint.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-                    bar.addView(hint);
+                    hint.setShadowLayer(4f * d, 0f, 1f * d, Color.argb(200, 12, 6, 24));
+                    row.addView(hint);
 
-                    int barH = Math.round(42f * d);
+                    bar.addView(row, new FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
                     int[] micAnchor = resolveMicAnchorInDecor(ime, decor, micDownX, micDownY);
-                    int topPx = Math.max(Math.round(8f * d), micAnchor[1] - barH / 2);
-                    int leftPx = Math.max(Math.round(16f * d), micAnchor[0] - Math.round(210f * d));
+                    int decorW = decor.getWidth();
+                    int topPx = Math.max(Math.round(6f * d), micAnchor[1] - barH / 2);
+                    // Right edge softly envelops the mic button (zero awkward gap!)
+                    int desiredLeft = micAnchor[0] + Math.round(22f * d) - barW;
+                    int leftPx = Math.max(Math.round(8f * d),
+                            Math.min(desiredLeft, Math.max(Math.round(8f * d), decorW - barW - Math.round(4f * d))));
                     FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(
-                            ViewGroup.LayoutParams.WRAP_CONTENT, barH, Gravity.TOP | Gravity.START);
+                            barW, barH, Gravity.TOP | Gravity.START);
                     flp.leftMargin = leftPx;
                     flp.topMargin = topPx;
                     decor.addView(bar, flp);
                     currentHost = decor;
                     swipeLeftBar = bar;
+                    swipeLeftBg = bgView;
                     swipeLeftX = xCircle;
                     swipeLeftHint = hint;
+                }
+                if (swipeLeftBg != null) {
+                    swipeLeftBg.setProgressAndArmed(progress, armed);
                 }
                 if (swipeLeftX != null) {
                     float scale = armed ? 1.18f : (0.96f + 0.14f * progress);
@@ -235,7 +250,7 @@ public final class ReikoAiFloatingOverlay {
                 }
                 if (swipeLeftHint != null) {
                     swipeLeftHint.setText(armed ? "Отпустите для отмены" : "‹ Влево — отмена");
-                    swipeLeftHint.setTextColor(armed ? Color.WHITE : Color.parseColor("#FECACA"));
+                    swipeLeftHint.setTextColor(armed ? Color.WHITE : Color.parseColor("#F5F3FF"));
                 }
             }
         });
@@ -252,71 +267,78 @@ public final class ReikoAiFloatingOverlay {
             @Override
             public void run() {
                 ViewGroup decor = getDecorView(ime);
-                if (decor == null) return;
+                if (decor == null || !decor.isAttachedToWindow() || decor.getWindowToken() == null) return;
                 removeSwipeLeftOnly();
                 float d = ime.getResources().getDisplayMetrics().density;
-                if (swipeUpTarget == null || swipeUpTarget.getParent() != decor) {
+                int boxW = Math.round(88f * d);
+                int boxH = Math.round(76f * d);
+
+                if (swipeUpPopup == null || !swipeUpPopup.isShowing() || swipeUpTarget == null) {
                     removeSwipeUpOnly();
                     LinearLayout box = new LinearLayout(ime);
-                    box.setTag(TAG_SWIPE_UP);
                     box.setOrientation(LinearLayout.VERTICAL);
                     box.setGravity(Gravity.CENTER_HORIZONTAL);
+                    box.setClipChildren(false);
+                    box.setClipToPadding(false);
 
                     TextView label = new TextView(ime);
-                    label.setText("Улучшить");
-                    label.setTextColor(Color.parseColor("#E9D5FF"));
-                    label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+                    label.setText("Вверх — И✨");
+                    label.setTextColor(Color.parseColor("#F5F3FF"));
+                    label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
                     label.setTypeface(Typeface.DEFAULT_BOLD);
-                    label.setShadowLayer(4f * d, 0f, 1f * d, Color.argb(200, 10, 6, 20));
+                    label.setShadowLayer(4f * d, 0f, 1f * d, Color.argb(215, 10, 6, 20));
                     LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(
                             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                     lLp.bottomMargin = Math.round(4f * d);
                     box.addView(label, lLp);
 
-                    TextView circle = new TextView(ime);
-                    int wPx = Math.round(52f * d);
-                    int hPx = Math.round(40f * d);
-                    circle.setLayoutParams(new LinearLayout.LayoutParams(wPx, hPx));
-                    circle.setGravity(Gravity.CENTER);
-                    circle.setText("И✨");
-                    circle.setTextColor(Color.WHITE);
-                    circle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
-                    circle.setTypeface(Typeface.DEFAULT_BOLD);
-                    GradientDrawable bg = new GradientDrawable();
-                    bg.setCornerRadius(20f * d);
-                    bg.setColor(Color.parseColor("#E66D28D9"));
-                    bg.setStroke(Math.round(1.5f * d), Color.parseColor("#DDD6FE"));
-                    circle.setBackground(bg);
-                    circle.setElevation(10f * d);
-                    box.addView(circle);
+                    int circlePx = Math.round(52f * d);
+                    FrameLayout circleHost = new FrameLayout(ime);
+                    circleHost.setLayoutParams(new LinearLayout.LayoutParams(circlePx, circlePx));
+                    circleHost.setClipChildren(false);
+                    circleHost.setClipToPadding(false);
 
-                    int[] micAnchor = resolveMicAnchorInDecor(ime, decor, micDownX, micDownY);
-                    int boxW = Math.round(80f * d);
-                    int boxH = Math.round(62f * d);
-                    int decorW = decor.getWidth();
+                    SoftPurpleCircleBgView circleBg = new SoftPurpleCircleBgView(ime, false);
+                    circleHost.addView(circleBg, new FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+                    TextView txt = new TextView(ime);
+                    txt.setGravity(Gravity.CENTER);
+                    txt.setText("И✨");
+                    txt.setTextColor(Color.WHITE);
+                    txt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
+                    txt.setTypeface(Typeface.DEFAULT_BOLD);
+                    txt.setShadowLayer(4f * d, 0f, 1f * d, Color.argb(200, 12, 6, 28));
+                    circleHost.addView(txt, new FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+                    box.addView(circleHost);
+
+                    PopupWindow popup = new PopupWindow(box, boxW, boxH, false);
+                    configurePanelPopup(popup, false, false);
+
+                    int[] micScreen = resolveMicAnchorOnScreen(ime, decor, micDownX, micDownY);
+                    int screenW = ime.getResources().getDisplayMetrics().widthPixels;
                     int leftPx = Math.max(Math.round(8f * d),
-                            Math.min(micAnchor[0] - boxW / 2, decorW - boxW - Math.round(8f * d)));
-                    int topPx = Math.max(Math.round(8f * d), micAnchor[2] - boxH - Math.round(14f * d));
-                    FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(
-                            boxW, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.START);
-                    flp.leftMargin = leftPx;
-                    flp.topMargin = topPx;
-                    decor.addView(box, flp);
-                    currentHost = decor;
-                    swipeUpTarget = box;
-                    swipeUpCircle = circle;
-                    swipeUpLabel = label;
+                            Math.min(micScreen[0] - boxW / 2, screenW - boxW - Math.round(8f * d)));
+                    // Lifted ~70dp above mic top edge so it clears Notes formatting toolbar!
+                    int topPx = Math.max(Math.round(28f * d), micScreen[2] - boxH - Math.round(62f * d));
+                    try {
+                        popup.showAtLocation(decor, Gravity.TOP | Gravity.START, leftPx, topPx);
+                        swipeUpPopup = popup;
+                        swipeUpTarget = box;
+                        swipeUpCircleHost = circleHost;
+                        swipeUpCircleBg = circleBg;
+                        swipeUpLabel = label;
+                    } catch (Throwable ignored) {}
                 }
-                if (swipeUpCircle != null) {
+                if (swipeUpCircleHost != null) {
                     float scale = armed ? 1.18f : (0.94f + 0.16f * progress);
-                    swipeUpCircle.setScaleX(scale);
-                    swipeUpCircle.setScaleY(scale);
-                    GradientDrawable bg = new GradientDrawable();
-                    bg.setCornerRadius(20f * d);
-                    bg.setColor(armed ? Color.parseColor("#F59333EA") : Color.parseColor("#D85B21B6"));
-                    bg.setStroke(Math.round((armed ? 2.2f : 1.3f) * d),
-                            armed ? Color.WHITE : Color.parseColor("#C4B5FD"));
-                    swipeUpCircle.setBackground(bg);
+                    swipeUpCircleHost.setScaleX(scale);
+                    swipeUpCircleHost.setScaleY(scale);
+                }
+                if (swipeUpCircleBg != null) {
+                    swipeUpCircleBg.setArmed(armed);
                 }
                 if (swipeUpLabel != null) {
                     swipeUpLabel.setText(armed ? "Отпустите ✨" : "Вверх — И✨");
@@ -329,32 +351,39 @@ public final class ReikoAiFloatingOverlay {
     private static void ensureClusterAttached(
             final InputMethodService ime, boolean showAi, boolean showUndo) {
         final ViewGroup decor = getDecorView(ime);
-        if (decor == null) return;
+        if (decor == null || !decor.isAttachedToWindow() || decor.getWindowToken() == null) return;
         final float d = ime.getResources().getDisplayMetrics().density;
 
-        if (aiCluster == null || aiCluster.getParent() != decor) {
+        int aiSz = Math.round(48f * d);
+        int undoSz = Math.round(40f * d);
+        int gapPx = Math.round(6f * d);
+        int clusterW = (showUndo ? (undoSz + gapPx) : 0) + (showAi ? aiSz : 0);
+        int clusterH = aiSz;
+
+        if (aiClusterPopup == null || !aiClusterPopup.isShowing() || aiCluster == null) {
             removeClusterAndMenu();
             LinearLayout cluster = new LinearLayout(ime);
-            cluster.setTag(TAG_AI_CLUSTER);
             cluster.setOrientation(LinearLayout.HORIZONTAL);
             cluster.setGravity(Gravity.CENTER_VERTICAL);
+            cluster.setClipChildren(false);
+            cluster.setClipToPadding(false);
 
-            TextView undo = new TextView(ime);
-            int undoSz = Math.round(34f * d);
+            FrameLayout undo = new FrameLayout(ime);
             LinearLayout.LayoutParams undoLp = new LinearLayout.LayoutParams(undoSz, undoSz);
-            undoLp.rightMargin = Math.round(6f * d);
+            undoLp.rightMargin = gapPx;
             undo.setLayoutParams(undoLp);
-            undo.setGravity(Gravity.CENTER);
-            undo.setText("↺");
-            undo.setTextColor(Color.parseColor("#E9D5FF"));
-            undo.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
-            undo.setTypeface(Typeface.DEFAULT_BOLD);
-            GradientDrawable undoBg = new GradientDrawable();
-            undoBg.setShape(GradientDrawable.OVAL);
-            undoBg.setColor(Color.parseColor("#E61E1633"));
-            undoBg.setStroke(Math.round(1.2f * d), Color.parseColor("#88A855F7"));
-            undo.setBackground(undoBg);
-            undo.setElevation(8f * d);
+            SoftPurpleCircleBgView undoBg = new SoftPurpleCircleBgView(ime, true);
+            undo.addView(undoBg, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            TextView undoTxt = new TextView(ime);
+            undoTxt.setGravity(Gravity.CENTER);
+            undoTxt.setText("↺");
+            undoTxt.setTextColor(Color.parseColor("#F5F3FF"));
+            undoTxt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
+            undoTxt.setTypeface(Typeface.DEFAULT_BOLD);
+            undoTxt.setShadowLayer(3f * d, 0f, 1f * d, Color.argb(190, 10, 6, 24));
+            undo.addView(undoTxt, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             undo.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
@@ -363,21 +392,20 @@ public final class ReikoAiFloatingOverlay {
             });
             cluster.addView(undo);
 
-            TextView ai = new TextView(ime);
-            int aiW = Math.round(44f * d);
-            int aiH = Math.round(34f * d);
-            ai.setLayoutParams(new LinearLayout.LayoutParams(aiW, aiH));
-            ai.setGravity(Gravity.CENTER);
-            ai.setText("И✨");
-            ai.setTextColor(Color.WHITE);
-            ai.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-            ai.setTypeface(Typeface.DEFAULT_BOLD);
-            GradientDrawable aiBg = new GradientDrawable();
-            aiBg.setCornerRadius(17f * d);
-            aiBg.setColor(Color.parseColor("#EB6D28D9"));
-            aiBg.setStroke(Math.round(1.2f * d), Color.parseColor("#CCDDD6FE"));
-            ai.setBackground(aiBg);
-            ai.setElevation(8f * d);
+            FrameLayout ai = new FrameLayout(ime);
+            ai.setLayoutParams(new LinearLayout.LayoutParams(aiSz, aiSz));
+            SoftPurpleCircleBgView aiBg = new SoftPurpleCircleBgView(ime, false);
+            ai.addView(aiBg, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            TextView aiTxt = new TextView(ime);
+            aiTxt.setGravity(Gravity.CENTER);
+            aiTxt.setText("И✨");
+            aiTxt.setTextColor(Color.WHITE);
+            aiTxt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+            aiTxt.setTypeface(Typeface.DEFAULT_BOLD);
+            aiTxt.setShadowLayer(4f * d, 0f, 1f * d, Color.argb(200, 12, 6, 28));
+            ai.addView(aiTxt, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             ai.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
@@ -386,25 +414,30 @@ public final class ReikoAiFloatingOverlay {
             });
             cluster.addView(ai);
 
-            FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-                    Gravity.TOP | Gravity.START);
-            positionClusterAboveMic(ime, decor, flp, showUndo, d);
-            decor.addView(cluster, flp);
+            undo.setVisibility(showUndo ? View.VISIBLE : View.GONE);
+            ai.setVisibility(showAi ? View.VISIBLE : View.GONE);
 
-            cluster.setAlpha(0f);
-            cluster.setTranslationY(6f * d);
-            cluster.animate()
-                    .alpha(1f)
-                    .translationY(0f)
-                    .setDuration(150L)
-                    .setInterpolator(new DecelerateInterpolator())
-                    .start();
+            PopupWindow popup = new PopupWindow(cluster, Math.max(aiSz, clusterW), clusterH, false);
+            configurePanelPopup(popup, true, false);
 
-            currentHost = decor;
-            aiCluster = cluster;
-            undoBtn = undo;
-            aiBtn = ai;
+            int[] pos = computeClusterScreenPos(ime, decor, showUndo, aiSz, undoSz, gapPx, d);
+            try {
+                popup.showAtLocation(decor, Gravity.TOP | Gravity.START, pos[0], pos[1]);
+                cluster.setAlpha(0f);
+                cluster.setTranslationY(6f * d);
+                cluster.animate()
+                        .alpha(1f)
+                        .translationY(0f)
+                        .setDuration(150L)
+                        .setInterpolator(new DecelerateInterpolator())
+                        .start();
+                currentHost = decor;
+                aiClusterPopup = popup;
+                aiCluster = cluster;
+                undoBtn = undo;
+                aiBtn = ai;
+            } catch (Throwable ignored) {}
+            return;
         }
 
         if (undoBtn != null) {
@@ -413,37 +446,34 @@ public final class ReikoAiFloatingOverlay {
         if (aiBtn != null) {
             aiBtn.setVisibility(showAi ? View.VISIBLE : View.GONE);
         }
-        if (aiCluster != null && aiCluster.getLayoutParams() instanceof FrameLayout.LayoutParams) {
-            FrameLayout.LayoutParams flp = (FrameLayout.LayoutParams) aiCluster.getLayoutParams();
-            positionClusterAboveMic(ime, decor, flp, showUndo, d);
-            aiCluster.setLayoutParams(flp);
-        }
+        try {
+            int[] pos = computeClusterScreenPos(ime, decor, showUndo, aiSz, undoSz, gapPx, d);
+            aiClusterPopup.update(pos[0], pos[1], Math.max(aiSz, clusterW), clusterH);
+        } catch (Throwable ignored) {}
     }
 
-    private static void positionClusterAboveMic(
-            InputMethodService ime, ViewGroup decor, FrameLayout.LayoutParams flp, boolean hasUndo, float d) {
-        int[] micAnchor = resolveMicAnchorInDecor(ime, decor, -1f, -1f);
-        int aiW = Math.round(44f * d);
-        int undoExtra = hasUndo ? Math.round(40f * d) : 0;
-        int clusterW = aiW + undoExtra;
-        int clusterH = Math.round(34f * d);
-        int decorW = decor.getWidth();
-        // Align И✨ directly above mic center; undo ↺ sits to the left of И✨
-        int aiLeft = micAnchor[0] - aiW / 2;
+    private static int[] computeClusterScreenPos(
+            InputMethodService ime, ViewGroup decor, boolean hasUndo,
+            int aiSz, int undoSz, int gapPx, float d) {
+        int[] micScreen = resolveMicAnchorOnScreen(ime, decor, -1f, -1f);
+        int undoExtra = hasUndo ? (undoSz + gapPx) : 0;
+        int clusterW = aiSz + undoExtra;
+        int screenW = ime.getResources().getDisplayMetrics().widthPixels;
+        int aiLeft = micScreen[0] - aiSz / 2;
         int clusterLeft = aiLeft - undoExtra;
-        clusterLeft = Math.max(Math.round(8f * d), Math.min(clusterLeft, decorW - clusterW - Math.round(8f * d)));
-        int topPx = Math.max(Math.round(8f * d), micAnchor[2] - clusterH - Math.round(8f * d));
-        flp.leftMargin = clusterLeft;
-        flp.topMargin = topPx;
+        clusterLeft = Math.max(Math.round(8f * d), Math.min(clusterLeft, screenW - clusterW - Math.round(8f * d)));
+        // Lifted ~68dp above mic top edge so it sits cleanly ABOVE Notes formatting bar!
+        int topPx = Math.max(Math.round(28f * d), micScreen[2] - aiSz - Math.round(62f * d));
+        return new int[] { clusterLeft, topPx };
     }
 
     private static void toggleAiMenu(final InputMethodService ime) {
-        if (aiMenu != null && aiMenu.getParent() != null) {
+        if (aiMenuPopup != null && aiMenuPopup.isShowing()) {
             removeMenuOnly();
             return;
         }
         final ViewGroup decor = getDecorView(ime);
-        if (decor == null) return;
+        if (decor == null || !decor.isAttachedToWindow() || decor.getWindowToken() == null) return;
 
         // Refresh selected text right when user taps И✨
         InputConnection ic = ime.getCurrentInputConnection();
@@ -462,16 +492,14 @@ public final class ReikoAiFloatingOverlay {
 
         final float d = ime.getResources().getDisplayMetrics().density;
         LinearLayout menu = new LinearLayout(ime);
-        menu.setTag(TAG_AI_MENU);
         menu.setOrientation(LinearLayout.VERTICAL);
         int pad = Math.round(6f * d);
         menu.setPadding(pad, pad, pad, pad);
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(16f * d);
-        bg.setColor(Color.parseColor("#F51A132B"));
-        bg.setStroke(Math.round(1.2f * d), Color.parseColor("#99A855F7"));
+        bg.setColor(Color.parseColor("#EB1D1433"));
+        bg.setStroke(Math.round(1.0f * d), Color.parseColor("#55C4B5FD"));
         menu.setBackground(bg);
-        menu.setElevation(12f * d);
 
         final int[] modes = new int[] {
                 ReikoTextCorrector.MODE_FIX,
@@ -496,20 +524,20 @@ public final class ReikoAiFloatingOverlay {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
 
-        int menuW = Math.round(214f * d);
-        int menuEstH = Math.round(166f * d);
-        int[] micAnchor = resolveMicAnchorInDecor(ime, decor, -1f, -1f);
-        int decorW = decor.getWidth();
+        int menuW = Math.round(218f * d);
+        int menuEstH = Math.round(170f * d);
+        int[] micScreen = resolveMicAnchorOnScreen(ime, decor, -1f, -1f);
+        int screenW = ime.getResources().getDisplayMetrics().widthPixels;
         int leftPx = Math.max(Math.round(8f * d),
-                Math.min(micAnchor[0] - menuW + Math.round(22f * d), decorW - menuW - Math.round(8f * d)));
-        int topPx = Math.max(Math.round(8f * d), micAnchor[2] - Math.round(48f * d) - menuEstH);
+                Math.min(micScreen[0] - menuW + Math.round(24f * d), screenW - menuW - Math.round(8f * d)));
+        int topPx = Math.max(Math.round(28f * d), micScreen[2] - Math.round(118f * d) - menuEstH);
 
-        FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(
-                menuW, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.START);
-        flp.leftMargin = leftPx;
-        flp.topMargin = topPx;
-        decor.addView(menu, flp);
-        aiMenu = menu;
+        PopupWindow popup = new PopupWindow(menu, menuW, ViewGroup.LayoutParams.WRAP_CONTENT, false);
+        configurePanelPopup(popup, true, true);
+        try {
+            popup.showAtLocation(decor, Gravity.TOP | Gravity.START, leftPx, topPx);
+            aiMenuPopup = popup;
+        } catch (Throwable ignored) {}
     }
 
     private static void applyCorrectionToSelection(InputMethodService ime, int mode) {
@@ -578,6 +606,52 @@ public final class ReikoAiFloatingOverlay {
         }
     }
 
+    private static void configurePanelPopup(PopupWindow popup, boolean touchable, boolean outsideTouchable) {
+        popup.setFocusable(false);
+        popup.setTouchable(touchable);
+        popup.setOutsideTouchable(outsideTouchable);
+        popup.setClippingEnabled(false);
+        popup.setBackgroundDrawable(outsideTouchable ? new ColorDrawable(Color.TRANSPARENT) : null);
+        if (Build.VERSION.SDK_INT >= 23) {
+            try {
+                popup.setWindowLayoutType(WindowManager.LayoutParams.TYPE_APPLICATION_PANEL);
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    /**
+     * Returns [centerX, centerY, topY] of the toolbar mic button in SCREEN coordinates.
+     */
+    private static int[] resolveMicAnchorOnScreen(
+            InputMethodService ime, ViewGroup decor, float fallbackX, float fallbackY) {
+        float d = ime.getResources().getDisplayMetrics().density;
+        View mic = GboardTrackpadRuntime.getLiveMicView();
+        if (mic != null && mic.isAttachedToWindow() && mic.isShown() && mic.getWidth() > 0 && mic.getHeight() > 0) {
+            int[] mLoc = new int[2];
+            mic.getLocationOnScreen(mLoc);
+            return new int[] { mLoc[0] + mic.getWidth() / 2, mLoc[1] + mic.getHeight() / 2, mLoc[1] };
+        }
+        int[] dScreen = new int[2];
+        decor.getLocationOnScreen(dScreen);
+        if (fallbackX >= 0f && fallbackY >= 0f) {
+            int cx = dScreen[0] + Math.round(fallbackX);
+            int cy = dScreen[1] + Math.round(fallbackY);
+            return new int[] { cx, cy, cy - Math.round(20f * d) };
+        }
+        View inputArea = decor.findViewById(android.R.id.inputArea);
+        if (inputArea != null && inputArea.isShown() && inputArea.getHeight() > 0) {
+            int[] aLoc = new int[2];
+            inputArea.getLocationOnScreen(aLoc);
+            int cx = Math.max(Math.round(32f * d), aLoc[0] + inputArea.getWidth() - Math.round(32f * d));
+            return new int[] { cx, aLoc[1] + Math.round(22f * d), aLoc[1] };
+        }
+        int screenW = ime.getResources().getDisplayMetrics().widthPixels;
+        int screenH = ime.getResources().getDisplayMetrics().heightPixels;
+        int cx = Math.max(Math.round(32f * d), screenW - Math.round(32f * d));
+        int top = Math.max(Math.round(120f * d), screenH - Math.round(320f * d));
+        return new int[] { cx, top + Math.round(22f * d), top };
+    }
+
     /**
      * Returns [centerX, centerY, topY] of the toolbar mic button in decorView coordinates.
      */
@@ -622,24 +696,21 @@ public final class ReikoAiFloatingOverlay {
 
     private static void removeMenuOnly() {
         try {
-            if (aiMenu != null && aiMenu.getParent() instanceof ViewGroup) {
-                ((ViewGroup) aiMenu.getParent()).removeView(aiMenu);
+            if (aiMenuPopup != null && aiMenuPopup.isShowing()) {
+                aiMenuPopup.dismiss();
             }
         } catch (Throwable ignored) {}
-        aiMenu = null;
+        aiMenuPopup = null;
     }
 
     private static void removeClusterAndMenu() {
         removeMenuOnly();
         try {
-            if (aiCluster != null && aiCluster.getParent() instanceof ViewGroup) {
-                ((ViewGroup) aiCluster.getParent()).removeView(aiCluster);
+            if (aiClusterPopup != null && aiClusterPopup.isShowing()) {
+                aiClusterPopup.dismiss();
             }
         } catch (Throwable ignored) {}
-        if (currentHost != null) {
-            removeByTag(currentHost, TAG_AI_CLUSTER);
-            removeByTag(currentHost, TAG_AI_MENU);
-        }
+        aiClusterPopup = null;
         aiCluster = null;
         undoBtn = null;
         aiBtn = null;
@@ -653,19 +724,21 @@ public final class ReikoAiFloatingOverlay {
         } catch (Throwable ignored) {}
         if (currentHost != null) removeByTag(currentHost, TAG_SWIPE_LEFT);
         swipeLeftBar = null;
+        swipeLeftBg = null;
         swipeLeftX = null;
         swipeLeftHint = null;
     }
 
     private static void removeSwipeUpOnly() {
         try {
-            if (swipeUpTarget != null && swipeUpTarget.getParent() instanceof ViewGroup) {
-                ((ViewGroup) swipeUpTarget.getParent()).removeView(swipeUpTarget);
+            if (swipeUpPopup != null && swipeUpPopup.isShowing()) {
+                swipeUpPopup.dismiss();
             }
         } catch (Throwable ignored) {}
-        if (currentHost != null) removeByTag(currentHost, TAG_SWIPE_UP);
+        swipeUpPopup = null;
         swipeUpTarget = null;
-        swipeUpCircle = null;
+        swipeUpCircleHost = null;
+        swipeUpCircleBg = null;
         swipeUpLabel = null;
     }
 
@@ -682,5 +755,151 @@ public final class ReikoAiFloatingOverlay {
                 v = host.findViewWithTag(tag);
             }
         } catch (Throwable ignored) {}
+    }
+
+    /**
+     * Soft smoky purple circular halo (zero harsh border!) matching the dictation cloud palette.
+     */
+    private static final class SoftPurpleCircleBgView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final boolean subtle;
+        private final float violetRatio;
+        private boolean armed;
+        private int lastW;
+        private int lastH;
+        private boolean lastArmed;
+
+        SoftPurpleCircleBgView(Context context, boolean subtle) {
+            super(context);
+            this.subtle = subtle;
+            this.violetRatio = GboardVoiceSelectorSettings.getCloudViolet(context) / 100f;
+            this.paint.setStyle(Paint.Style.FILL);
+        }
+
+        void setArmed(boolean a) {
+            if (this.armed != a) {
+                this.armed = a;
+                invalidate();
+            }
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            if (w != lastW || h != lastH || armed != lastArmed || paint.getShader() == null) {
+                lastW = w;
+                lastH = h;
+                lastArmed = armed;
+                float cx = w * 0.5f;
+                float cy = h * 0.5f;
+                float r = Math.min(w, h) * 0.5f;
+                int coreR = Math.round((subtle ? 34 : 76) + ((subtle ? 68 : 138) - (subtle ? 34 : 76)) * violetRatio);
+                int coreG = Math.round((subtle ? 26 : 36) + ((subtle ? 34 : 52) - (subtle ? 26 : 36)) * violetRatio);
+                int coreB = Math.round((subtle ? 64 : 150) + ((subtle ? 136 : 232) - (subtle ? 64 : 150)) * violetRatio);
+                if (armed) {
+                    coreR = Math.min(255, coreR + 28);
+                    coreG = Math.min(255, coreG + 14);
+                    coreB = Math.min(255, coreB + 22);
+                }
+                int aCore = armed ? 236 : (subtle ? 196 : 220);
+                int aMid = armed ? 185 : (subtle ? 140 : 168);
+                int aSoft = armed ? 72 : (subtle ? 48 : 62);
+                paint.setShader(new RadialGradient(
+                        cx, cy, Math.max(1f, r),
+                        new int[] {
+                                Color.argb(aCore, coreR, coreG, coreB),
+                                Color.argb(aMid, coreR, coreG, coreB),
+                                Color.argb(aSoft, coreR, coreG, coreB),
+                                Color.argb(0, coreR, coreG, coreB)
+                        },
+                        new float[] { 0f, 0.56f, 0.80f, 1f },
+                        Shader.TileMode.CLAMP));
+            }
+            canvas.drawCircle(w * 0.5f, h * 0.5f, Math.min(w, h) * 0.5f, paint);
+        }
+    }
+
+    /**
+     * Soft smoky purple elongated cloud for swipe-left cancel (zero hard border/elevation).
+     * Adds a subtle crimson radial glow around the left × when armed.
+     */
+    private static final class SoftSwipeSmokeBgView extends View {
+        private final Paint smokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint redGlowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final float violetRatio;
+        private float progress;
+        private boolean armed;
+        private int lastW;
+        private int lastH;
+
+        SoftSwipeSmokeBgView(Context context) {
+            super(context);
+            this.violetRatio = GboardVoiceSelectorSettings.getCloudViolet(context) / 100f;
+            this.smokePaint.setStyle(Paint.Style.FILL);
+            this.redGlowPaint.setStyle(Paint.Style.FILL);
+        }
+
+        void setProgressAndArmed(float p, boolean a) {
+            this.progress = Math.max(0f, Math.min(1f, p));
+            this.armed = a;
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            float w = getWidth();
+            float h = getHeight();
+            if (w <= 0f || h <= 0f) return;
+
+            int coreR = Math.round(38 + (96 - 38) * violetRatio);
+            int coreG = Math.round(32 + (42 - 32) * violetRatio);
+            int coreB = Math.round(62 + (196 - 62) * violetRatio);
+            int alphaBase = Math.round(186 + 44 * progress);
+
+            if ((int) w != lastW || (int) h != lastH || smokePaint.getShader() == null) {
+                lastW = (int) w;
+                lastH = (int) h;
+            }
+            // Elliptical horizontal smoky purple cloud via scaled RadialGradient
+            canvas.save();
+            float cx = w * 0.50f;
+            float cy = h * 0.50f;
+            float rx = w * 0.50f;
+            float ry = h * 0.50f;
+            smokePaint.setShader(new RadialGradient(
+                    0f, 0f, 1f,
+                    new int[] {
+                            Color.argb(alphaBase, coreR, coreG, coreB),
+                            Color.argb(Math.round(alphaBase * 0.78f), coreR, coreG, coreB),
+                            Color.argb(Math.round(alphaBase * 0.28f), coreR, coreG, coreB),
+                            Color.argb(0, coreR, coreG, coreB)
+                    },
+                    new float[] { 0f, 0.58f, 0.84f, 1f },
+                    Shader.TileMode.CLAMP));
+            canvas.translate(cx, cy);
+            canvas.scale(rx, ry);
+            canvas.drawCircle(0f, 0f, 1f, smokePaint);
+            canvas.restore();
+
+            // Subtle crimson aura strictly around the left × circle when pulling/armed
+            if (progress > 0.15f || armed) {
+                float xCx = h * 0.58f;
+                float xCy = h * 0.50f;
+                float xR = h * (armed ? 0.62f : 0.48f);
+                int redA = armed ? 132 : Math.round(72 * progress);
+                redGlowPaint.setShader(new RadialGradient(
+                        xCx, xCy, Math.max(1f, xR),
+                        new int[] {
+                                Color.argb(redA, 239, 68, 68),
+                                Color.argb(Math.round(redA * 0.4f), 220, 38, 38),
+                                Color.argb(0, 220, 38, 38)
+                        },
+                        new float[] { 0f, 0.55f, 1f },
+                        Shader.TileMode.CLAMP));
+                canvas.drawCircle(xCx, xCy, xR, redGlowPaint);
+            }
+        }
     }
 }

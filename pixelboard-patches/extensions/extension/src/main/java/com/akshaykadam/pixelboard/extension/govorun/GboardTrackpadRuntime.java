@@ -57,6 +57,99 @@ public final class GboardTrackpadRuntime {
             new WeakReference<View>(null);
 
     private static volatile long lastMicRegLogMs = 0L;
+    private static final Handler SEL_HANDLER = new Handler(Looper.getMainLooper());
+    private static final long SELECTION_POLL_MS = 260L;
+    private static volatile boolean selectionWatcherActive = false;
+    private static String lastObservedSelection = null;
+
+    private static final Runnable SELECTION_WATCHER = new Runnable() {
+        @Override
+        public void run() {
+            if (!selectionWatcherActive) return;
+            InputMethodService ime = CURRENT_IME.get();
+            if (ime == null) {
+                selectionWatcherActive = false;
+                return;
+            }
+            checkSelectionNow(ime);
+            if (selectionWatcherActive) {
+                SEL_HANDLER.postDelayed(this, SELECTION_POLL_MS);
+            }
+        }
+    };
+
+    public static void startSelectionWatcher(final InputMethodService ime) {
+        if (ime == null) return;
+        CURRENT_IME = new WeakReference<InputMethodService>(ime);
+        selectionWatcherActive = true;
+        SEL_HANDLER.removeCallbacks(SELECTION_WATCHER);
+        SEL_HANDLER.postDelayed(SELECTION_WATCHER, 160L);
+    }
+
+    public static void stopSelectionWatcher() {
+        selectionWatcherActive = false;
+        lastObservedSelection = null;
+        SEL_HANDLER.removeCallbacks(SELECTION_WATCHER);
+    }
+
+    public static void onUpdateSelection(final InputMethodService ime) {
+        if (ime == null) return;
+        CURRENT_IME = new WeakReference<InputMethodService>(ime);
+        SEL_HANDLER.post(new Runnable() {
+            @Override
+            public void run() {
+                checkSelectionNow(ime);
+            }
+        });
+    }
+
+    private static void checkSelectionNow(InputMethodService ime) {
+        if (ime == null || ReikoVoiceRouter.isGovorunListening()) return;
+        try {
+            InputConnection ic = ime.getCurrentInputConnection();
+            CharSequence sel = ic != null ? ic.getSelectedText(0) : null;
+            String selStr = (sel != null) ? sel.toString() : null;
+            if (selStr != null && !selStr.trim().isEmpty()) {
+                Window w = ime.getWindow() != null ? ime.getWindow().getWindow() : null;
+                View decor = w != null ? w.peekDecorView() : null;
+                if (decor != null && isClipboardPanelVisibleStatic(decor, 0)) {
+                    if (lastObservedSelection != null) {
+                        lastObservedSelection = null;
+                        ReikoAiFloatingOverlay.onSelectionCleared();
+                    }
+                    return;
+                }
+                if (!selStr.equals(lastObservedSelection)) {
+                    lastObservedSelection = selStr;
+                    ReikoAiFloatingOverlay.showSelectionBadge(ime, selStr);
+                }
+            } else if (lastObservedSelection != null) {
+                lastObservedSelection = null;
+                ReikoAiFloatingOverlay.onSelectionCleared();
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private static boolean isClipboardPanelVisibleStatic(View view, int depth) {
+        if (view == null || view.getVisibility() != View.VISIBLE || depth > 5) return false;
+        String cls = view.getClass().getSimpleName();
+        if (cls != null && cls.toLowerCase(java.util.Locale.US).contains("clipboard")) return true;
+        int id = view.getId();
+        if (id != View.NO_ID) {
+            try {
+                String entry = view.getResources().getResourceEntryName(id);
+                if (entry != null && entry.toLowerCase(java.util.Locale.US).contains("clipboard")) return true;
+            } catch (Throwable ignored) {}
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) view;
+            int count = Math.min(vg.getChildCount(), 20);
+            for (int i = 0; i < count; i++) {
+                if (isClipboardPanelVisibleStatic(vg.getChildAt(i), depth + 1)) return true;
+            }
+        }
+        return false;
+    }
 
     public static boolean isWindowHooked() {
         return !HOOKED_WINDOWS.isEmpty();
@@ -192,6 +285,7 @@ public final class GboardTrackpadRuntime {
     public static void attachToService(final InputMethodService service) {
         if (service == null) return;
         CURRENT_IME = new WeakReference<InputMethodService>(service);
+        startSelectionWatcher(service);
         if (!tryAttachWindowNow(service)) {
             new Handler(Looper.getMainLooper()).post(new Runnable() {
                 @Override public void run() { tryAttachWindowNow(service); }
@@ -569,17 +663,18 @@ public final class GboardTrackpadRuntime {
                     }
                     if (micListeningAtDown && ReikoVoiceRouter.isGovorunListening()) {
                         if (micGestureMode == 0) {
-                            if (dxDp < -18f && Math.abs(dxDp) >= Math.abs(dyDp)) {
+                            if (dxDp < -16f && Math.abs(dxDp) >= Math.abs(dyDp)) {
                                 micGestureMode = 1;
-                            } else if (dyDp < -18f && Math.abs(dyDp) > Math.abs(dxDp)) {
+                            } else if (dyDp < -16f && Math.abs(dyDp) > Math.abs(dxDp)) {
                                 micGestureMode = 2;
                             }
                         }
                         if (micGestureMode == 1) {
-                            float progress = Math.max(0f, Math.min(1f, (-dxDp - 18f) / 77f));
-                            boolean armed = dxDp <= -95f;
+                            // 0925-24: ergonomic -78dp swipe-left cancel threshold + HAPTIC_CANCEL
+                            float progress = Math.max(0f, Math.min(1f, (-dxDp - 16f) / 62f));
+                            boolean armed = dxDp <= -78f;
                             if (armed && !micGestureArmed) {
-                                ReikoVoicePillOverlay.haptic(ime, ReikoVoicePillOverlay.HAPTIC_STOP);
+                                ReikoVoicePillOverlay.haptic(ime, ReikoVoicePillOverlay.HAPTIC_CANCEL);
                             }
                             micGestureArmed = armed;
                             ReikoAiFloatingOverlay.updateSwipeLeftCancel(ime, micDownX, micDownY, progress, armed);
@@ -802,9 +897,12 @@ public final class GboardTrackpadRuntime {
         @Override public void onWindowFocusChanged(boolean h) {
             delegate.onWindowFocusChanged(h);
             if (h) {
+                InputMethodService ime = serviceRef.get();
+                if (ime != null) startSelectionWatcher(ime);
                 micHandler.removeCallbacks(selectionCheckRunnable);
                 micHandler.postDelayed(selectionCheckRunnable, 180L);
             } else {
+                stopSelectionWatcher();
                 ReikoAiFloatingOverlay.hideAll();
             }
         }
