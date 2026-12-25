@@ -327,7 +327,7 @@ public final class ReikoVoicePillOverlay {
                 }
                 if (Build.VERSION.SDK_INT >= 29) {
                     try {
-                        popup.setIsLayoutInScreenEnabled(true);
+                        popup.setIsLaidOutInScreen(true);
                     } catch (Throwable ignored) {}
                 }
                 try {
@@ -831,7 +831,7 @@ public final class ReikoVoicePillOverlay {
                     cloudPop.setWindowLayoutType(WindowManager.LayoutParams.TYPE_APPLICATION_PANEL);
                 }
                 if (Build.VERSION.SDK_INT >= 29) {
-                    cloudPop.setIsLayoutInScreenEnabled(true);
+                    cloudPop.setIsLaidOutInScreen(true);
                 }
                 cloudPop.showAtLocation(decor, Gravity.TOP | Gravity.START, popX, popY);
                 currentCloudPopup = cloudPop;

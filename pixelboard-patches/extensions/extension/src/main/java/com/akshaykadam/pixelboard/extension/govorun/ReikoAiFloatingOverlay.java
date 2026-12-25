@@ -619,7 +619,7 @@ public final class ReikoAiFloatingOverlay {
         }
         if (Build.VERSION.SDK_INT >= 29) {
             try {
-                popup.setIsLayoutInScreenEnabled(true);
+                popup.setIsLaidOutInScreen(true);
             } catch (Throwable ignored) {}
         }
     }
