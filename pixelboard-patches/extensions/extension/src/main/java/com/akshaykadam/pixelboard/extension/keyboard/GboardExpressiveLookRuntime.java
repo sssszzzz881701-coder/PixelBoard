@@ -162,6 +162,10 @@ public final class GboardExpressiveLookRuntime {
                     applyReikoMicBadge(mic);
                 }
                 hideTopDivider(emojiRow.get());
+                if (isClipboardHeader(holder)) {
+                    // Leave Gboard's Clipboard header layout, alpha, and frame draw completely untouched.
+                    return true;
+                }
                 boolean layoutChanged = spaceToolbar(holder, menu, mic);
                 scaleToolbarIcons(holder, menu, mic);
                 if (holder != null && Math.abs(holder.getAlpha() - 0.82f) > 0.01f) {
@@ -639,8 +643,45 @@ public final class GboardExpressiveLookRuntime {
             }
             String name = child.getClass().getSimpleName();
             if (name.contains("Emoji") || name.contains("Gif")
-                    || name.contains("Sticker") || name.contains("Expression")) {
+                    || name.contains("Sticker") || name.contains("Expression")
+                    || name.contains("Clipboard")) {
                 return true;
+            }
+        }
+        return isClipboardHeader(toolbarHolder);
+    }
+
+    private static boolean isClipboardHeader(View toolbarHolder) {
+        if (!(toolbarHolder instanceof ViewGroup) || !toolbarHolder.isAttachedToWindow()) {
+            return false;
+        }
+        return hasVisibleClipboardMarker(toolbarHolder, 0);
+    }
+
+    private static boolean hasVisibleClipboardMarker(View view, int depth) {
+        if (view == null || view.getVisibility() != View.VISIBLE || depth > 3) {
+            return false;
+        }
+        String cls = view.getClass().getSimpleName();
+        if (cls != null && cls.toLowerCase(java.util.Locale.US).contains("clipboard")) {
+            return true;
+        }
+        int id = view.getId();
+        if (id != View.NO_ID) {
+            try {
+                String entry = view.getResources().getResourceEntryName(id);
+                if (entry != null && entry.toLowerCase(java.util.Locale.US).contains("clipboard")) {
+                    return true;
+                }
+            } catch (Throwable ignored) {}
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) view;
+            int count = Math.min(vg.getChildCount(), 16);
+            for (int i = 0; i < count; i++) {
+                if (hasVisibleClipboardMarker(vg.getChildAt(i), depth + 1)) {
+                    return true;
+                }
             }
         }
         return false;

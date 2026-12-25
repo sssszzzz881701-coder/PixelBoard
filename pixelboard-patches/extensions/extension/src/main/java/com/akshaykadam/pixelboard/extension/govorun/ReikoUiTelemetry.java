@@ -11,6 +11,9 @@ import android.view.ViewGroup;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -23,6 +26,14 @@ import java.util.concurrent.atomic.AtomicLong;
 public final class ReikoUiTelemetry {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final Thread MAIN_THREAD = Looper.getMainLooper().getThread();
+    private static final ExecutorService CLIP_LOG_EXECUTOR = Executors.newSingleThreadExecutor(new ThreadFactory() {
+        @Override
+        public Thread newThread(Runnable r) {
+            Thread t = new Thread(r, "ReikoClipTelemetry");
+            t.setDaemon(true);
+            return t;
+        }
+    });
     private static final long FREEZE_THRESHOLD_MS = 120L;
     private static final long SLOW_TOUCH_MS = 25L;
 
@@ -226,20 +237,32 @@ public final class ReikoUiTelemetry {
 
     private static void recordClipTap(Context ctx) {
         lastClipTapMs = SystemClock.uptimeMillis();
-        try {
-            String clipKind = detectClipKind(ctx);
-            ReikoVoiceLogger.logEvent(ctx, "CLIP", "CLIP_TAP",
-                    new JSONObject().put("clip_kind", clipKind));
-        } catch (Throwable ignored) {}
+        final Context appCtx = ctx.getApplicationContext();
+        CLIP_LOG_EXECUTOR.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    String clipKind = detectClipKind(appCtx);
+                    ReikoVoiceLogger.logEvent(appCtx, "CLIP", "CLIP_TAP",
+                            new JSONObject().put("clip_kind", clipKind));
+                } catch (Throwable ignored) {}
+            }
+        });
     }
 
     private static void recordClipOpen(Context ctx) {
-        long dt = lastClipTapMs > 0L ? Math.max(0L, SystemClock.uptimeMillis() - lastClipTapMs) : -1L;
-        try {
-            String clipKind = detectClipKind(ctx);
-            ReikoVoiceLogger.logEvent(ctx, "CLIP", "CLIP_OPEN",
-                    new JSONObject().put("dt_ms", dt).put("clip_kind", clipKind));
-        } catch (Throwable ignored) {}
+        final long dt = lastClipTapMs > 0L ? Math.max(0L, SystemClock.uptimeMillis() - lastClipTapMs) : -1L;
+        final Context appCtx = ctx.getApplicationContext();
+        CLIP_LOG_EXECUTOR.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    String clipKind = detectClipKind(appCtx);
+                    ReikoVoiceLogger.logEvent(appCtx, "CLIP", "CLIP_OPEN",
+                            new JSONObject().put("dt_ms", dt).put("clip_kind", clipKind));
+                } catch (Throwable ignored) {}
+            }
+        });
     }
 
     private static String detectClipKind(Context ctx) {

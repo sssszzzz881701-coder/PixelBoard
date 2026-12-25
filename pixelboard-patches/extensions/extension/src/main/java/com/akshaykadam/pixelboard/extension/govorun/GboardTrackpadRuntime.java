@@ -244,6 +244,41 @@ public final class GboardTrackpadRuntime {
             this.delegate = delegate;
         }
 
+        private boolean dispatchWithTelemetry(InputMethodService ime, int action, long startMs, MotionEvent event) {
+            boolean res = delegate.dispatchTouchEvent(event);
+            ReikoUiTelemetry.recordTouchDispatchTime(ime, action, SystemClock.uptimeMillis() - startMs);
+            return res;
+        }
+
+        private boolean isClipboardPanelVisible(View view, int depth) {
+            if (view == null || view.getVisibility() != View.VISIBLE || depth > 5) {
+                return false;
+            }
+            String cls = view.getClass().getSimpleName();
+            if (cls != null && cls.toLowerCase(java.util.Locale.US).contains("clipboard")) {
+                return true;
+            }
+            int id = view.getId();
+            if (id != View.NO_ID) {
+                try {
+                    String entry = view.getResources().getResourceEntryName(id);
+                    if (entry != null && entry.toLowerCase(java.util.Locale.US).contains("clipboard")) {
+                        return true;
+                    }
+                } catch (Throwable ignored) {}
+            }
+            if (view instanceof ViewGroup) {
+                ViewGroup vg = (ViewGroup) view;
+                int count = Math.min(vg.getChildCount(), 20);
+                for (int i = 0; i < count; i++) {
+                    if (isClipboardPanelVisible(vg.getChildAt(i), depth + 1)) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
         private boolean isInTopRightMicZone(View decor, View searchRoot, int[] dLoc, int areaTop, int areaHeight, float x, float y) {
             if (searchRoot == null || areaHeight <= 0 || searchRoot.getWidth() <= 0) return false;
             int[] sLoc = new int[2];
@@ -555,18 +590,20 @@ public final class GboardTrackpadRuntime {
                 int areaTop = aLoc[1] - dLoc[1];
                 int areaHeight = searchRoot.getHeight();
 
-                View mic = LIVE_MIC_VIEW.get();
-                if (mic == null || !mic.isAttachedToWindow() || !mic.isShown()) {
-                    mic = findToolbarMicView(searchRoot, searchRoot, dLoc, areaTop, areaHeight);
-                }
+                boolean clipboardVisible = isClipboardPanelVisible(searchRoot, 0);
                 boolean hitMic = false;
-                if (mic != null) {
-                    lastMicView = new WeakReference<View>(mic);
-                    refreshGovorunBadge(mic, ime);
-                    hitMic = isTouchInsideView(decor, mic, event, 10f * density);
-                }
-                if (!hitMic && isInTopRightMicZone(decor, searchRoot, dLoc, areaTop, areaHeight, event.getX(), event.getY())) {
-                    hitMic = true;
+                if (!clipboardVisible) {
+                    View mic = LIVE_MIC_VIEW.get();
+                    if (mic == null || !mic.isAttachedToWindow() || !mic.isShown()) {
+                        mic = findToolbarMicView(searchRoot, searchRoot, dLoc, areaTop, areaHeight);
+                    }
+                    if (mic != null) {
+                        lastMicView = new WeakReference<View>(mic);
+                        refreshGovorunBadge(mic, ime);
+                        hitMic = isTouchInsideView(decor, mic, event, 10f * density);
+                    } else if (isInTopRightMicZone(decor, searchRoot, dLoc, areaTop, areaHeight, event.getX(), event.getY())) {
+                        hitMic = true;
+                    }
                 }
                 if (hitMic) {
                     micLongPressFired = false;
@@ -590,13 +627,13 @@ public final class GboardTrackpadRuntime {
             if (!isNativeScaleEnabled(ime)) {
                 trackingSpace = false;
                 scalingActive = false;
-                return delegate.dispatchTouchEvent(event);
+                return dispatchWithTelemetry(ime, action, __reikoDispatchStartMs, event);
             }
             float scale = getScaleMultiplier(ime);
             if (scale >= 0.99f) {
                 trackingSpace = false;
                 scalingActive = false;
-                return delegate.dispatchTouchEvent(event);
+                return dispatchWithTelemetry(ime, action, __reikoDispatchStartMs, event);
             }
 
             if (action == MotionEvent.ACTION_DOWN) {
@@ -618,7 +655,7 @@ public final class GboardTrackpadRuntime {
                     trackingSpace = false;
                     scalingActive = false;
                 }
-                return delegate.dispatchTouchEvent(event);
+                return dispatchWithTelemetry(ime, action, __reikoDispatchStartMs, event);
             }
 
             if (trackingSpace && event.getPointerCount() == 1) {
