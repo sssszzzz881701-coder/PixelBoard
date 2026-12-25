@@ -172,7 +172,6 @@ public final class GboardExpressiveLookRuntime {
                     holder.setAlpha(0.82f);
                 }
                 return !layoutChanged;
-                // Removed per-frame applyClipboardPolish(holder) to prevent 120 Hz overdraw/jank.
             } catch (Throwable throwable) {
                 Log.w(TAG, "[expressive] pre-draw failed", throwable);
             }
@@ -1690,51 +1689,4 @@ public final class GboardExpressiveLookRuntime {
         return Math.round(value * view.getResources().getDisplayMetrics().density);
     }
 
-    // --- Reiko v1.5.1 Clipboard Expressive Polish ---
-    public static final String PREF_CLIPBOARD_AUTO_CLOSE = "pref_reiko_clipboard_auto_close";
-
-    public static boolean isClipboardAutoCloseEnabled(android.content.Context context) {
-        if (context == null) return false;
-        return context.getSharedPreferences("pixelboard_prefs", android.content.Context.MODE_PRIVATE)
-                .getBoolean(PREF_CLIPBOARD_AUTO_CLOSE, false);
-    }
-
-    public static void setClipboardAutoCloseEnabled(android.content.Context context, boolean enabled) {
-        if (context == null) return;
-        context.getSharedPreferences("pixelboard_prefs", android.content.Context.MODE_PRIVATE)
-                .edit().putBoolean(PREF_CLIPBOARD_AUTO_CLOSE, enabled).apply();
-    }
-
-    private static void applyClipboardPolish(View root) {
-        if (root == null || !root.isAttachedToWindow()) return;
-        try {
-            if (!(root instanceof ViewGroup)) return;
-            ViewGroup vg = (ViewGroup) root;
-            int radiusPx = dp(root, 16);
-            boolean dark = (root.getResources().getConfiguration().uiMode
-                    & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
-                    == android.content.res.Configuration.UI_MODE_NIGHT_YES;
-            int rippleColor = dark ? 0x26D4A0AB : 0x227D4E5A;
-            int childCount = vg.getChildCount();
-            for (int i = 0; i < childCount; i++) {
-                View child = vg.getChildAt(i);
-                if (child == null) continue;
-                CharSequence desc = child.getContentDescription();
-                if (desc != null && desc.length() > 0) {
-                    String ds = desc.toString().toLowerCase(java.util.Locale.ROOT);
-                    if (ds.contains("clipboard") || ds.contains("буфер") || ds.contains("pin") || ds.contains("закреп")) {
-                        if (child.getForeground() == null && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
-                            android.graphics.drawable.GradientDrawable mask = new android.graphics.drawable.GradientDrawable();
-                            mask.setCornerRadius(radiusPx);
-                            mask.setColor(android.graphics.Color.WHITE);
-                            android.graphics.drawable.RippleDrawable ripple = new android.graphics.drawable.RippleDrawable(
-                                    android.content.res.ColorStateList.valueOf(rippleColor), null, mask);
-                            child.setForeground(ripple);
-                        }
-                    }
-                }
-            }
-        } catch (Throwable ignored) {
-        }
-    }
 }

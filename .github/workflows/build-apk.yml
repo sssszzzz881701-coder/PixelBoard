@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Release tag (e.g. v1.4.2-voice-step4-eva14-0925-20)"
+        description: "Release tag (e.g. v1.4.2-voice-step4-eva14-0925-22)"
         required: true
-        default: "v1.4.2-voice-step4-eva14-0925-20"
+        default: "v1.4.2-voice-step4-eva14-0925-22"
 permissions:
   contents: write
   packages: read
@@ -30,7 +30,7 @@ jobs:
         uses: actions/checkout@v4
       - name: Resolve Release Tag & APK Filename
         run: |
-          BUILD_CODE="261223-0925-20"
+          BUILD_CODE="261223-0925-22"
           PATCH_VERSION="$(grep -E '^version\s*=' pixelboard-patches/gradle.properties | cut -d'=' -f2 | tr -d ' ')"
           APK_FILENAME="(${BUILD_CODE}) Reiko.apk"
           echo "BUILD_CODE=$BUILD_CODE" >> "$GITHUB_ENV"
