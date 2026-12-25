@@ -76,6 +76,9 @@ public final class ReikoVoicePillOverlay {
 
     private static OrbPulseView currentOrbPulse;
     private static TextView currentOrbLabel;
+    private static PopupWindow currentCloudPopup;
+    private static int currentCloudPopupTopPx;
+    private static int currentCloudPopupHeightPx;
     private static View currentOrbCancelAnchor;
     private static PopupWindow currentCancelPopup;
     private static CancelHoldButtonView currentOrbCancelBtn;
@@ -322,6 +325,11 @@ public final class ReikoVoicePillOverlay {
                         popup.setWindowLayoutType(WindowManager.LayoutParams.TYPE_APPLICATION_PANEL);
                     } catch (Throwable ignored) {}
                 }
+                if (Build.VERSION.SDK_INT >= 29) {
+                    try {
+                        popup.setIsLayoutInScreenEnabled(true);
+                    } catch (Throwable ignored) {}
+                }
                 try {
                     popup.showAtLocation(host, Gravity.TOP | Gravity.START, popX, popY);
                     currentCancelPopup = popup;
@@ -387,10 +395,17 @@ public final class ReikoVoicePillOverlay {
                     if (currentRoot != null && currentContent != null && currentMarqueeViewport != null) {
                         int screenW = currentRoot.getContext().getResources().getDisplayMetrics().widthPixels;
                         int fixedW = Math.round(screenW * (GboardVoiceSelectorSettings.getCloudWidthPct(currentRoot.getContext()) / 100f));
-                        ViewGroup.LayoutParams rlp = currentRoot.getLayoutParams();
-                        if (rlp != null) {
-                            rlp.width = fixedW;
-                            currentRoot.setLayoutParams(rlp);
+                        if (currentCloudPopup != null && currentCloudPopup.isShowing()) {
+                            int popX = Math.max(0, (screenW - fixedW) / 2);
+                            try {
+                                currentCloudPopup.update(popX, currentCloudPopupTopPx, fixedW, currentCloudPopupHeightPx);
+                            } catch (Throwable ignored) {}
+                        } else {
+                            ViewGroup.LayoutParams rlp = currentRoot.getLayoutParams();
+                            if (rlp != null) {
+                                rlp.width = fixedW;
+                                currentRoot.setLayoutParams(rlp);
+                            }
                         }
                         ViewGroup.LayoutParams clp = currentContent.getLayoutParams();
                         if (clp != null) {
@@ -467,7 +482,9 @@ public final class ReikoVoicePillOverlay {
                         marqueeTargetTx = 0f;
                     }
                     if (currentMarqueeViewport instanceof AlphaFadeViewport) {
-                        ((AlphaFadeViewport) currentMarqueeViewport).setLeftFadeActive(vpW > 0 && fullW > vpW);
+                        AlphaFadeViewport afv = (AlphaFadeViewport) currentMarqueeViewport;
+                        afv.setLeftFadeActive(vpW > 0 && fullW > vpW);
+                        afv.setRightFadeActive(true);
                     }
                 }
             }
@@ -476,9 +493,28 @@ public final class ReikoVoicePillOverlay {
 
     private static CharSequence formatLastWordBold(String text) {
         SpannableStringBuilder ssb = new SpannableStringBuilder(text);
-        int lastSpace = text.lastIndexOf(' ');
-        int boldStart = (lastSpace >= 0 && lastSpace + 1 < text.length()) ? lastSpace + 1 : 0;
-        ssb.setSpan(new StyleSpan(Typeface.BOLD), boldStart, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        int end = text.length();
+        while (end > 0 && Character.isWhitespace(text.charAt(end - 1))) {
+            end--;
+        }
+        int spacesFound = 0;
+        int boldStart = 0;
+        for (int i = end - 1; i >= 0; i--) {
+            if (Character.isWhitespace(text.charAt(i))) {
+                spacesFound++;
+                if (spacesFound == 2) {
+                    boldStart = i + 1;
+                    break;
+                }
+                // skip consecutive spaces
+                while (i > 0 && Character.isWhitespace(text.charAt(i - 1))) {
+                    i--;
+                }
+            }
+        }
+        if (boldStart < end) {
+            ssb.setSpan(new StyleSpan(Typeface.BOLD), boldStart, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
         return ssb;
     }
 
@@ -576,13 +612,23 @@ public final class ReikoVoicePillOverlay {
         });
     }
 
+    private static void dismissCloudPopup(final PopupWindow popup) {
+        try {
+            if (popup != null && popup.isShowing()) {
+                popup.dismiss();
+            }
+        } catch (Throwable ignored) {}
+    }
+
     private static void fadeOutAndRemoveCurrentPill() {
         final ViewGroup host = currentHost;
         final FrameLayout root = currentRoot;
+        final PopupWindow cloudPop = currentCloudPopup;
         if (root == null || host == null) {
             removeCurrentPill();
             return;
         }
+        currentCloudPopup = null;
         currentRoot = null;
         currentCloudBg = null;
         currentContent = null;
@@ -609,6 +655,7 @@ public final class ReikoVoicePillOverlay {
                     .withEndAction(new Runnable() {
                         @Override
                         public void run() {
+                            dismissCloudPopup(cloudPop);
                             try {
                                 host.removeView(root);
                             } catch (Throwable ignored) {}
@@ -616,6 +663,7 @@ public final class ReikoVoicePillOverlay {
                     })
                     .start();
         } catch (Throwable t) {
+            dismissCloudPopup(cloudPop);
             try {
                 host.removeView(root);
             } catch (Throwable ignored) {}
@@ -623,6 +671,8 @@ public final class ReikoVoicePillOverlay {
     }
 
     private static void removeCurrentPill() {
+        dismissCloudPopup(currentCloudPopup);
+        currentCloudPopup = null;
         try {
             if (currentHost != null && currentRoot != null) {
                 currentRoot.animate().cancel();
@@ -727,7 +777,12 @@ public final class ReikoVoicePillOverlay {
         label.setTextColor(Color.parseColor("#F8FAFC"));
         label.setTextSize(TypedValue.COMPLEX_UNIT_SP, GboardVoiceSelectorSettings.getCloudTextSp(ctx));
         label.setShadowLayer(5f * d, 0f, 1.5f * d, Color.argb(215, 6, 4, 16));
-        label.setTypeface(Typeface.DEFAULT, Typeface.NORMAL);
+        if (Build.VERSION.SDK_INT >= 28) {
+            label.setTypeface(Typeface.create(Typeface.SANS_SERIF, 300, false));
+        } else {
+            label.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
+        }
+        label.setPadding(0, 0, Math.round(14f * d), 0);
         label.setSingleLine(true);
         label.setMaxLines(1);
         label.setEllipsize(null);
@@ -758,11 +813,65 @@ public final class ReikoVoicePillOverlay {
 
         int initScreenW = ctx.getResources().getDisplayMetrics().widthPixels;
         int targetCloudW = Math.round(initScreenW * (isFieldMode ? 0.62f : (GboardVoiceSelectorSettings.getCloudWidthPct(ctx) / 100f)));
-        FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(
-                targetCloudW, pillHeightPx, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-        flp.topMargin = topMarginPx;
+        int[] dScreen = new int[2];
+        decor.getLocationOnScreen(dScreen);
+        int popX = Math.max(0, (initScreenW - targetCloudW) / 2);
+        int popY = dScreen[1] + topMarginPx;
+        boolean attachedInPopup = false;
 
-        decor.addView(root, flp);
+        if (decor.isAttachedToWindow() && decor.getWindowToken() != null) {
+            try {
+                PopupWindow cloudPop = new PopupWindow(root, targetCloudW, pillHeightPx, false);
+                cloudPop.setFocusable(false);
+                cloudPop.setTouchable(false);
+                cloudPop.setOutsideTouchable(false);
+                cloudPop.setClippingEnabled(false);
+                cloudPop.setBackgroundDrawable(null);
+                if (Build.VERSION.SDK_INT >= 23) {
+                    cloudPop.setWindowLayoutType(WindowManager.LayoutParams.TYPE_APPLICATION_PANEL);
+                }
+                if (Build.VERSION.SDK_INT >= 29) {
+                    cloudPop.setIsLayoutInScreenEnabled(true);
+                }
+                cloudPop.showAtLocation(decor, Gravity.TOP | Gravity.START, popX, popY);
+                currentCloudPopup = cloudPop;
+                currentCloudPopupTopPx = popY;
+                currentCloudPopupHeightPx = pillHeightPx;
+                attachedInPopup = true;
+
+                // Real Android 12+ hardware GPU backdrop blur directly behind the letters!
+                if (Build.VERSION.SDK_INT >= 31) {
+                    int userBlur = Math.max(12, GboardVoiceSelectorSettings.getCloudLensBlur(ctx));
+                    final int blurPx = Math.min(48, Math.round(userBlur * 1.9f));
+                    root.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            try {
+                                View container = root.getRootView();
+                                if (container != null && container.isAttachedToWindow()
+                                        && container.getLayoutParams() instanceof WindowManager.LayoutParams) {
+                                    WindowManager wm = (WindowManager) ctx.getSystemService(Context.WINDOW_SERVICE);
+                                    if (wm != null) {
+                                        WindowManager.LayoutParams wlp = (WindowManager.LayoutParams) container.getLayoutParams();
+                                        wlp.flags |= WindowManager.LayoutParams.FLAG_BLUR_BEHIND;
+                                        wlp.setBlurBehindRadius(blurPx);
+                                        wm.updateViewLayout(container, wlp);
+                                    }
+                                }
+                            } catch (Throwable ignored) {}
+                        }
+                    });
+                }
+            } catch (Throwable ignored) {
+                currentCloudPopup = null;
+            }
+        }
+        if (!attachedInPopup) {
+            FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(
+                    targetCloudW, pillHeightPx, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+            flp.topMargin = topMarginPx;
+            decor.addView(root, flp);
+        }
         root.setAlpha(0f);
         root.setScaleX(0.86f);
         root.setScaleY(0.86f);
@@ -1126,13 +1235,14 @@ public final class ReikoVoicePillOverlay {
 
             }
 
-            // 0925-20: Exact 7-lobe organic uneven cloud (3-lobe in compact orb mode) matching Sergey's approved Canvas!
-            int coreR = Math.round(34 + (92 - 34) * violetRatio);
-            int coreG = Math.round(38 + (38 - 38) * violetRatio);
-            int coreB = Math.round(54 + (192 - 54) * violetRatio);
-            int mistR = Math.round(54 + (136 - 54) * violetRatio);
-            int mistG = Math.round(56 + (72 - 56) * violetRatio);
-            int mistB = Math.round(84 + (242 - 84) * violetRatio);
+            // 0925-25: Softer, airier purple tint so real GPU backdrop blur shines cleanly behind letters
+            float effViolet = violetRatio * 0.58f;
+            int coreR = Math.round(30 + (82 - 30) * effViolet);
+            int coreG = Math.round(34 + (38 - 34) * effViolet);
+            int coreB = Math.round(48 + (168 - 48) * effViolet);
+            int mistR = Math.round(46 + (116 - 46) * effViolet);
+            int mistG = Math.round(50 + (68 - 50) * effViolet);
+            int mistB = Math.round(72 + (208 - 72) * effViolet);
             if (decoding) {
                 coreR = Math.min(255, coreR + 20);
                 coreB = Math.min(255, coreB + 26);
@@ -1165,7 +1275,7 @@ public final class ReikoVoicePillOverlay {
                 float cy = (lb[1] + driftY) * h;
                 float rx = Math.max(1f, lb[2] * w * pulse);
                 float ry = Math.max(1f, lb[3] * h * (1.0f + (organicRatio - 0.5f) * 0.18f));
-                float aPeak = Math.min(0.95f, lb[4] * opacityRatio * veilBoost);
+                float aPeak = Math.min(0.76f, lb[4] * opacityRatio * 0.78f * veilBoost);
                 int c0 = Color.argb(Math.round(255f * aPeak), coreR, coreG, coreB);
                 int c1 = Color.argb(Math.round(255f * aPeak * 0.64f), coreR, coreG, coreB);
                 int c2 = Color.argb(Math.round(255f * aPeak * 0.22f), mistR, mistG, mistB);
@@ -1356,13 +1466,18 @@ public final class ReikoVoicePillOverlay {
      */
     private static final class AlphaFadeViewport extends FrameLayout {
         private final int fadeWidthPx;
+        private final int rightFadePx;
         private final Paint maskPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private boolean leftFadeActive = false;
+        private boolean rightFadeActive = false;
+        private boolean lastLeftFade = false;
+        private boolean lastRightFade = false;
         private int lastW = -1;
 
         AlphaFadeViewport(Context context, int fadeWidthPx) {
             super(context);
             this.fadeWidthPx = Math.max(8, fadeWidthPx);
+            this.rightFadePx = Math.max(8, Math.round(fadeWidthPx * 0.85f));
             maskPaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_IN));
             setWillNotDraw(false);
         }
@@ -1370,6 +1485,13 @@ public final class ReikoVoicePillOverlay {
         void setLeftFadeActive(boolean active) {
             if (this.leftFadeActive != active) {
                 this.leftFadeActive = active;
+                invalidate();
+            }
+        }
+
+        void setRightFadeActive(boolean active) {
+            if (this.rightFadeActive != active) {
+                this.rightFadeActive = active;
                 invalidate();
             }
         }
@@ -1390,17 +1512,25 @@ public final class ReikoVoicePillOverlay {
         protected void dispatchDraw(Canvas canvas) {
             int w = getWidth();
             int h = getHeight();
-            if (!leftFadeActive || w <= fadeWidthPx || h <= 0) {
+            if ((!leftFadeActive && !rightFadeActive) || w <= (fadeWidthPx + rightFadePx) || h <= 0) {
                 super.dispatchDraw(canvas);
                 return;
             }
-            if (w != lastW || maskPaint.getShader() == null) {
+            if (w != lastW || leftFadeActive != lastLeftFade || rightFadeActive != lastRightFade || maskPaint.getShader() == null) {
                 lastW = w;
-                float stop = Math.min(0.45f, fadeWidthPx / (float) w);
+                lastLeftFade = leftFadeActive;
+                lastRightFade = rightFadeActive;
+                float leftStop = leftFadeActive ? Math.min(0.32f, fadeWidthPx / (float) w) : 0.001f;
+                float rightStop = rightFadeActive ? Math.max(0.68f, 1f - rightFadePx / (float) w) : 0.999f;
                 maskPaint.setShader(new LinearGradient(
                         0f, 0f, w, 0f,
-                        new int[] { 0x00000000, 0xFF000000, 0xFF000000 },
-                        new float[] { 0f, stop, 1f },
+                        new int[] {
+                                leftFadeActive ? 0x00000000 : 0xFF000000,
+                                0xFF000000,
+                                0xFF000000,
+                                rightFadeActive ? 0x00000000 : 0xFF000000
+                        },
+                        new float[] { 0f, leftStop, rightStop, 1f },
                         Shader.TileMode.CLAMP));
             }
             int save = canvas.saveLayer(0f, 0f, w, h, null);
