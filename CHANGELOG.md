@@ -1,5 +1,10 @@
 ## 261223-0925-24 (2026-12-25)
 
+## 261223-0925-26 (2026-12-26)
+- **Фикс полноэкранного размытия клавиатуры (`ReikoVoicePillOverlay.java`):**
+  - Убран `FLAG_BLUR_BEHIND` / `setBlurBehindRadius()` (который размывал весь экран и клавиатуру за облачком в `33923.mp4`).
+  - Облачко перенесено в лёгкий сквозной `Dialog` (`TYPE_APPLICATION_PANEL`, `FLAG_NOT_TOUCHABLE | FLAG_NOT_FOCUSABLE`) с официальным Android 12+ `Window.setBackgroundBlurRadius()` и овальной прозрачной маской — аппаратная расфокусировка работает **строго внутри капсулы прямо за буквами**, а клавиатура и весь экран остаются на 100% чёткими.
+
 ## 261223-0925-25 (2026-12-25)
 - **Фикс положения крестика `×` в облачке (`ReikoVoicePillOverlay.java`, `ReikoAiFloatingOverlay.java`):**
   - Включён `setIsLayoutInScreenEnabled(true)` (API 29+) на `PopupWindow` крестика `×` и плавающих `И✨`/`↺`/меню — устранён сдвиг вниз на высоту статус-бара (~44dp).

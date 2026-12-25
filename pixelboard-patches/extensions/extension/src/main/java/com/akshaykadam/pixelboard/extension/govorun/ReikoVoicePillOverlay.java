@@ -1,5 +1,6 @@
 package com.akshaykadam.pixelboard.extension.govorun;
 
+import android.app.Dialog;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -76,7 +77,7 @@ public final class ReikoVoicePillOverlay {
 
     private static OrbPulseView currentOrbPulse;
     private static TextView currentOrbLabel;
-    private static PopupWindow currentCloudPopup;
+    private static Dialog currentCloudDialog;
     private static int currentCloudPopupTopPx;
     private static int currentCloudPopupHeightPx;
     private static View currentOrbCancelAnchor;
@@ -395,10 +396,16 @@ public final class ReikoVoicePillOverlay {
                     if (currentRoot != null && currentContent != null && currentMarqueeViewport != null) {
                         int screenW = currentRoot.getContext().getResources().getDisplayMetrics().widthPixels;
                         int fixedW = Math.round(screenW * (GboardVoiceSelectorSettings.getCloudWidthPct(currentRoot.getContext()) / 100f));
-                        if (currentCloudPopup != null && currentCloudPopup.isShowing()) {
+                        if (currentCloudDialog != null && currentCloudDialog.isShowing() && currentCloudDialog.getWindow() != null) {
                             int popX = Math.max(0, (screenW - fixedW) / 2);
                             try {
-                                currentCloudPopup.update(popX, currentCloudPopupTopPx, fixedW, currentCloudPopupHeightPx);
+                                Window dw = currentCloudDialog.getWindow();
+                                WindowManager.LayoutParams lp = dw.getAttributes();
+                                lp.x = popX;
+                                lp.y = currentCloudPopupTopPx;
+                                lp.width = fixedW;
+                                lp.height = currentCloudPopupHeightPx;
+                                dw.setAttributes(lp);
                             } catch (Throwable ignored) {}
                         } else {
                             ViewGroup.LayoutParams rlp = currentRoot.getLayoutParams();
@@ -612,10 +619,10 @@ public final class ReikoVoicePillOverlay {
         });
     }
 
-    private static void dismissCloudPopup(final PopupWindow popup) {
+    private static void dismissCloudDialog(final Dialog dlg) {
         try {
-            if (popup != null && popup.isShowing()) {
-                popup.dismiss();
+            if (dlg != null && dlg.isShowing()) {
+                dlg.dismiss();
             }
         } catch (Throwable ignored) {}
     }
@@ -623,12 +630,12 @@ public final class ReikoVoicePillOverlay {
     private static void fadeOutAndRemoveCurrentPill() {
         final ViewGroup host = currentHost;
         final FrameLayout root = currentRoot;
-        final PopupWindow cloudPop = currentCloudPopup;
+        final Dialog cloudDlg = currentCloudDialog;
         if (root == null || host == null) {
             removeCurrentPill();
             return;
         }
-        currentCloudPopup = null;
+        currentCloudDialog = null;
         currentRoot = null;
         currentCloudBg = null;
         currentContent = null;
@@ -655,7 +662,7 @@ public final class ReikoVoicePillOverlay {
                     .withEndAction(new Runnable() {
                         @Override
                         public void run() {
-                            dismissCloudPopup(cloudPop);
+                            dismissCloudDialog(cloudDlg);
                             try {
                                 host.removeView(root);
                             } catch (Throwable ignored) {}
@@ -663,7 +670,7 @@ public final class ReikoVoicePillOverlay {
                     })
                     .start();
         } catch (Throwable t) {
-            dismissCloudPopup(cloudPop);
+            dismissCloudDialog(cloudDlg);
             try {
                 host.removeView(root);
             } catch (Throwable ignored) {}
@@ -671,8 +678,8 @@ public final class ReikoVoicePillOverlay {
     }
 
     private static void removeCurrentPill() {
-        dismissCloudPopup(currentCloudPopup);
-        currentCloudPopup = null;
+        dismissCloudDialog(currentCloudDialog);
+        currentCloudDialog = null;
         try {
             if (currentHost != null && currentRoot != null) {
                 currentRoot.animate().cancel();
@@ -821,49 +828,52 @@ public final class ReikoVoicePillOverlay {
 
         if (decor.isAttachedToWindow() && decor.getWindowToken() != null) {
             try {
-                PopupWindow cloudPop = new PopupWindow(root, targetCloudW, pillHeightPx, false);
-                cloudPop.setFocusable(false);
-                cloudPop.setTouchable(false);
-                cloudPop.setOutsideTouchable(false);
-                cloudPop.setClippingEnabled(false);
-                cloudPop.setBackgroundDrawable(null);
-                if (Build.VERSION.SDK_INT >= 23) {
-                    cloudPop.setWindowLayoutType(WindowManager.LayoutParams.TYPE_APPLICATION_PANEL);
+                Dialog dlg = new Dialog(ctx, android.R.style.Theme_Translucent_NoTitleBar);
+                dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
+                dlg.setCancelable(false);
+                dlg.setCanceledOnTouchOutside(false);
+                dlg.setContentView(root, new ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                Window dw = dlg.getWindow();
+                if (dw != null) {
+                    // Strictly NO FLAG_BLUR_BEHIND (which blurs the whole screen/keyboard)!
+                    // Use Window.setBackgroundBlurRadius() with a rounded translucent capsule background
+                    // so GPU blur applies ONLY inside the cloud behind the letters!
+                    dw.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND
+                            | WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
+                    dw.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                            | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS);
+                    GradientDrawable blurMask = new GradientDrawable();
+                    blurMask.setShape(GradientDrawable.RECTANGLE);
+                    blurMask.setCornerRadius(pillHeightPx * 0.5f);
+                    blurMask.setColor(Color.argb(10, 255, 255, 255));
+                    dw.setBackgroundDrawable(blurMask);
+                    if (Build.VERSION.SDK_INT >= 31) {
+                        int userBlur = Math.max(12, GboardVoiceSelectorSettings.getCloudLensBlur(ctx));
+                        int blurPx = Math.min(44, Math.round(userBlur * 1.8f));
+                        dw.setBackgroundBlurRadius(blurPx);
+                    }
+                    WindowManager.LayoutParams lp = dw.getAttributes();
+                    lp.type = WindowManager.LayoutParams.TYPE_APPLICATION_PANEL;
+                    lp.token = decor.getWindowToken();
+                    lp.gravity = Gravity.TOP | Gravity.START;
+                    lp.x = popX;
+                    lp.y = popY;
+                    lp.width = targetCloudW;
+                    lp.height = pillHeightPx;
+                    lp.dimAmount = 0f;
+                    dw.setAttributes(lp);
                 }
-                if (Build.VERSION.SDK_INT >= 29) {
-                    cloudPop.setIsLaidOutInScreen(true);
-                }
-                cloudPop.showAtLocation(decor, Gravity.TOP | Gravity.START, popX, popY);
-                currentCloudPopup = cloudPop;
+                dlg.show();
+                currentCloudDialog = dlg;
                 currentCloudPopupTopPx = popY;
                 currentCloudPopupHeightPx = pillHeightPx;
                 attachedInPopup = true;
-
-                // Real Android 12+ hardware GPU backdrop blur directly behind the letters!
-                if (Build.VERSION.SDK_INT >= 31) {
-                    int userBlur = Math.max(12, GboardVoiceSelectorSettings.getCloudLensBlur(ctx));
-                    final int blurPx = Math.min(48, Math.round(userBlur * 1.9f));
-                    root.post(new Runnable() {
-                        @Override
-                        public void run() {
-                            try {
-                                View container = root.getRootView();
-                                if (container != null && container.isAttachedToWindow()
-                                        && container.getLayoutParams() instanceof WindowManager.LayoutParams) {
-                                    WindowManager wm = (WindowManager) ctx.getSystemService(Context.WINDOW_SERVICE);
-                                    if (wm != null) {
-                                        WindowManager.LayoutParams wlp = (WindowManager.LayoutParams) container.getLayoutParams();
-                                        wlp.flags |= WindowManager.LayoutParams.FLAG_BLUR_BEHIND;
-                                        wlp.setBlurBehindRadius(blurPx);
-                                        wm.updateViewLayout(container, wlp);
-                                    }
-                                }
-                            } catch (Throwable ignored) {}
-                        }
-                    });
-                }
             } catch (Throwable ignored) {
-                currentCloudPopup = null;
+                currentCloudDialog = null;
             }
         }
         if (!attachedInPopup) {
