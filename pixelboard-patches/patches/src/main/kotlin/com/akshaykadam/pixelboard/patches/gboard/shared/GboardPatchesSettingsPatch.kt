@@ -520,7 +520,7 @@ internal fun applyClipboardXmlOverride(stringValues: Map<String, String>) = with
             for (i in 0 until switches.length) {
                 val element = switches.item(i) as? Element ?: continue
                 val key = resolveGboardSettingsKey(element.androidAttribute("key"), stringValues)
-                if (key == "enable_screenshot_in_clipboard" || key == "pref_key_enable_clipboard") {
+                if (key == "pref_key_enable_clipboard") {
                     element.setAndroidAttribute("defaultValue", "true")
                 }
             }
@@ -729,7 +729,7 @@ internal fun Element.setAndroidAttribute(localName: String, value: String) {
     }
 }
 
-internal const val PIXELBOARD_SETTINGS_TITLE = "Настройки (261223-0925-22) Рэйко"
+internal const val PIXELBOARD_SETTINGS_TITLE = "Настройки (261223-0925-23) Рэйко"
 internal const val PIXELBOARD_SPELL_CHECKER_LABEL = "Проверка орфографии Рэйко"
 internal const val PIXELBOARD_SPELL_CHECKER_SETTINGS_LABEL = "Настройки проверки орфографии Рэйко"
 internal const val GBOARD_SETTINGS_ACTIVITY_CLASS =

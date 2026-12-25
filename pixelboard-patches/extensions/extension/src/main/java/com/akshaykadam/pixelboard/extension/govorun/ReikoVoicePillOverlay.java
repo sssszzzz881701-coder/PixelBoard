@@ -29,6 +29,7 @@ import android.view.Choreographer;
 import android.view.Gravity;
 import android.view.WindowManager;
 import android.view.HapticFeedbackConstants;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -74,6 +75,7 @@ public final class ReikoVoicePillOverlay {
 
     private static OrbPulseView currentOrbPulse;
     private static TextView currentOrbLabel;
+    private static CancelHoldButtonView currentOrbCancelBtn;
     private static FrameLayout currentMarqueeViewport;
     private static View currentLeftFade;
     private static float marqueeTargetTx = 0f;
@@ -265,12 +267,30 @@ public final class ReikoVoicePillOverlay {
      * Triggered when RMS/VAD confirms real speech started.
      * In non-live-text mode, collapses "Слушаю…" into compact waveform-only mini-cloud.
      */
+    private static void showOrbCancelButtonIfNeeded() {
+        if (decodingMode || currentOrbCancelBtn == null) return;
+        if (currentOrbCancelBtn.getVisibility() != View.VISIBLE) {
+            currentOrbCancelBtn.setVisibility(View.VISIBLE);
+            currentOrbCancelBtn.setAlpha(0f);
+            currentOrbCancelBtn.setScaleX(0.72f);
+            currentOrbCancelBtn.setScaleY(0.72f);
+            currentOrbCancelBtn.animate()
+                    .alpha(1f)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(160L)
+                    .setInterpolator(new DecelerateInterpolator())
+                    .start();
+        }
+    }
+
     public static void notifySpeechStarted() {
         MAIN.post(new Runnable() {
             @Override
             public void run() {
                 if (!showing || decodingMode || speechStarted) return;
                 speechStarted = true;
+                showOrbCancelButtonIfNeeded();
                 if (orbMode && !liveTextMode && !hasPartialText) {
                     collapsePillToCompactWaveform();
                 }
@@ -289,6 +309,8 @@ public final class ReikoVoicePillOverlay {
                 final float d = currentOrbLabel.getContext().getResources().getDisplayMetrics().density;
                 if (!hasPartialText) {
                     hasPartialText = true;
+                    speechStarted = true;
+                    showOrbCancelButtonIfNeeded();
                     orbCollapsed = false;
                     marqueeCurrentTx = 0f;
                     marqueeTargetTx = 0f;
@@ -400,6 +422,7 @@ public final class ReikoVoicePillOverlay {
         MAIN.post(new Runnable() {
             @Override
             public void run() {
+                ReikoAiFloatingOverlay.hideAll();
                 haptic(fallbackCtx, HAPTIC_START);
                 recordingStartMs = SystemClock.uptimeMillis();
                 decodingMode = false;
@@ -496,6 +519,8 @@ public final class ReikoVoicePillOverlay {
         currentWaveform = null;
         currentTimerView = null;
         currentStopBtn = null;
+        if (currentOrbCancelBtn != null) currentOrbCancelBtn.cancelPendingHold();
+        currentOrbCancelBtn = null;
         currentOrbPulse = null;
         currentOrbLabel = null;
         currentMarqueeViewport = null;
@@ -549,6 +574,8 @@ public final class ReikoVoicePillOverlay {
         currentWaveform = null;
         currentTimerView = null;
         currentStopBtn = null;
+        if (currentOrbCancelBtn != null) currentOrbCancelBtn.cancelPendingHold();
+        currentOrbCancelBtn = null;
         currentOrbPulse = null;
         currentOrbLabel = null;
         currentMarqueeViewport = null;
@@ -639,6 +666,14 @@ public final class ReikoVoicePillOverlay {
         leftFade.setVisibility(View.GONE);
         content.addView(viewport);
 
+        CancelHoldButtonView cancelHoldBtn = new CancelHoldButtonView(ctx, d);
+        int cancelPx = Math.max(Math.round(30f * d), pulsePx);
+        LinearLayout.LayoutParams cancelHoldLp = new LinearLayout.LayoutParams(cancelPx, cancelPx);
+        cancelHoldLp.leftMargin = Math.round(8f * d);
+        cancelHoldBtn.setLayoutParams(cancelHoldLp);
+        cancelHoldBtn.setVisibility(View.GONE);
+        content.addView(cancelHoldBtn);
+
         root.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -672,6 +707,7 @@ public final class ReikoVoicePillOverlay {
         currentContent = content;
         currentOrbPulse = pulse;
         currentOrbLabel = label;
+        currentOrbCancelBtn = cancelHoldBtn;
         currentMarqueeViewport = viewport;
         currentLeftFade = leftFade;
         marqueeTargetTx = 0f;
@@ -695,7 +731,7 @@ public final class ReikoVoicePillOverlay {
                             if (orbCollapsed && !decodingMode && !hasPartialText && currentOrbLabel != null) {
                                 currentOrbLabel.setVisibility(View.GONE);
                                 if (currentContent != null) {
-                                    currentContent.setMinimumWidth(Math.round(74f * d));
+                                    currentContent.setMinimumWidth(Math.round(112f * d));
                                     currentContent.setPadding(Math.round(18f * d), 0, Math.round(18f * d), 0);
                                 }
                             }
@@ -711,6 +747,10 @@ public final class ReikoVoicePillOverlay {
         final float d = currentRoot.getContext().getResources().getDisplayMetrics().density;
         currentContent.setPadding(Math.round(18f * d), 0, Math.round(20f * d), 0);
         currentContent.setMinimumWidth(Math.round(156f * d));
+        if (currentOrbCancelBtn != null) {
+            currentOrbCancelBtn.cancelPendingHold();
+            currentOrbCancelBtn.setVisibility(View.GONE);
+        }
         if (currentOrbPulse != null) {
             currentOrbPulse.animate().translationX(0f).setDuration(120L).start();
         }
@@ -1294,4 +1334,132 @@ public final class ReikoVoicePillOverlay {
             canvas.restoreToCount(save);
         }
     }
+
+    /**
+     * Mirrored right-side cancel button (×) inside the dictation cloud (0925-23).
+     * Hidden during "Слушаю…", appears only after speech starts.
+     * Fool-proof ~240 ms conscious hold with ring progress feedback: accidental taps/brushes (< 240 ms)
+     * or finger sliding off are safely ignored and do not stop or cancel dictation.
+     */
+    private static final class CancelHoldButtonView extends View {
+        private static final long HOLD_THRESHOLD_MS = 240L;
+        private final float density;
+        private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint ringTrackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint ringProgressPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint crossPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF ringRect = new RectF();
+        private boolean holding;
+        private boolean fired;
+        private long holdStartMs;
+
+        private final Runnable fireCancelRunnable = new Runnable() {
+            @Override
+            public void run() {
+                if (!holding || fired) return;
+                fired = true;
+                holding = false;
+                animate().scaleX(1f).scaleY(1f).setDuration(90L).start();
+                invalidate();
+                ReikoVoiceRouter.cancelActiveDictation();
+            }
+        };
+
+        CancelHoldButtonView(Context context, float density) {
+            super(context);
+            this.density = density;
+            bgPaint.setStyle(Paint.Style.FILL);
+            bgPaint.setColor(Color.parseColor("#38FFFFFF"));
+
+            ringTrackPaint.setStyle(Paint.Style.STROKE);
+            ringTrackPaint.setStrokeWidth(1.4f * density);
+            ringTrackPaint.setColor(Color.parseColor("#55FFFFFF"));
+
+            ringProgressPaint.setStyle(Paint.Style.STROKE);
+            ringProgressPaint.setStrokeWidth(2.4f * density);
+            ringProgressPaint.setStrokeCap(Paint.Cap.ROUND);
+            ringProgressPaint.setColor(Color.parseColor("#FFF87171"));
+
+            crossPaint.setStyle(Paint.Style.STROKE);
+            crossPaint.setStrokeWidth(2.0f * density);
+            crossPaint.setStrokeCap(Paint.Cap.ROUND);
+            crossPaint.setColor(Color.WHITE);
+        }
+
+        void cancelPendingHold() {
+            holding = false;
+            fired = false;
+            removeCallbacks(fireCancelRunnable);
+            animate().cancel();
+            setScaleX(1f);
+            setScaleY(1f);
+            invalidate();
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent event) {
+            if (event == null || getVisibility() != View.VISIBLE) return false;
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
+                holding = true;
+                fired = false;
+                holdStartMs = SystemClock.uptimeMillis();
+                removeCallbacks(fireCancelRunnable);
+                postDelayed(fireCancelRunnable, HOLD_THRESHOLD_MS);
+                animate().scaleX(1.12f).scaleY(1.12f).setDuration(110L).start();
+                postInvalidateOnAnimation();
+                return true;
+            }
+            if (action == MotionEvent.ACTION_MOVE) {
+                if (holding && !fired) {
+                    float slop = 10f * density;
+                    float x = event.getX();
+                    float y = event.getY();
+                    if (x < -slop || x > getWidth() + slop || y < -slop || y > getHeight() + slop) {
+                        cancelPendingHold();
+                    } else {
+                        postInvalidateOnAnimation();
+                    }
+                }
+                return true;
+            }
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                if (holding && !fired) {
+                    cancelPendingHold();
+                }
+                return true;
+            }
+            return true;
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            float w = getWidth();
+            float h = getHeight();
+            if (w <= 0f || h <= 0f) return;
+            float cx = w * 0.5f;
+            float cy = h * 0.5f;
+            float r = Math.min(w, h) * 0.44f;
+
+            bgPaint.setColor(holding ? Color.parseColor("#66EF4444") : Color.parseColor("#38FFFFFF"));
+            canvas.drawCircle(cx, cy, r, bgPaint);
+            canvas.drawCircle(cx, cy, r, ringTrackPaint);
+
+            if (holding && !fired) {
+                long elapsed = Math.max(0L, SystemClock.uptimeMillis() - holdStartMs);
+                float progress = Math.min(1f, elapsed / (float) HOLD_THRESHOLD_MS);
+                ringRect.set(cx - r, cy - r, cx + r, cy + r);
+                canvas.drawArc(ringRect, -90f, 360f * progress, false, ringProgressPaint);
+                if (progress < 1f) {
+                    postInvalidateOnAnimation();
+                }
+            }
+
+            float arm = r * 0.40f;
+            canvas.drawLine(cx - arm, cy - arm, cx + arm, cy + arm, crossPaint);
+            canvas.drawLine(cx + arm, cy - arm, cx - arm, cy + arm, crossPaint);
+        }
+    }
 }
+

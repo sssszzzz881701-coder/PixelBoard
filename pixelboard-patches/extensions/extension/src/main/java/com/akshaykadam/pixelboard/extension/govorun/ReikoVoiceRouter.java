@@ -68,6 +68,7 @@ public final class ReikoVoiceRouter {
     private static volatile AudioFocusRequest activeFocusRequest;
     private static volatile boolean activeCommDeviceSet;
     private static volatile boolean keyboardHiddenDuringSession;
+    private static final AtomicBoolean IMPROVE_NEXT_COMMIT = new AtomicBoolean(false);
     private static final AudioManager.OnAudioFocusChangeListener AUDIO_FOCUS_LISTENER =
             new AudioManager.OnAudioFocusChangeListener() {
                 @Override
@@ -79,6 +80,7 @@ public final class ReikoVoiceRouter {
     private ReikoVoiceRouter() {}
 
     public static void onKeyboardHidden(final Context context) {
+        ReikoAiFloatingOverlay.hideAll();
         if (!LISTENING.get()) return;
         keyboardHiddenDuringSession = true;
         try {
@@ -127,6 +129,7 @@ public final class ReikoVoiceRouter {
             stopGovorunDictation((activeOneShotMode || activeInAppGigaAm) ? "Распознаю…" : "Остановлено", false);
             return;
         }
+        IMPROVE_NEXT_COMMIT.set(false);
         String activeEngine = GboardVoiceSelectorSettings.getActiveEngine(context);
         boolean isGigaAm = GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(activeEngine);
         boolean govInstalled = ReikoGovorunApiContract.isGovorunInstalled(context);
@@ -762,7 +765,11 @@ public final class ReikoVoiceRouter {
     private static void commitTextOrToast(final Context appCtx, final String text) {
         if (text == null || text.trim().isEmpty()) return;
         ReikoVoicePillOverlay.haptic(appCtx, ReikoVoicePillOverlay.HAPTIC_DONE);
-        final String trimmed = text.trim();
+        final boolean shouldImprove = IMPROVE_NEXT_COMMIT.getAndSet(false);
+        final String rawTrimmed = text.trim();
+        final String trimmed = shouldImprove
+                ? ReikoTextCorrector.correct(rawTrimmed, ReikoTextCorrector.MODE_FIX)
+                : rawTrimmed;
         final boolean backupOnHide = keyboardHiddenDuringSession;
         MAIN.post(new Runnable() {
             @Override
@@ -795,12 +802,18 @@ public final class ReikoVoiceRouter {
                                     new JSONObject().put("len", trimmed.length()));
                         } catch (Throwable ignored) {}
                         toast(appCtx, "Не успела в поле — сохранила в черновики голоса");
-                    } else if (backupOnHide) {
-                        ReikoVoiceDraftStore.addDraft(appCtx, trimmed);
-                        try {
-                            ReikoVoiceLogger.logEvent(appCtx, "DRAFT", "saved_after_kb_hidden",
-                                    new JSONObject().put("len", trimmed.length()));
-                        } catch (Throwable ignored) {}
+                    } else {
+                        if (shouldImprove && !trimmed.equals(rawTrimmed)) {
+                            ReikoAiFloatingOverlay.showUndoAfterVoiceImprove(
+                                    GboardTrackpadRuntime.getCurrentIme(), rawTrimmed, trimmed);
+                        }
+                        if (backupOnHide) {
+                            ReikoVoiceDraftStore.addDraft(appCtx, trimmed);
+                            try {
+                                ReikoVoiceLogger.logEvent(appCtx, "DRAFT", "saved_after_kb_hidden",
+                                        new JSONObject().put("len", trimmed.length()));
+                            } catch (Throwable ignored) {}
+                        }
                     }
                 } else {
                     ReikoVoiceDraftStore.addDraft(appCtx, trimmed);
@@ -1094,7 +1107,18 @@ public final class ReikoVoiceRouter {
         stopGovorunDictation(statusMsg, true);
     }
 
+    public static void stopGovorunDictationAndImprove() {
+        if (!LISTENING.get()) return;
+        IMPROVE_NEXT_COMMIT.set(true);
+        Context ctx = activeAppContext;
+        if (ctx != null) {
+            ReikoVoiceLogger.log(ctx, "TOGGLE", "stop_and_improve_requested");
+        }
+        stopGovorunDictation("Улучшаю…", false);
+    }
+
     public static void cancelActiveDictation() {
+        IMPROVE_NEXT_COMMIT.set(false);
         CANCELLED.set(true);
         boolean wasListening = LISTENING.getAndSet(false);
         Context ctx = activeAppContext;

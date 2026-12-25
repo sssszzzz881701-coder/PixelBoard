@@ -122,6 +122,10 @@ public final class GboardTrackpadRuntime {
         return CURRENT_IME.get();
     }
 
+    public static View getLiveMicView() {
+        return LIVE_MIC_VIEW.get();
+    }
+
     public static InputConnection getCurrentInputConnection() {
         InputMethodService ime = CURRENT_IME.get();
         return ime != null ? ime.getCurrentInputConnection() : null;
@@ -228,9 +232,34 @@ public final class GboardTrackpadRuntime {
         private boolean interceptingMic;
         private boolean micPassThroughLongPress;
         private boolean micLongPressFired;
+        private boolean micListeningAtDown;
+        private int micGestureMode; // 0 = tap, 1 = swipe-left cancel, 2 = swipe-up improve
+        private boolean micGestureArmed;
         private float micDownX;
         private float micDownY;
         private WeakReference<View> lastMicView = new WeakReference<View>(null);
+        private final Runnable selectionCheckRunnable = new Runnable() {
+            @Override
+            public void run() {
+                InputMethodService ime = serviceRef.get();
+                Window w = windowRef.get();
+                if (ime == null || w == null || ReikoVoiceRouter.isGovorunListening()) return;
+                try {
+                    InputConnection ic = ime.getCurrentInputConnection();
+                    CharSequence sel = ic != null ? ic.getSelectedText(0) : null;
+                    if (sel != null && sel.toString().trim().length() > 0) {
+                        View decor = w.peekDecorView();
+                        if (decor != null && isClipboardPanelVisible(decor, 0)) {
+                            ReikoAiFloatingOverlay.onSelectionCleared();
+                            return;
+                        }
+                        ReikoAiFloatingOverlay.showSelectionBadge(ime, sel.toString());
+                    } else {
+                        ReikoAiFloatingOverlay.onSelectionCleared();
+                    }
+                } catch (Throwable ignored) {}
+            }
+        };
         private final Runnable micLongPressRunnable = new Runnable() {
             @Override
             public void run() {
@@ -524,13 +553,45 @@ public final class GboardTrackpadRuntime {
                 ReikoUiTelemetry.onWindowTouchUp(ime, decor, event, action == MotionEvent.ACTION_CANCEL);
             }
 
+            // 0. Pass touches directly to floating И✨ / ↺ / menu overlays without interfering
+            if (!interceptingMic && decor != null && ReikoAiFloatingOverlay.isTouchInsideOverlay(decor, event)) {
+                return delegate.dispatchTouchEvent(event);
+            }
+
             // 1. Window-level Govorun 2 / GigaAM mic intercept (runs BEFORE native trackpad check & BEFORE Gboard SoftKeyboardView)
             if (interceptingMic) {
                 if (action == MotionEvent.ACTION_MOVE) {
-                    float moveDp = (float) Math.hypot(event.getX() - micDownX, event.getY() - micDownY)
-                            / Math.max(1f, density);
+                    float dxDp = (event.getX() - micDownX) / Math.max(1f, density);
+                    float dyDp = (event.getY() - micDownY) / Math.max(1f, density);
+                    float moveDp = (float) Math.hypot(dxDp, dyDp);
                     if (moveDp > 18f) {
                         micHandler.removeCallbacks(micLongPressRunnable);
+                    }
+                    if (micListeningAtDown && ReikoVoiceRouter.isGovorunListening()) {
+                        if (micGestureMode == 0) {
+                            if (dxDp < -18f && Math.abs(dxDp) >= Math.abs(dyDp)) {
+                                micGestureMode = 1;
+                            } else if (dyDp < -18f && Math.abs(dyDp) > Math.abs(dxDp)) {
+                                micGestureMode = 2;
+                            }
+                        }
+                        if (micGestureMode == 1) {
+                            float progress = Math.max(0f, Math.min(1f, (-dxDp - 18f) / 77f));
+                            boolean armed = dxDp <= -95f;
+                            if (armed && !micGestureArmed) {
+                                ReikoVoicePillOverlay.haptic(ime, ReikoVoicePillOverlay.HAPTIC_STOP);
+                            }
+                            micGestureArmed = armed;
+                            ReikoAiFloatingOverlay.updateSwipeLeftCancel(ime, micDownX, micDownY, progress, armed);
+                        } else if (micGestureMode == 2) {
+                            float progress = Math.max(0f, Math.min(1f, (-dyDp - 18f) / 34f));
+                            boolean armed = dyDp <= -52f;
+                            if (armed && !micGestureArmed) {
+                                ReikoVoicePillOverlay.haptic(ime, ReikoVoicePillOverlay.HAPTIC_STOP);
+                            }
+                            micGestureArmed = armed;
+                            ReikoAiFloatingOverlay.updateSwipeUpImprove(ime, micDownX, micDownY, progress, armed);
+                        }
                     }
                     return true;
                 }
@@ -539,7 +600,19 @@ public final class GboardTrackpadRuntime {
                     interceptingMic = false;
                     boolean wasLong = micLongPressFired;
                     micLongPressFired = false;
-                    if (!wasLong) {
+                    int gMode = micGestureMode;
+                    boolean gArmed = micGestureArmed;
+                    micGestureMode = 0;
+                    micGestureArmed = false;
+                    micListeningAtDown = false;
+                    ReikoAiFloatingOverlay.hideGestureOverlays();
+                    if (gMode == 1 && gArmed) {
+                        ReikoVoiceRouter.cancelActiveDictation();
+                        refreshGovorunBadge(lastMicView.get(), ime);
+                    } else if (gMode == 2 && gArmed) {
+                        ReikoVoiceRouter.stopGovorunDictationAndImprove();
+                        refreshGovorunBadge(lastMicView.get(), ime);
+                    } else if (gMode == 0 && !wasLong) {
                         float distDp = (float) Math.hypot(event.getX() - micDownX, event.getY() - micDownY)
                                 / Math.max(1f, density);
                         try {
@@ -556,6 +629,10 @@ public final class GboardTrackpadRuntime {
                     micHandler.removeCallbacks(micLongPressRunnable);
                     interceptingMic = false;
                     micLongPressFired = false;
+                    micGestureMode = 0;
+                    micGestureArmed = false;
+                    micListeningAtDown = false;
+                    ReikoAiFloatingOverlay.hideGestureOverlays();
                     return true;
                 }
                 return true;
@@ -607,6 +684,9 @@ public final class GboardTrackpadRuntime {
                 }
                 if (hitMic) {
                     micLongPressFired = false;
+                    micListeningAtDown = ReikoVoiceRouter.isGovorunListening();
+                    micGestureMode = 0;
+                    micGestureArmed = false;
                     micDownX = event.getX();
                     micDownY = event.getY();
                     micHandler.removeCallbacks(micLongPressRunnable);
@@ -697,6 +777,10 @@ public final class GboardTrackpadRuntime {
                     || event.getPointerCount() > 1) {
                 trackingSpace = false;
                 scalingActive = false;
+                if (action == MotionEvent.ACTION_UP && !ReikoVoiceRouter.isGovorunListening()) {
+                    micHandler.removeCallbacks(selectionCheckRunnable);
+                    micHandler.postDelayed(selectionCheckRunnable, 140L);
+                }
             }
             boolean __reikoRes = delegate.dispatchTouchEvent(event);
             ReikoUiTelemetry.recordTouchDispatchTime(ime, action, SystemClock.uptimeMillis() - __reikoDispatchStartMs);
@@ -715,7 +799,15 @@ public final class GboardTrackpadRuntime {
         @Override public boolean onMenuItemSelected(int f, MenuItem i) { return delegate.onMenuItemSelected(f, i); }
         @Override public void onWindowAttributesChanged(WindowManager.LayoutParams a) { delegate.onWindowAttributesChanged(a); }
         @Override public void onContentChanged() { delegate.onContentChanged(); }
-        @Override public void onWindowFocusChanged(boolean h) { delegate.onWindowFocusChanged(h); }
+        @Override public void onWindowFocusChanged(boolean h) {
+            delegate.onWindowFocusChanged(h);
+            if (h) {
+                micHandler.removeCallbacks(selectionCheckRunnable);
+                micHandler.postDelayed(selectionCheckRunnable, 180L);
+            } else {
+                ReikoAiFloatingOverlay.hideAll();
+            }
+        }
         @Override public void onAttachedToWindow() { delegate.onAttachedToWindow(); }
         @Override public void onDetachedFromWindow() { delegate.onDetachedFromWindow(); }
         @Override public void onPanelClosed(int f, Menu m) { delegate.onPanelClosed(f, m); }
