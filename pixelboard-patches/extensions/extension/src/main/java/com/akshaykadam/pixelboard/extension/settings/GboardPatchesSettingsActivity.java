@@ -3368,10 +3368,119 @@ public final class GboardPatchesSettingsActivity extends Activity
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         List<GboardPatchesSettingsContract.Row> draftDiagRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
+        boolean vadReady = com.akshaykadam.pixelboard.extension.govorun.ReikoGigaAmManager.isVadReady(context);
+        engineVoiceRows.add(new GboardPatchesSettingsContract.ActionRow(
+                "Silero VAD (~629 КБ): " + (vadReady ? "готов ✓" : "скачать"),
+                "Умная нарезка по реальным паузам (≥ 400 мс) + асинхронный FIFO-пайплайн GigaAM-v4.",
+                true,
+                () -> {
+                    if (com.akshaykadam.pixelboard.extension.govorun.ReikoGigaAmManager.isVadReady(context)) {
+                        Toast.makeText(context, "Silero VAD уже установлен и активен", Toast.LENGTH_SHORT).show();
+                    } else {
+                        Toast.makeText(context, "Скачиваю Silero VAD (~629 КБ)…", Toast.LENGTH_SHORT).show();
+                        com.akshaykadam.pixelboard.extension.govorun.ReikoGigaAmManager.downloadVadAsync(
+                                context,
+                                new com.akshaykadam.pixelboard.extension.govorun.ReikoGigaAmManager.DownloadListener() {
+                                    @Override public void onProgress(String f, int pct, long d, long t) {}
+                                    @Override public void onComplete(java.io.File dir) {
+                                        Toast.makeText(context, "Silero VAD готов ✓", Toast.LENGTH_SHORT).show();
+                                        renderCurrentScreenSafely();
+                                    }
+                                    @Override public void onError(String msg) {
+                                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show();
+                                        renderCurrentScreenSafely();
+                                    }
+                                });
+                    }
+                }));
+        String curDecode = GboardVoiceSelectorSettings.getGigaAmDecodingMethod(context);
+        engineVoiceRows.add(new GboardPatchesSettingsContract.ActionRow(
+                "Декодер GigaAM-v4: " + (GboardVoiceSelectorSettings.DECODE_MODIFIED_BEAM.equals(curDecode)
+                        ? "modified_beam_search (hotwords)" : "greedy_search (базовый)"),
+                "modified_beam_search (4 пути) + bpe.vocab усиливает приоритетные термины; при сбое сам откатится на greedy.",
+                true,
+                () -> showChoiceDialog(
+                        "Декодер GigaAM-v4",
+                        new String[] { "modified_beam_search + hotwords", "greedy_search (быстрый базовый)" },
+                        new String[] {
+                                GboardVoiceSelectorSettings.DECODE_MODIFIED_BEAM,
+                                GboardVoiceSelectorSettings.DECODE_GREEDY
+                        },
+                        GboardVoiceSelectorSettings.getGigaAmDecodingMethod(context),
+                        null,
+                        null,
+                        selected -> {
+                            GboardVoiceSelectorSettings.setGigaAmDecodingMethod(context, selected);
+                            renderCurrentScreenSafely();
+                        })));
+        engineVoiceRows.add(new GboardPatchesSettingsContract.ActionRow(
+                "Словарь приоритета (hotwords)",
+                "Термины по одному на строку (APK, StarForge, Рэйко, логи…) — усиливаются в modified_beam_search.",
+                true,
+                () -> showTextInputDialog(
+                        "Словарь приоритета (hotwords)",
+                        "Слова через точку с запятой (;) или перенос строки",
+                        GboardVoiceSelectorSettings.getGigaAmHotwords(context),
+                        newText -> {
+                            GboardVoiceSelectorSettings.setGigaAmHotwords(context, newText);
+                            renderCurrentScreenSafely();
+                        })));
+        boolean postFilterOn = GboardVoiceSelectorSettings.isPostFilterEnabled(context);
+        engineVoiceRows.add(new GboardPatchesSettingsContract.ToggleRow(
+                "Пост-фильтр (0 мс) и словарь замен",
+                "Автозамены (чё → что, Эпикей → APK, локи → логи) и отсеивание одиночных фантомов (Oh., Okay., Mm-hmm.).",
+                true,
+                postFilterOn,
+                value -> {
+                    GboardVoiceSelectorSettings.setPostFilterEnabled(context, value);
+                    renderCurrentScreenSafely();
+                }));
+        engineVoiceRows.add(new GboardPatchesSettingsContract.ActionRow(
+                "Личный словарь замен (0 мс)",
+                "Формат «откуда = куда» по строкам. Применяется мгновенно к каждой фразе.",
+                true,
+                () -> showTextInputDialog(
+                        "Личный словарь замен",
+                        "Формат: откуда = куда (через ; или перенос строки)",
+                        GboardVoiceSelectorSettings.getCustomDict(context),
+                        newText -> {
+                            GboardVoiceSelectorSettings.setCustomDict(context, newText);
+                            renderCurrentScreenSafely();
+                        })));
+        String curAudioSrc = GboardVoiceSelectorSettings.getGigaAmAudioSource(context);
+        engineVoiceRows.add(new GboardPatchesSettingsContract.ActionRow(
+                "Источник микрофона: " + (GboardVoiceSelectorSettings.AUDIO_SOURCE_MIC.equals(curAudioSrc)
+                        ? "MIC (сырой)" : "VOICE_RECOGNITION (стандарт)"),
+                "VOICE_RECOGNITION — ровная АЧХ по Android CDD; MIC — для A/B-теста на OnePlus 15.",
+                true,
+                () -> showChoiceDialog(
+                        "Источник микрофона GigaAM-v4",
+                        new String[] { "VOICE_RECOGNITION (рекомендуется)", "MIC (сырой микрофон)" },
+                        new String[] {
+                                GboardVoiceSelectorSettings.AUDIO_SOURCE_VOICE_REC,
+                                GboardVoiceSelectorSettings.AUDIO_SOURCE_MIC
+                        },
+                        GboardVoiceSelectorSettings.getGigaAmAudioSource(context),
+                        null,
+                        null,
+                        selected -> {
+                            GboardVoiceSelectorSettings.setGigaAmAudioSource(context, selected);
+                            renderCurrentScreenSafely();
+                        })));
+        boolean nsOn = GboardVoiceSelectorSettings.isNoiseSuppressorEnabled(context);
+        engineVoiceRows.add(new GboardPatchesSettingsContract.ToggleRow(
+                "Аппаратный NoiseSuppressor",
+                "Шумоподавление Android AudioEffect (отдельно от порога тишины).",
+                true,
+                nsOn,
+                value -> {
+                    GboardVoiceSelectorSettings.setNoiseSuppressorEnabled(context, value);
+                    renderCurrentScreenSafely();
+                }));
         boolean vadNsOn = GboardVoiceSelectorSettings.isVadNsEnabled(context);
         engineVoiceRows.add(new GboardPatchesSettingsContract.ToggleRow(
-                "NoiseSuppressor и жёсткий Noise Gate (VAD)",
-                "Подавляет шум и отсекает пустые «Ohh.» / стуки при распознавании GigaAM-v4.",
+                "Жёсткий Noise Gate (отсечение тишины)",
+                "Отсекает тихие стуки и пустые фантомы до декодирования GigaAM-v4.",
                 true,
                 vadNsOn,
                 value -> {
@@ -3912,10 +4021,10 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> aboutRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Версия сборки: (261223-0925-27) Рэйко",
+                "Версия сборки: (261223-0925-29) Рэйко",
                 "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
                 true,
-                () -> Toast.makeText(context, "Рэйко 261223-0925-27 • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+                () -> Toast.makeText(context, "Рэйко 261223-0925-29 • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
 
         // 0925-20: Clean thematic grouping + live 3-variant menu switcher (Табы / Хаб 2×2 / Аккордеон)
         String curLayout = GboardVoiceSelectorSettings.getSettingsLayout(context);

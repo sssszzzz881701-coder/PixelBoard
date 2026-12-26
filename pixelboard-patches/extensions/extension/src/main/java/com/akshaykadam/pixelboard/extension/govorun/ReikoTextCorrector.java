@@ -1,18 +1,38 @@
 package com.akshaykadam.pixelboard.extension.govorun;
 
+import android.content.Context;
+
+import com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings;
+
+import java.util.LinkedHashMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Fast local (0 ms) rule-based Russian/English text corrector for Reiko (0925-23).
- * Serves as the instant offline engine in the И✨ slot (ready to be swapped/augmented by local LLM).
+ * Fast local (0 ms) rule-based Russian/English text corrector & post-filter for Reiko (0925-29).
+ * - Instant phantom filter (drops standalone "Oh.", "Okay.", "Mm-hmm.", "Yeah.", etc.)
+ * - Personal replacement dictionary ("чё = что", "Эпикей = APK", "локи = логи", ...)
+ * - Serves as the instant offline engine in the И✦ slot.
  */
 public final class ReikoTextCorrector {
     public static final int MODE_FIX = 0;    // Исправить ошибки
     public static final int MODE_STYLE = 1;  // Текущий стиль диктовки
     public static final int MODE_SMOOTH = 2; // Связно
     public static final int MODE_LIGHT = 3;  // Лёгкая правка
+
+    public static final String DEFAULT_CUSTOM_DICT =
+            "чё = что\n"
+            + "Эпикей = APK\n"
+            + "я ПК = APK\n"
+            + "АПК = APK\n"
+            + "локи = логи\n"
+            + "стар фордж = StarForge\n"
+            + "старфордж = StarForge\n"
+            + "рейко = Рэйко\n"
+            + "фичер реквест = фичер-реквест\n"
+            + "гига ам = GigaAM";
 
     private static final Locale RU = new Locale("ru", "RU");
 
@@ -30,6 +50,12 @@ public final class ReikoTextCorrector {
     private static final Pattern SENTENCE_START = Pattern.compile("([.!?]\\s+)([\\p{L}])");
     private static final Pattern CLAUSE_CONJ = Pattern.compile(
             "(?iu)([^,.;:!?\\n])\\s+(но|однако|потому\\s+что|чтобы|который|которая|которое|которые)\\b");
+    private static final Pattern PHANTOM_ONLY = Pattern.compile(
+            "(?iu)^[\\s.,!?;:\"'\\-—]*(oh+|ooh+|okay|ok|mm[\\s-]*hmm+|mmm+|uh+|um+|yeah|yup|yep|hm+|hmm+|ага|угу|эм+|ээ+|хм+)[\\s.,!?;:\"'\\-—]*$");
+
+    // Simple cache for compiled custom dictionary patterns
+    private static volatile String cachedDictRaw = null;
+    private static volatile LinkedHashMap<Pattern, String> cachedDictMap = null;
 
     private ReikoTextCorrector() {}
 
@@ -59,6 +85,71 @@ public final class ReikoTextCorrector {
             default:
                 return "✨ Исправить";
         }
+    }
+
+    /**
+     * Returns true if text is strictly an isolated phantom hallucination (e.g. "Oh.", "Okay.", "Mm-hmm.", "Yeah.").
+     */
+    public static boolean isPhantomArtifact(String text) {
+        if (text == null) return true;
+        String t = text.trim();
+        if (t.isEmpty()) return true;
+        return PHANTOM_ONLY.matcher(t).matches();
+    }
+
+    /**
+     * Instant (0 ms) post-filter applied to every recognized chunk/final text:
+     * 1. Drops standalone phantom hallucinations.
+     * 2. Applies user's personal replacement dictionary (if enabled).
+     * 3. Normalizes whitespace.
+     */
+    public static String applyPostFilter(Context ctx, String input) {
+        if (input == null) return "";
+        String s = input.trim();
+        if (s.isEmpty() || isPhantomArtifact(s)) return "";
+        if (ctx != null && !GboardVoiceSelectorSettings.isPostFilterEnabled(ctx)) {
+            return s;
+        }
+        String dictRaw = ctx != null ? GboardVoiceSelectorSettings.getCustomDict(ctx) : DEFAULT_CUSTOM_DICT;
+        LinkedHashMap<Pattern, String> map = getOrCompileDict(dictRaw);
+        if (map != null && !map.isEmpty()) {
+            for (Map.Entry<Pattern, String> e : map.entrySet()) {
+                s = e.getKey().matcher(s).replaceAll(Matcher.quoteReplacement(e.getValue()));
+            }
+        }
+        s = MULTI_SPACE.matcher(s).replaceAll(" ").trim();
+        if (isPhantomArtifact(s)) return "";
+        return s;
+    }
+
+    private static LinkedHashMap<Pattern, String> getOrCompileDict(String raw) {
+        String key = raw == null ? "" : raw;
+        LinkedHashMap<Pattern, String> cur = cachedDictMap;
+        if (cur != null && key.equals(cachedDictRaw)) {
+            return cur;
+        }
+        LinkedHashMap<Pattern, String> built = new LinkedHashMap<Pattern, String>();
+        String[] lines = key.replace("\r", "\n").replace(";", "\n").split("\n");
+        for (String line : lines) {
+            String t = line.trim();
+            if (t.isEmpty() || t.startsWith("#")) continue;
+            int eq = t.indexOf('=');
+            if (eq <= 0) eq = t.indexOf("->");
+            if (eq <= 0) eq = t.indexOf('\u2192'); // →
+            if (eq <= 0) continue;
+            int sepLen = (t.charAt(eq) == '-' && eq + 1 < t.length() && t.charAt(eq + 1) == '>') ? 2 : 1;
+            String from = t.substring(0, eq).trim();
+            String to = t.substring(eq + sepLen).trim();
+            if (from.isEmpty()) continue;
+            try {
+                // Unicode-safe word-boundary match (works for Cyrillic & Latin & multi-word keys)
+                Pattern p = Pattern.compile("(?iu)(?<![\\p{L}\\p{N}])" + Pattern.quote(from) + "(?![\\p{L}\\p{N}])");
+                built.put(p, to);
+            } catch (Throwable ignored) {}
+        }
+        cachedDictRaw = key;
+        cachedDictMap = built;
+        return built;
     }
 
     public static String correct(String input, int mode) {

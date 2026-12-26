@@ -35,6 +35,17 @@ public final class GboardVoiceSelectorSettings {
     public static final String PREF_AUDIO_FOCUS_MODE = "pref_reiko_audio_focus_mode";
     public static final String PREF_BEEP_ENABLED = "pref_reiko_beep_enabled";
     public static final String PREF_GIGAAM_THREADS = "pref_reiko_gigaam_threads";
+    public static final String PREF_GIGAAM_DECODE_METHOD = "reiko_gigaam_decode_method";
+    public static final String DECODE_MODIFIED_BEAM = "modified_beam_search";
+    public static final String DECODE_GREEDY = "greedy_search";
+    public static final String PREF_GIGAAM_HOTWORDS = "reiko_gigaam_hotwords";
+    public static final String DEFAULT_HOTWORDS = "APK\nStarForge\nРэйко\nлоги\nфичер-реквест\nGigaAM\nOnePlus\nPixelBoard\nGboard";
+    public static final String PREF_GIGAAM_AUDIO_SOURCE = "reiko_gigaam_audio_source";
+    public static final String AUDIO_SOURCE_VOICE_REC = "voice_recognition";
+    public static final String AUDIO_SOURCE_MIC = "mic";
+    public static final String PREF_GIGAAM_NS_ENABLED = "reiko_gigaam_ns_enabled";
+    public static final String PREF_POST_FILTER_ENABLED = "reiko_post_filter_enabled";
+    public static final String PREF_CUSTOM_DICT = "reiko_custom_dict";
     public static final String PREF_CLOUD_SOFTNESS = "pref_reiko_cloud_softness";
     public static final String PREF_CLOUD_VIOLET = "pref_reiko_cloud_violet";
     public static final String PREF_CLOUD_OPACITY = "pref_reiko_cloud_opacity";
@@ -411,6 +422,86 @@ public final class GboardVoiceSelectorSettings {
         int safe = (threads == 6) ? 6 : 4;
         SharedPreferences p = prefs(context);
         if (p != null) p.edit().putInt(PREF_GIGAAM_THREADS, safe).commit();
+    }
+
+    // --- 0925-29: GigaAM-v4 P0 upgrade settings ---
+
+    public static String getGigaAmDecodingMethod(Context context) {
+        if (context == null) return DECODE_MODIFIED_BEAM;
+        SharedPreferences p = prefs(context);
+        String v = p == null ? DECODE_MODIFIED_BEAM : p.getString(PREF_GIGAAM_DECODE_METHOD, DECODE_MODIFIED_BEAM);
+        return DECODE_GREEDY.equals(v) ? DECODE_GREEDY : DECODE_MODIFIED_BEAM;
+    }
+
+    public static void setGigaAmDecodingMethod(Context context, String method) {
+        if (context == null) return;
+        String safe = DECODE_GREEDY.equals(method) ? DECODE_GREEDY : DECODE_MODIFIED_BEAM;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putString(PREF_GIGAAM_DECODE_METHOD, safe).commit();
+    }
+
+    public static String getGigaAmHotwords(Context context) {
+        if (context == null) return DEFAULT_HOTWORDS;
+        SharedPreferences p = prefs(context);
+        if (p == null) return DEFAULT_HOTWORDS;
+        return p.getString(PREF_GIGAAM_HOTWORDS, DEFAULT_HOTWORDS);
+    }
+
+    public static void setGigaAmHotwords(Context context, String hotwords) {
+        if (context == null) return;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putString(PREF_GIGAAM_HOTWORDS, hotwords == null ? "" : hotwords).commit();
+    }
+
+    public static String getGigaAmAudioSource(Context context) {
+        if (context == null) return AUDIO_SOURCE_VOICE_REC;
+        SharedPreferences p = prefs(context);
+        String v = p == null ? AUDIO_SOURCE_VOICE_REC : p.getString(PREF_GIGAAM_AUDIO_SOURCE, AUDIO_SOURCE_VOICE_REC);
+        return AUDIO_SOURCE_MIC.equals(v) ? AUDIO_SOURCE_MIC : AUDIO_SOURCE_VOICE_REC;
+    }
+
+    public static void setGigaAmAudioSource(Context context, String src) {
+        if (context == null) return;
+        String safe = AUDIO_SOURCE_MIC.equals(src) ? AUDIO_SOURCE_MIC : AUDIO_SOURCE_VOICE_REC;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putString(PREF_GIGAAM_AUDIO_SOURCE, safe).commit();
+    }
+
+    public static boolean isNoiseSuppressorEnabled(Context context) {
+        if (context == null) return true;
+        SharedPreferences p = prefs(context);
+        return p == null || p.getBoolean(PREF_GIGAAM_NS_ENABLED, true);
+    }
+
+    public static void setNoiseSuppressorEnabled(Context context, boolean enabled) {
+        if (context == null) return;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putBoolean(PREF_GIGAAM_NS_ENABLED, enabled).commit();
+    }
+
+    public static boolean isPostFilterEnabled(Context context) {
+        if (context == null) return true;
+        SharedPreferences p = prefs(context);
+        return p == null || p.getBoolean(PREF_POST_FILTER_ENABLED, true);
+    }
+
+    public static void setPostFilterEnabled(Context context, boolean enabled) {
+        if (context == null) return;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putBoolean(PREF_POST_FILTER_ENABLED, enabled).commit();
+    }
+
+    public static String getCustomDict(Context context) {
+        if (context == null) return com.akshaykadam.pixelboard.extension.govorun.ReikoTextCorrector.DEFAULT_CUSTOM_DICT;
+        SharedPreferences p = prefs(context);
+        if (p == null) return com.akshaykadam.pixelboard.extension.govorun.ReikoTextCorrector.DEFAULT_CUSTOM_DICT;
+        return p.getString(PREF_CUSTOM_DICT, com.akshaykadam.pixelboard.extension.govorun.ReikoTextCorrector.DEFAULT_CUSTOM_DICT);
+    }
+
+    public static void setCustomDict(Context context, String dict) {
+        if (context == null) return;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putString(PREF_CUSTOM_DICT, dict == null ? "" : dict).commit();
     }
 
     public static int getCloudSoftness(Context context) {
