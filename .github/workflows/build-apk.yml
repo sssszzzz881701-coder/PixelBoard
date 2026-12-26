@@ -91,6 +91,11 @@ jobs:
           else
             echo "::warning::sherpa-onnx AAR could not be downloaded; GigaAM-v4 runtime will be unavailable."
           fi
+      - name: Clean orphan 0925-30 files from overlay branch
+        run: |
+          rm -f \
+            pixelboard-patches/extensions/extension/src/main/java/com/akshaykadam/pixelboard/extension/govorun/ReikoSpeechDenoiser.java \
+            pixelboard-patches/extensions/extension/src/main/java/com/akshaykadam/pixelboard/extension/govorun/ReikoLocalLlmEngine.java
       - name: Optimize GboardAiWritingToolsRuntime.describe (avoid 222ms Class.getSimpleName UI stall)
         run: |
           python3 - << 'PYEOF'
