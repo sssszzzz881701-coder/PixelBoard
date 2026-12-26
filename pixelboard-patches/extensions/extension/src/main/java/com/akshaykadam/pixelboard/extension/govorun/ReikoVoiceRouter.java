@@ -70,12 +70,8 @@ public final class ReikoVoiceRouter {
     private static volatile boolean activeCommDeviceSet;
     private static volatile boolean keyboardHiddenDuringSession;
     private static final AtomicBoolean IMPROVE_NEXT_COMMIT = new AtomicBoolean(false);
-    // 0925-30: Smooth typewriter state with atomic instant flush on user touch
-    private static final Object TYPEWRITER_LOCK = new Object();
-    private static int typewriterGen = 0;
-    private static String[] typewriterTokens = null;
-    private static int typewriterNextIdx = 0;
-    private static Runnable typewriterOnDone = null;
+    private static final AtomicBoolean DOWNLOADING_MODEL = new AtomicBoolean(false);
+    private static volatile long lastPermRequestUptimeMs = 0L;
     private static final AudioManager.OnAudioFocusChangeListener AUDIO_FOCUS_LISTENER =
             new AudioManager.OnAudioFocusChangeListener() {
                 @Override
@@ -87,7 +83,6 @@ public final class ReikoVoiceRouter {
     private ReikoVoiceRouter() {}
 
     public static void onKeyboardHidden(final Context context) {
-        flushTypewriterImmediately();
         GboardTrackpadRuntime.stopSelectionWatcher();
         ReikoAiFloatingOverlay.hideAll();
         if (!LISTENING.get()) return;
@@ -123,7 +118,6 @@ public final class ReikoVoiceRouter {
 
     public static void toggleGovorunDictation(final Context context) {
         if (context == null) return;
-        flushTypewriterImmediately();
         long now = SystemClock.uptimeMillis();
         if (now - lastToggleUptimeMs < 350L) {
             try {
@@ -156,9 +150,8 @@ public final class ReikoVoiceRouter {
         } catch (Throwable ignored) {}
         if (isGigaAm) {
             if (!recAudioOk) {
-                ReikoVoiceLogger.incErr();
-                ReikoVoiceLogger.log(context, "ERR", "no_record_audio_permission");
-                toast(context, "Нет разрешения на микрофон (RECORD_AUDIO)");
+                ReikoVoiceLogger.log(context, "PERM", "auto_request_record_audio");
+                requestRecordAudioPermissionFromMic(context);
                 return;
             }
             startInAppGigaAmDictation(context);
@@ -431,12 +424,14 @@ public final class ReikoVoiceRouter {
         final byte[] pcmBytes;
         final boolean isPoison;
         final String reason;
+        final long enqueuedAtMs;
 
         AudioSegment(float[] floatSamples, byte[] pcmBytes, boolean isPoison, String reason) {
             this.floatSamples = floatSamples;
             this.pcmBytes = pcmBytes;
             this.isPoison = isPoison;
             this.reason = reason;
+            this.enqueuedAtMs = SystemClock.uptimeMillis();
         }
     }
 
@@ -459,7 +454,8 @@ public final class ReikoVoiceRouter {
         final Context appCtx = context.getApplicationContext();
         activeAppContext = appCtx;
         if (!ReikoGigaAmManager.isModelReady(appCtx)) {
-            toast(appCtx, "GigaAM-v4 не скачана — нажми загрузку в настройках Рэйко");
+            ReikoVoiceLogger.log(appCtx, "GIGAAM", "auto_download_on_mic_tap");
+            triggerGigaAmDownload(appCtx, null);
             return;
         }
         if (!ReikoGigaAmEngine.isRuntimeAvailable()) {
@@ -506,11 +502,8 @@ public final class ReikoVoiceRouter {
                 try {
                     // Prewarm GigaAM in parallel while recording so model_loaded never blocks after Stop!
                     ReikoGigaAmEngine.prewarmAsync(appCtx);
-                    // Trigger background Silero VAD (~629 KB) & GTCRN (~523 KB) downloads if enabled & missing
+                    // Trigger background Silero VAD (~629 KB) download if not yet cached
                     ReikoGigaAmManager.ensureVadDownloadedAsync(appCtx);
-                    if (GboardVoiceSelectorSettings.DENOISER_GTCRN.equals(GboardVoiceSelectorSettings.getDenoiserMode(appCtx))) {
-                        ReikoSpeechDenoiser.ensureGtcrnDownloadedAsync(appCtx);
-                    }
                     acquireAudioRoutingAndFocus(appCtx);
 
                     int minBuf = AudioRecord.getMinBufferSize(
@@ -565,6 +558,7 @@ public final class ReikoVoiceRouter {
                                 if (seg.isPoison) break;
                                 if (CANCELLED.get() || sessionCancelled.get() || !sessionId.equals(activeSessionId)) continue;
                                 long tDec0 = SystemClock.uptimeMillis();
+                                long queueWaitMs = Math.max(0L, tDec0 - seg.enqueuedAtMs);
                                 try {
                                     byte[] svSlice;
                                     if (seg.floatSamples != null) {
@@ -575,31 +569,25 @@ public final class ReikoVoiceRouter {
                                                 ? java.util.Arrays.copyOfRange(seg.pcmBytes, svOff, seg.pcmBytes.length)
                                                 : seg.pcmBytes;
                                     }
+                                    long tSv0 = SystemClock.uptimeMillis();
                                     ReikoSpeakerVerifier.VerifyResult svRes =
                                             ReikoSpeakerVerifier.verifyPcm16(appCtx, svSlice, svSlice.length);
+                                    long svMs = SystemClock.uptimeMillis() - tSv0;
+                                    long engineMs = 0L;
+                                    long postMs = 0L;
                                     String cutText = "";
                                     if (svRes.passed) {
-                                        String denoiserMode = GboardVoiceSelectorSettings.getDenoiserMode(appCtx);
-                                        boolean useDenoiser = !GboardVoiceSelectorSettings.DENOISER_OFF.equals(denoiserMode);
+                                        long tEng0 = SystemClock.uptimeMillis();
                                         if (seg.floatSamples != null) {
-                                            float[] audioIn = useDenoiser
-                                                    ? ReikoSpeechDenoiser.enhanceFloat16k(appCtx, seg.floatSamples)
-                                                    : seg.floatSamples;
-                                            cutText = ReikoGigaAmEngine.decodeFloat16k(appCtx, audioIn, true);
-                                        } else if (useDenoiser) {
-                                            int nSamp = seg.pcmBytes.length / 2;
-                                            float[] fIn = new float[nSamp];
-                                            for (int k = 0; k < nSamp; k++) {
-                                                short sv = (short) ((seg.pcmBytes[k * 2] & 0xff) | (seg.pcmBytes[k * 2 + 1] << 8));
-                                                fIn[k] = sv / 32768.0f;
-                                            }
-                                            float[] audioIn = ReikoSpeechDenoiser.enhanceFloat16k(appCtx, fIn);
-                                            cutText = ReikoGigaAmEngine.decodeFloat16k(appCtx, audioIn, true);
+                                            cutText = ReikoGigaAmEngine.decodeFloat16k(appCtx, seg.floatSamples, true);
                                         } else {
                                             cutText = ReikoGigaAmEngine.decodePcm16(appCtx, seg.pcmBytes, seg.pcmBytes.length);
                                         }
+                                        engineMs = SystemClock.uptimeMillis() - tEng0;
+                                        long tPost0 = SystemClock.uptimeMillis();
                                         cutText = filterInterjectionOnly(cutText);
                                         cutText = ReikoTextCorrector.applyPostFilter(appCtx, cutText);
+                                        postMs = SystemClock.uptimeMillis() - tPost0;
                                         if (!cutText.isEmpty()) {
                                             synchronized (committedChunks) {
                                                 appendWithSpace(committedChunks, cutText);
@@ -615,6 +603,10 @@ public final class ReikoVoiceRouter {
                                                 new JSONObject()
                                                         .put("reason", seg.reason)
                                                         .put("dec_ms", decMs)
+                                                        .put("queue_wait_ms", queueWaitMs)
+                                                        .put("sv_ms", svMs)
+                                                        .put("engine_ms", engineMs)
+                                                        .put("post_ms", postMs)
                                                         .put("len", cutText == null ? 0 : cutText.length()));
                                     } catch (Throwable ignored) {}
 
@@ -715,7 +707,7 @@ public final class ReikoVoiceRouter {
                                 }
                                 long chunkDurMs = nowMs - chunkStartMs;
                                 long silenceDurMs = silenceStartMs > 0L ? (nowMs - silenceStartMs) : 0L;
-                                boolean shouldCut = (chunkDurMs >= 4000L && silenceDurMs >= 400L) || (chunkDurMs >= 22000L);
+                                boolean shouldCut = (chunkDurMs >= 4000L && silenceDurMs >= 400L) || (chunkDurMs >= 10000L);
                                 if (shouldCut && activePcm.size() >= 19200) {
                                     final byte[] cutBytes = activePcm.toByteArray();
                                     activePcm.reset();
@@ -934,146 +926,19 @@ public final class ReikoVoiceRouter {
         });
     }
 
-    /**
-     * Immediately flushes any in-progress typewriter animation into the active InputConnection
-     * so touching the keyboard never drops or reorders a single character.
-     */
-    public static void flushTypewriterImmediately() {
-        final String remaining;
-        final Runnable doneCb;
-        synchronized (TYPEWRITER_LOCK) {
-            if (typewriterTokens == null || typewriterNextIdx >= typewriterTokens.length) {
-                return;
-            }
-            typewriterGen++;
-            StringBuilder sb = new StringBuilder();
-            for (int i = typewriterNextIdx; i < typewriterTokens.length; i++) {
-                sb.append(typewriterTokens[i]);
-            }
-            remaining = sb.toString();
-            doneCb = typewriterOnDone;
-            typewriterTokens = null;
-            typewriterNextIdx = 0;
-            typewriterOnDone = null;
-        }
-        if (remaining.isEmpty()) return;
-        Runnable doFlush = new Runnable() {
-            @Override
-            public void run() {
-                InputConnection ic = GboardTrackpadRuntime.getCurrentInputConnection();
-                if (ic != null) {
-                    try { ic.commitText(remaining, 1); } catch (Throwable ignored) {}
-                }
-                if (doneCb != null) {
-                    try { doneCb.run(); } catch (Throwable ignored) {}
-                }
-            }
-        };
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            doFlush.run();
-        } else {
-            MAIN.post(doFlush);
-        }
-    }
-
-    private static String[] splitTypewriterTokens(String fullText) {
-        java.util.ArrayList<String> list = new java.util.ArrayList<String>();
-        int len = fullText.length();
-        int i = 0;
-        while (i < len) {
-            int start = i;
-            while (i < len && !Character.isWhitespace(fullText.charAt(i))) i++;
-            while (i < len && Character.isWhitespace(fullText.charAt(i))) i++;
-            list.add(fullText.substring(start, i));
-        }
-        return list.toArray(new String[0]);
-    }
-
-    private static void commitWithTypewriter(final InputConnection ic, final String fullText, final Runnable onDone) {
-        flushTypewriterImmediately();
-        final String[] tokens = splitTypewriterTokens(fullText);
-        if (tokens.length <= 2) {
-            try { ic.commitText(fullText, 1); } catch (Throwable ignored) {}
-            if (onDone != null) onDone.run();
-            return;
-        }
-        final int myGen;
-        synchronized (TYPEWRITER_LOCK) {
-            myGen = ++typewriterGen;
-            typewriterTokens = tokens;
-            typewriterNextIdx = 0;
-            typewriterOnDone = onDone;
-        }
-        // Total duration ~240..360 ms regardless of sentence length
-        final long stepMs = Math.max(18L, Math.min(52L, 320L / tokens.length));
-        final Runnable tick = new Runnable() {
-            @Override
-            public void run() {
-                String tok;
-                boolean isLast;
-                Runnable doneCb = null;
-                synchronized (TYPEWRITER_LOCK) {
-                    if (myGen != typewriterGen || typewriterTokens == null || typewriterNextIdx >= typewriterTokens.length) {
-                        return;
-                    }
-                    tok = typewriterTokens[typewriterNextIdx++];
-                    isLast = (typewriterNextIdx >= typewriterTokens.length);
-                    if (isLast) {
-                        doneCb = typewriterOnDone;
-                        typewriterTokens = null;
-                        typewriterNextIdx = 0;
-                        typewriterOnDone = null;
-                    }
-                }
-                InputConnection liveIc = GboardTrackpadRuntime.getCurrentInputConnection();
-                if (liveIc == null) liveIc = ic;
-                if (liveIc != null) {
-                    try { liveIc.commitText(tok, 1); } catch (Throwable ignored) {}
-                }
-                if (!isLast) {
-                    MAIN.postDelayed(this, stepMs);
-                } else if (doneCb != null) {
-                    try { doneCb.run(); } catch (Throwable ignored) {}
-                }
-            }
-        };
-        tick.run();
-    }
-
     private static void commitTextOrToast(final Context appCtx, final String text) {
         if (text == null || text.trim().isEmpty()) return;
         ReikoVoicePillOverlay.haptic(appCtx, ReikoVoicePillOverlay.HAPTIC_DONE);
         final boolean shouldImprove = IMPROVE_NEXT_COMMIT.getAndSet(false);
         final int swipeMode = ReikoAiFloatingOverlay.getSwipeUpDefaultMode(appCtx);
         final String rawTrimmed = text.trim();
-        final boolean backupOnHide = keyboardHiddenDuringSession;
-
-        if (shouldImprove && ReikoLocalLlmEngine.isReadyForInference(appCtx)) {
-            ReikoLocalLlmEngine.rewriteAsync(appCtx, rawTrimmed, swipeMode, new ReikoLocalLlmEngine.RewriteCallback() {
-                @Override
-                public void onResult(String rewritten, boolean usedLlm, long elapsedMs) {
-                    deliverFinalCommit(appCtx, rawTrimmed, rewritten, true, swipeMode, backupOnHide);
-                }
-            });
-            return;
-        }
         final String trimmed = shouldImprove
                 ? ReikoTextCorrector.correct(rawTrimmed, swipeMode)
                 : rawTrimmed;
-        deliverFinalCommit(appCtx, rawTrimmed, trimmed, shouldImprove, swipeMode, backupOnHide);
-    }
-
-    private static void deliverFinalCommit(
-            final Context appCtx,
-            final String rawTrimmed,
-            final String trimmed,
-            final boolean shouldImprove,
-            final int swipeMode,
-            final boolean backupOnHide) {
+        final boolean backupOnHide = keyboardHiddenDuringSession;
         MAIN.post(new Runnable() {
             @Override
             public void run() {
-                flushTypewriterImmediately();
                 InputConnection ic = GboardTrackpadRuntime.getCurrentInputConnection();
                 if (ic != null) {
                     if (INLINE_COMPOSING.getAndSet(false)) {
@@ -1089,29 +954,6 @@ public final class ReikoVoiceRouter {
                             }
                         }
                     } catch (Throwable ignored) {}
-                    final Runnable postCommit = new Runnable() {
-                        @Override
-                        public void run() {
-                            if (shouldImprove) {
-                                ReikoAiFloatingOverlay.showUndoAfterVoiceImprove(
-                                        GboardTrackpadRuntime.getCurrentIme(), rawTrimmed, trimmed, swipeMode);
-                            }
-                            if (backupOnHide) {
-                                ReikoVoiceDraftStore.addDraft(appCtx, trimmed);
-                                try {
-                                    ReikoVoiceLogger.logEvent(appCtx, "DRAFT", "saved_after_kb_hidden",
-                                            new JSONObject().put("len", trimmed.length()));
-                                } catch (Throwable ignored) {}
-                            }
-                        }
-                    };
-                    boolean useTypewriter = !backupOnHide
-                            && GboardVoiceSelectorSettings.isTypewriterEnabled(appCtx)
-                            && trimmed.length() > 8;
-                    if (useTypewriter) {
-                        commitWithTypewriter(ic, prefix + trimmed, postCommit);
-                        return;
-                    }
                     boolean committed = false;
                     try {
                         committed = ic.commitText(prefix + trimmed, 1);
@@ -1126,7 +968,17 @@ public final class ReikoVoiceRouter {
                         } catch (Throwable ignored) {}
                         toast(appCtx, "Не успела в поле — сохранила в черновики голоса");
                     } else {
-                        postCommit.run();
+                        if (shouldImprove) {
+                            ReikoAiFloatingOverlay.showUndoAfterVoiceImprove(
+                                    GboardTrackpadRuntime.getCurrentIme(), rawTrimmed, trimmed, swipeMode);
+                        }
+                        if (backupOnHide) {
+                            ReikoVoiceDraftStore.addDraft(appCtx, trimmed);
+                            try {
+                                ReikoVoiceLogger.logEvent(appCtx, "DRAFT", "saved_after_kb_hidden",
+                                        new JSONObject().put("len", trimmed.length()));
+                            } catch (Throwable ignored) {}
+                        }
                     }
                 } else {
                     ReikoVoiceDraftStore.addDraft(appCtx, trimmed);
@@ -1579,6 +1431,38 @@ public final class ReikoVoiceRouter {
         }
     }
 
+    private static void requestRecordAudioPermissionFromMic(final Context context) {
+        if (context == null) return;
+        long now = SystemClock.uptimeMillis();
+        if (now - lastPermRequestUptimeMs < 2000L) return;
+        lastPermRequestUptimeMs = now;
+        try {
+            Intent intent = new Intent(context, com.akshaykadam.pixelboard.extension.settings.GboardPatchesSettingsActivity.class);
+            intent.putExtra(com.akshaykadam.pixelboard.extension.settings.GboardPatchesSettingsActivity.EXTRA_REQUEST_AUDIO_PERMISSION, true);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
+            context.startActivity(intent);
+        } catch (Throwable t) {
+            ReikoVoiceLogger.incErr();
+            ReikoVoiceLogger.log(context, "ERR", "auto_perm_launch_fail: " + t.getClass().getSimpleName());
+            toast(context, "Разреши микрофон в настройках приложения Рэйко");
+        }
+    }
+
+    public static void onAudioPermissionResult(final Context context, final boolean granted) {
+        if (context == null) return;
+        final Context appCtx = context.getApplicationContext();
+        ReikoVoiceLogger.log(appCtx, "PERM", "record_audio_result=" + granted);
+        if (!granted) {
+            toast(appCtx, "Без доступа к микрофону голосовой ввод не сможет работать");
+            return;
+        }
+        if (!ReikoGigaAmManager.isModelReady(appCtx)) {
+            triggerGigaAmDownload(appCtx, null);
+        } else {
+            toast(appCtx, "Микрофон разрешён ✓ Нажми ещё раз для диктовки");
+        }
+    }
+
     public static void triggerGigaAmDownload(final Context context, final Runnable onRefresh) {
         if (context == null) return;
         final Context appCtx = context.getApplicationContext();
@@ -1588,23 +1472,40 @@ public final class ReikoVoiceRouter {
             if (onRefresh != null) MAIN.post(onRefresh);
             return;
         }
+        if (!DOWNLOADING_MODEL.compareAndSet(false, true)) {
+            ReikoVoicePillOverlay.showDownloadStatus(appCtx, "Загрузка GigaAM-v4 уже идёт…");
+            toast(appCtx, "Загрузка GigaAM-v4 уже идёт…");
+            return;
+        }
+        ReikoVoicePillOverlay.showDownloadStatus(appCtx, "Скачиваю GigaAM-v4 (~248 МБ)…");
         toast(appCtx, "Начинаю загрузку GigaAM-v4 (~248 МБ)…");
         ReikoGigaAmManager.downloadModelAsync(appCtx, new ReikoGigaAmManager.DownloadListener() {
-            private int lastShownPct = -1;
+            private int lastCloudPct = -1;
+            private int lastToastPct = -1;
             @Override
             public void onProgress(String fileName, int percent, long bytesDone, long bytesTotal) {
-                if (percent >= 0 && (percent == 100 || percent - lastShownPct >= 25)) {
-                    lastShownPct = percent;
+                if (percent >= 0 && (percent == 100 || percent - lastCloudPct >= 2)) {
+                    lastCloudPct = percent;
+                    ReikoVoicePillOverlay.showDownloadStatus(appCtx, "Скачиваю GigaAM-v4: " + percent + "%");
+                }
+                if (percent >= 0 && (percent == 100 || percent - lastToastPct >= 25)) {
+                    lastToastPct = percent;
                     toast(appCtx, "GigaAM-v4: " + fileName + " — " + percent + "%");
                 }
             }
             @Override
             public void onComplete(File modelDir) {
+                DOWNLOADING_MODEL.set(false);
+                ReikoVoicePillOverlay.showDownloadStatus(appCtx, "GigaAM-v4 готова офлайн ✓");
+                ReikoVoicePillOverlay.hideDownloadStatusDelayed(1800L);
                 toast(appCtx, "GigaAM-v4 загружена и готова офлайн ✓");
                 if (onRefresh != null) MAIN.post(onRefresh);
             }
             @Override
             public void onError(String message) {
+                DOWNLOADING_MODEL.set(false);
+                ReikoVoicePillOverlay.showDownloadStatus(appCtx, "Ошибка загрузки: проверь сеть");
+                ReikoVoicePillOverlay.hideDownloadStatusDelayed(2400L);
                 toast(appCtx, message);
                 if (onRefresh != null) MAIN.post(onRefresh);
             }

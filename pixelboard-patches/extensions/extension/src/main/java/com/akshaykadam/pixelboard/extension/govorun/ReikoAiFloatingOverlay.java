@@ -677,7 +677,7 @@ public final class ReikoAiFloatingOverlay {
         } catch (Throwable ignored) {}
     }
 
-    private static void applyCorrectionToSelection(final InputMethodService ime, final int mode) {
+    private static void applyCorrectionToSelection(InputMethodService ime, int mode) {
         removeMenuOnly();
         InputConnection ic = ime.getCurrentInputConnection();
         if (ic == null) return;
@@ -689,30 +689,9 @@ public final class ReikoAiFloatingOverlay {
             }
         } catch (Throwable ignored) {}
         if (src == null || src.trim().isEmpty()) return;
-        final String finalSrc = src;
 
-        if (ReikoLocalLlmEngine.isReadyForInference(ime)) {
-            startAiProcessingPulse();
-            showStatusPill(ime, "✨ LLM: " + ReikoTextCorrector.getShortModeLabel(mode) + "…", false, 12000L);
-            ReikoLocalLlmEngine.rewriteAsync(ime, finalSrc, mode, new ReikoLocalLlmEngine.RewriteCallback() {
-                @Override
-                public void onResult(String rewritten, boolean usedLlm, long elapsedMs) {
-                    stopAiProcessingPulse();
-                    commitCorrectedSelection(ime, finalSrc, rewritten, mode, usedLlm);
-                }
-            });
-            return;
-        }
-
-        String improved = ReikoTextCorrector.correct(finalSrc, mode);
-        commitCorrectedSelection(ime, finalSrc, improved, mode, false);
-    }
-
-    private static void commitCorrectedSelection(
-            InputMethodService ime, String src, String improved, int mode, boolean usedLlm) {
-        if (ime == null || improved == null || improved.isEmpty()) return;
-        InputConnection ic = ime.getCurrentInputConnection();
-        if (ic == null) return;
+        String improved = ReikoTextCorrector.correct(src, mode);
+        if (improved.isEmpty()) return;
         try {
             CharSequence liveCheck = ic.getSelectedText(0);
             if (liveCheck == null || liveCheck.length() == 0) {
@@ -723,8 +702,7 @@ public final class ReikoAiFloatingOverlay {
             }
             ic.commitText(improved, 1);
             ReikoVoicePillOverlay.haptic(ime, ReikoVoicePillOverlay.HAPTIC_DONE);
-            ReikoVoiceLogger.log(ime, usedLlm ? "AI_LLM" : "AI_FIX",
-                    "mode=" + mode + " in=" + src.length() + " out=" + improved.length());
+            ReikoVoiceLogger.log(ime, "AI_FIX", "mode=" + mode + " in=" + src.length() + " out=" + improved.length());
             undoOriginalText = src;
             undoReplacedText = improved;
             undoAvailable = true;
@@ -732,8 +710,7 @@ public final class ReikoAiFloatingOverlay {
             MAIN.removeCallbacks(HIDE_UNDO_RUNNABLE);
             MAIN.postDelayed(HIDE_UNDO_RUNNABLE, UNDO_TTL_MS);
             ensureClusterAttached(ime, true, true);
-            String badge = (usedLlm ? "✓ LLM · " : "✓ ") + ReikoTextCorrector.getShortModeLabel(mode);
-            showStatusPill(ime, badge, true, 2000L);
+            showStatusPill(ime, "✓ " + ReikoTextCorrector.getShortModeLabel(mode), true, 1800L);
         } catch (Throwable ignored) {}
     }
 

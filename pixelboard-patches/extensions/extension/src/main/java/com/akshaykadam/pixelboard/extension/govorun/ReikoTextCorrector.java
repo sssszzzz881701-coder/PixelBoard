@@ -43,8 +43,6 @@ public final class ReikoTextCorrector {
             "(?iu)(^|[\\s,.;:!?])(ну\\s+типа|ну\\s+вот|как\\s+бы|в\\s+общем-то|так\\s+сказать|ээ+|э-э+|мм+|эм+)(?=([\\s,.;:!?]|$))");
     private static final Pattern FILLER_SINGLE_SMOOTH = Pattern.compile(
             "(?iu)(^|[\\s,.;:!?])(короче|типа|блин|ну)(?=([\\s,]+))");
-    public static final Pattern FILLER_HIGHLIGHT_PATTERN = Pattern.compile(
-            "(?iu)(?<![\\p{L}\\p{N}])(ну\\s+типа|ну\\s+вот|как\\s+бы|в\\s+общем-то|в\\s+общем|так\\s+сказать|короче|типа|блин|ээ+|э-э+|мм+|эм+)(?![\\p{L}\\p{N}])");
     private static final Pattern DUP_WORD = Pattern.compile(
             "(?iu)\\b([\\p{L}]{1,20})\\s+\\1\\b");
     private static final Pattern MULTI_COMMA = Pattern.compile(",\\s*,+");

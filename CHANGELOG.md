@@ -1,9 +1,10 @@
-## 261223-0925-30 (2026-12-26)
-- Added `ReikoSpeechDenoiser.java` (`GTCRN` 523 KB + `VoxLock` target-speaker isolation via verified `sherpa-onnx 2.0.4` reflection).
-- Added `ReikoLocalLlmEngine.java` (one-tap `Qwen3-1.7B` / `Gemma 3 1B` GGUF download, 2.5-min idle RAM auto-unload, local OpenAI endpoint + llama.cpp reflection + 0-ms fallback).
-- Added 0-ms muted italic filler-word highlighting in `ReikoVoicePillOverlay.java`.
-- Added opt-in smooth `typewriter` insertion with instant touch-down atomic flush in `ReikoVoiceRouter.java` & `GboardTrackpadRuntime.java`.
-- Upgraded `ReikoSpeakerVerifier.java` with metro/echo presets and automatic 16 kHz WAV export for `VoxLock`.
+## 261223-0925-29.1 (2026-12-26)
+- GigaAM-v4 сделан единственным движком на кнопке микрофона (автомиграция CE/DE, убраны лишние голосовые переключатели).
+- Автозапрос `RECORD_AUDIO` и автоскачивание `GigaAM-v4` с живым прогрессом в облачке по первому нажатию микрофона.
+- Высота облачка от `0%` + живой предпросмотр положения на реальном экране при движении ползунка.
+- Потолок длины чанка `Silero VAD` снижен с `20 с` до `9 с` (RMS-фоллбэк до `10 с`).
+- Добавлена детальная разбивка задержек (`queue_wait_ms`, `lock_wait_ms`, `sv_ms`, `engine_ms`, `post_ms`) в лог.
+- Поправлены `concurrency` (`cancel-in-progress: false`) в `build-apk.yml` и UI-фриз `Class.getSimpleName()` в `GboardAiWritingToolsRuntime.describe`.
 
 ## 261223-0925-29 (2026-12-26)
 - P0 GigaAM-v4: асинхронный FIFO-пайплайн (`GigaAmChunkDecoder`) + Silero VAD (`com.k2fsa.sherpa.onnx.Vad`, ~629 КБ по запросу/автодокачке).

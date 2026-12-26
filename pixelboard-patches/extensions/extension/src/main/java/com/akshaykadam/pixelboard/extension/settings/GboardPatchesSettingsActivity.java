@@ -239,8 +239,27 @@ public final class GboardPatchesSettingsActivity extends Activity
         super.attachBaseContext(GboardSettingsLocaleManager.wrapContext(newBase));
     }
 
+    public static final String EXTRA_REQUEST_AUDIO_PERMISSION = "reiko_request_audio_perm";
+    private static final int REQUEST_AUTO_AUDIO_PERMISSION = 9291;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        Intent launchIntent = getIntent();
+        if (launchIntent != null && launchIntent.getBooleanExtra(EXTRA_REQUEST_AUDIO_PERMISSION, false)) {
+            setTheme(android.R.style.Theme_Translucent_NoTitleBar);
+            super.onCreate(savedInstanceState);
+            if (Build.VERSION.SDK_INT < 23
+                    || checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                            == PackageManager.PERMISSION_GRANTED) {
+                ReikoVoiceRouter.onAudioPermissionResult(getApplicationContext(), true);
+                finish();
+                overridePendingTransition(0, 0);
+                return;
+            }
+            requestPermissions(new String[] { android.Manifest.permission.RECORD_AUDIO },
+                    REQUEST_AUTO_AUDIO_PERMISSION);
+            return;
+        }
         String targetVer = targetPackageVersionName(getPackageName());
         boolean useLegacyThemeResources = targetVer != null
                 && !"18.8.3.1022711984-release-arm64-v8a".equals(targetVer);
@@ -1174,6 +1193,15 @@ public final class GboardPatchesSettingsActivity extends Activity
     public void onRequestPermissionsResult(int requestCode, String[] permissions,
             int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQUEST_AUTO_AUDIO_PERMISSION) {
+            boolean granted = grantResults != null
+                    && grantResults.length > 0
+                    && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            ReikoVoiceRouter.onAudioPermissionResult(getApplicationContext(), granted);
+            finish();
+            overridePendingTransition(0, 0);
+            return;
+        }
         if (requestCode != REQUEST_RUNTIME_PERMISSION) {
             return;
         }
@@ -3210,64 +3238,15 @@ public final class GboardPatchesSettingsActivity extends Activity
                     }
                 }));
 
-        ramblerRows.add(new GboardPatchesSettingsContract.ToggleRow(
-                GboardSettingsText.get(context, R.string.gboard_patches_rambler_use_dictation_title),
-                GboardSettingsText.get(context, R.string.gboard_patches_rambler_use_dictation_summary),
-                advancedVoiceEnabled,
-                ramblerEnabled,
-                value -> {
-                    GboardRamblerSettings.writeRamblerEnabled(context, value);
-                    renderCurrentScreenSafely();
-                }));
-
         GboardVoiceSelectorSettings.ensureSyncedToDeviceStorage(context);
-        String curVoiceEngine = GboardVoiceSelectorSettings.getActiveEngine(context);
-        String curVoiceLabel = GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(curVoiceEngine)
-                ? "GigaAM-v4 (офлайн, Option A)"
-                : GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(curVoiceEngine)
-                ? "Говорун 2 (API v1, офлайн)"
-                : GboardVoiceSelectorSettings.ENGINE_RAMBLER.equals(curVoiceEngine)
-                ? "Rambler (диктант)"
-                : "Стандартный (Google)";
+        boolean gigaReadyMain = ReikoGigaAmManager.isModelReady(context);
         ramblerRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Движок микрофона: " + curVoiceLabel,
-                "Выбор активного движка прямо здесь (для тулбара отображается значок Gemini Live у Говоруна/GigaAM).",
+                "Голосовой ввод: GigaAM-v4 (офлайн)",
+                gigaReadyMain
+                        ? "Единственный активный движок на кнопке микрофона (модель готова офлайн ✓)."
+                        : "Единственный движок на кнопке микрофона — нажми микрофон или сюда для загрузки (~248 МБ).",
                 true,
-                () -> showChoiceDialog(
-                        "Движок голосового ввода",
-                        new String[] {
-                                "Стандартный (Google)",
-                                "Rambler (диктант)",
-                                "Говорун 2 (API v1, офлайн)",
-                                "GigaAM-v4 (офлайн, Option A)"
-                        },
-                        new String[] {
-                                GboardVoiceSelectorSettings.ENGINE_STANDARD,
-                                GboardVoiceSelectorSettings.ENGINE_RAMBLER,
-                                GboardVoiceSelectorSettings.ENGINE_GOVORUN,
-                                GboardVoiceSelectorSettings.ENGINE_GIGAAM
-                        },
-                        GboardVoiceSelectorSettings.getActiveEngine(context),
-                        null,
-                        null,
-                        selected -> {
-                            GboardVoiceSelectorSettings.setActiveEngine(context, selected);
-                            if (GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(selected)) {
-                                GboardGovorunSettings.writeEnabled(context, true);
-                                GboardRamblerSettings.writeRamblerEnabled(context, false);
-                                try {
-                                    GboardGovorunAccessPointRuntime.syncAccessPoint(context, false);
-                                } catch (Throwable ignored) {}
-                            } else if (GboardVoiceSelectorSettings.ENGINE_RAMBLER.equals(selected)) {
-                                GboardGovorunSettings.writeEnabled(context, false);
-                                GboardRamblerSettings.writeRamblerEnabled(context, true);
-                            } else {
-                                GboardGovorunSettings.writeEnabled(context, false);
-                                GboardRamblerSettings.writeRamblerEnabled(context, false);
-                            }
-                            Toast.makeText(context, "Движок микрофона: " + selected, Toast.LENGTH_SHORT).show();
-                            renderCurrentScreenSafely();
-                        })));
+                () -> ReikoVoiceRouter.triggerGigaAmDownload(context, this::renderCurrentScreenSafely)));
 
         String curUiMode = GboardVoiceSelectorSettings.getVoiceUiMode(context);
         String curUiLabel = GboardVoiceSelectorSettings.UI_MODE_TOOLBAR.equals(curUiMode)
@@ -3477,147 +3456,6 @@ public final class GboardPatchesSettingsActivity extends Activity
                     GboardVoiceSelectorSettings.setNoiseSuppressorEnabled(context, value);
                     renderCurrentScreenSafely();
                 }));
-        String curDenoiser = GboardVoiceSelectorSettings.getDenoiserMode(context);
-        String denoiserStatus = com.akshaykadam.pixelboard.extension.govorun.ReikoSpeechDenoiser.getStatusSummary(context);
-        engineVoiceRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Нейроочистка голоса: " + GboardVoiceSelectorSettings.describeDenoiserMode(curDenoiser),
-                "GTCRN (523 КБ) для улицы/машины/ТВ или VoxLock (~77 МБ) для выделения строго твоего голоса. Статус: " + denoiserStatus,
-                true,
-                () -> showChoiceDialog(
-                        "Нейроочистка голоса (sherpa-onnx 2.0.4)",
-                        new String[] {
-                                "Выкл (тихая комната, 0 мс)",
-                                "GTCRN (улица / машина / ТВ, 523 КБ)",
-                                "VoxLock (строго мой голос, ~77 МБ)"
-                        },
-                        new String[] {
-                                GboardVoiceSelectorSettings.DENOISER_OFF,
-                                GboardVoiceSelectorSettings.DENOISER_GTCRN,
-                                GboardVoiceSelectorSettings.DENOISER_VOXLOCK
-                        },
-                        curDenoiser,
-                        null,
-                        null,
-                        selected -> {
-                            GboardVoiceSelectorSettings.setDenoiserMode(context, selected);
-                            if (GboardVoiceSelectorSettings.DENOISER_GTCRN.equals(selected)) {
-                                com.akshaykadam.pixelboard.extension.govorun.ReikoSpeechDenoiser.ensureGtcrnDownloadedAsync(context);
-                            } else if (GboardVoiceSelectorSettings.DENOISER_OFF.equals(selected)) {
-                                com.akshaykadam.pixelboard.extension.govorun.ReikoSpeechDenoiser.releaseCached();
-                            }
-                            renderCurrentScreenSafely();
-                        })));
-        if (!com.akshaykadam.pixelboard.extension.govorun.ReikoSpeechDenoiser.isVoxLockReady(context)
-                || GboardVoiceSelectorSettings.DENOISER_VOXLOCK.equals(curDenoiser)) {
-            svGroupRows.add(new GboardPatchesSettingsContract.ActionRow(
-                    com.akshaykadam.pixelboard.extension.govorun.ReikoSpeechDenoiser.isVoxLockReady(context)
-                            ? "VoxLock загружен ✓ (enroll + chunk_int8)"
-                            : "Скачать нейромодель VoxLock (~77 МБ)",
-                    "Выделяет строго твой голос по 4-сек образцу из «Верификации голоса».",
-                    true,
-                    () -> {
-                        Toast.makeText(context, "Загружаю VoxLock (~77 МБ)…", Toast.LENGTH_SHORT).show();
-                        com.akshaykadam.pixelboard.extension.govorun.ReikoSpeechDenoiser.downloadVoxLockAsync(
-                                context,
-                                new com.akshaykadam.pixelboard.extension.govorun.ReikoSpeechDenoiser.DownloadListener() {
-                                    @Override public void onProgress(String fn, int pct, long d, long t) {
-                                        if (pct == 45 || pct == 90) {
-                                            Toast.makeText(context, "VoxLock (" + fn + "): " + pct + "%", Toast.LENGTH_SHORT).show();
-                                        }
-                                    }
-                                    @Override public void onComplete() {
-                                        Toast.makeText(context, "VoxLock готов офлайн ✓", Toast.LENGTH_SHORT).show();
-                                        renderCurrentScreenSafely();
-                                    }
-                                    @Override public void onError(String message) {
-                                        Toast.makeText(context, message, Toast.LENGTH_LONG).show();
-                                    }
-                                });
-                    }));
-        }
-        boolean llmOn = GboardVoiceSelectorSettings.isLocalLlmEnabled(context);
-        String llmStatus = com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.getStatusSummary(context);
-        engineVoiceRows.add(new GboardPatchesSettingsContract.ToggleRow(
-                "Локальная LLM для кнопки И✦",
-                "Запуск строго по кнопке И✦, автовыгрузка из RAM через 2.5 мин простоя. Статус: " + llmStatus,
-                true,
-                llmOn,
-                value -> {
-                    GboardVoiceSelectorSettings.setLocalLlmEnabled(context, value);
-                    if (!value) {
-                        com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.unloadAsync("toggle_off");
-                    }
-                    renderCurrentScreenSafely();
-                }));
-        String curLlmModel = GboardVoiceSelectorSettings.getLocalLlmModel(context);
-        engineVoiceRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Модель LLM: " + com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.describeModel(curLlmModel),
-                "Разовая докачка GGUF Q4_K_M с HuggingFace или работа через локальный OpenAI-сервер (127.0.0.1).",
-                true,
-                () -> showChoiceDialog(
-                        "Модель локальной LLM (GGUF Q4)",
-                        new String[] {
-                                "Qwen3-1.7B Q4 (~1.11 ГБ, лучше для RU)",
-                                "Gemma 3 1B Q4 (~806 МБ, легче)"
-                        },
-                        new String[] {
-                                com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.MODEL_QWEN3_1_7B,
-                                com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.MODEL_GEMMA3_1B
-                        },
-                        curLlmModel,
-                        null,
-                        null,
-                        selected -> {
-                            GboardVoiceSelectorSettings.setLocalLlmModel(context, selected);
-                            renderCurrentScreenSafely();
-                        })));
-        boolean llmDownloaded = com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.isModelDownloaded(context);
-        engineVoiceRows.add(new GboardPatchesSettingsContract.ActionRow(
-                llmDownloaded ? "Удалить скачанную GGUF-модель LLM" : "Скачать GGUF-модель LLM (разово)",
-                llmDownloaded
-                        ? "Модель на диске. Нажми, чтобы освободить память."
-                        : "Скачает выбранную модель (Qwen3-1.7B или Gemma 3 1B) в память приложения.",
-                true,
-                () -> {
-                    if (llmDownloaded) {
-                        com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.deleteActiveModel(context);
-                        Toast.makeText(context, "GGUF-модель удалена", Toast.LENGTH_SHORT).show();
-                        renderCurrentScreenSafely();
-                    } else {
-                        Toast.makeText(context, "Начинаю загрузку GGUF-модели…", Toast.LENGTH_SHORT).show();
-                        com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.downloadActiveModelAsync(
-                                context,
-                                new com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.DownloadListener() {
-                                    @Override public void onProgress(int pct, long doneMb, long totalMb) {
-                                        if (pct % 25 == 0) {
-                                            Toast.makeText(context, "LLM: " + pct + "% (" + doneMb + "/" + totalMb + " МБ)", Toast.LENGTH_SHORT).show();
-                                        }
-                                    }
-                                    @Override public void onComplete(java.io.File modelFile) {
-                                        Toast.makeText(context, "Модель LLM скачана ✓", Toast.LENGTH_SHORT).show();
-                                        renderCurrentScreenSafely();
-                                    }
-                                    @Override public void onError(String message) {
-                                        Toast.makeText(context, message, Toast.LENGTH_LONG).show();
-                                    }
-                                });
-                    }
-                }));
-        String curEndpoint = GboardVoiceSelectorSettings.getLocalLlmEndpoint(context);
-        engineVoiceRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Локальный LLM-сервер (опционально)",
-                curEndpoint.isEmpty()
-                        ? "Пусто (например http://127.0.0.1:8080/v1/chat/completions для llama-server / Ollama)."
-                        : curEndpoint,
-                true,
-                () -> showTextInputDialog(
-                        "URL локального LLM-сервера",
-                        "http://127.0.0.1:8080/v1/chat/completions",
-                        curEndpoint,
-                        newUrl -> {
-                            GboardVoiceSelectorSettings.setLocalLlmEndpoint(context, newUrl);
-                            renderCurrentScreenSafely();
-                        })));
         boolean vadNsOn = GboardVoiceSelectorSettings.isVadNsEnabled(context);
         engineVoiceRows.add(new GboardPatchesSettingsContract.ToggleRow(
                 "Жёсткий Noise Gate (отсечение тишины)",
@@ -3667,26 +3505,6 @@ public final class GboardPatchesSettingsActivity extends Activity
                 beepOn,
                 value -> {
                     GboardVoiceSelectorSettings.setBeepEnabled(context, value);
-                    renderCurrentScreenSafely();
-                }));
-        boolean fillerHlOn = GboardVoiceSelectorSettings.isCloudFillerHighlightEnabled(context);
-        cloudGroupRows.add(new GboardPatchesSettingsContract.ToggleRow(
-                "Подсветка слов-паразитов в облачке (0 мс)",
-                "Приглушённо выделяет курсивом «ну типа», «короче», «как бы», «эээ» прямо во время диктовки.",
-                true,
-                fillerHlOn,
-                value -> {
-                    GboardVoiceSelectorSettings.setCloudFillerHighlightEnabled(context, value);
-                    renderCurrentScreenSafely();
-                }));
-        boolean typewriterOn = GboardVoiceSelectorSettings.isTypewriterEnabled(context);
-        cloudGroupRows.add(new GboardPatchesSettingsContract.ToggleRow(
-                "Плавная «живая печать» (typewriter)",
-                "Мягко вставляет готовую фразу по словам за ~0.3 с. Мгновенно дописывает остаток при касании экрана.",
-                true,
-                typewriterOn,
-                value -> {
-                    GboardVoiceSelectorSettings.setTypewriterEnabled(context, value);
                     renderCurrentScreenSafely();
                 }));
         int curSoftness = GboardVoiceSelectorSettings.getCloudSoftness(context);
@@ -3783,8 +3601,8 @@ public final class GboardPatchesSettingsActivity extends Activity
                 true,
                 () -> showChoiceDialog(
                         "Условия записи образца (4 с)",
-                        new String[] { "Тишина (телефон)", "Метро / улица", "Эхо / комната", "В наушниках", "С фоном / ТВ" },
-                        new String[] { "Тишина (телефон)", "Метро / улица", "Эхо / комната", "В наушниках", "С фоном / ТВ" },
+                        new String[] { "Обычный (телефон)", "Тихо / вечером", "В наушниках", "С фоном / ТВ" },
+                        new String[] { "Обычный (телефон)", "Тихо / вечером", "В наушниках", "С фоном / ТВ" },
                         "Обычный (телефон)",
                         null,
                         null,
@@ -3953,7 +3771,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                         int stW = phoneStage.getWidth();
                         if (stW <= 0) stW = Math.round(290f * d);
                         int cw = Math.round(stW * (vState[2] / 100f));
-                        int topPx = Math.round((stageH - cloudH) * ((vState[3] - 6f) / 34f) * 0.68f);
+                        int topPx = Math.round((stageH - cloudH) * (vState[3] / 40f) * 0.68f);
                         cpLp.width = cw;
                         cpLp.topMargin = Math.max(2, topPx);
                         cloudPreview.setLayoutParams(cpLp);
@@ -4060,7 +3878,73 @@ public final class GboardPatchesSettingsActivity extends Activity
                     btnLp.topMargin = Math.round(8f * d);
                     root.addView(btnAnim, btnLp);
 
-                    final int[] mins = new int[] { 0, 10, 65, 6, 60, 11, 0, 0 };
+                    // 29.1: Live full-screen height position overlay attached to Activity decorView while dragging Высота
+                    final android.view.ViewGroup activityDecor = (getWindow() != null && getWindow().getDecorView() instanceof android.view.ViewGroup)
+                            ? (android.view.ViewGroup) getWindow().getDecorView() : null;
+                    final android.widget.FrameLayout[] livePosOverlay = new android.widget.FrameLayout[1];
+                    final com.akshaykadam.pixelboard.extension.govorun.ReikoVoicePillOverlay.CloudGlowBgView[] livePosBg =
+                            new com.akshaykadam.pixelboard.extension.govorun.ReikoVoicePillOverlay.CloudGlowBgView[1];
+                    final android.widget.TextView[] livePosLbl = new android.widget.TextView[1];
+                    final Runnable hideLivePosOverlay = () -> {
+                        if (activityDecor != null && livePosOverlay[0] != null) {
+                            try { activityDecor.removeView(livePosOverlay[0]); } catch (Throwable ignored) {}
+                            livePosOverlay[0] = null;
+                            livePosBg[0] = null;
+                            livePosLbl[0] = null;
+                        }
+                    };
+                    final Runnable showOrUpdateLivePosOverlay = () -> {
+                        if (activityDecor == null) return;
+                        animH.removeCallbacks(hideLivePosOverlay);
+                        int decorW = activityDecor.getWidth();
+                        int decorH = activityDecor.getHeight();
+                        if (decorW <= 0 || decorH <= 0) return;
+                        int pillW = Math.round(decorW * (vState[2] / 100f));
+                        int pillH = Math.round(58f * d);
+                        int topY = Math.round(decorH * (vState[3] / 100f));
+                        topY = Math.max(0, Math.min(topY, Math.max(0, decorH - pillH)));
+                        if (livePosOverlay[0] == null) {
+                            android.widget.FrameLayout box = new android.widget.FrameLayout(context);
+                            box.setClickable(false);
+                            box.setFocusable(false);
+                            box.setElevation(24f * d);
+                            com.akshaykadam.pixelboard.extension.govorun.ReikoVoicePillOverlay.CloudGlowBgView bg =
+                                    new com.akshaykadam.pixelboard.extension.govorun.ReikoVoicePillOverlay.CloudGlowBgView(context, softnessCur);
+                            box.addView(bg, new android.widget.FrameLayout.LayoutParams(
+                                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                                    android.view.ViewGroup.LayoutParams.MATCH_PARENT));
+                            android.widget.TextView tv = new android.widget.TextView(context);
+                            tv.setTextColor(android.graphics.Color.WHITE);
+                            tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13.5f);
+                            tv.setGravity(android.view.Gravity.CENTER);
+                            tv.setShadowLayer(4f * d, 0f, 1f * d, android.graphics.Color.argb(170, 0, 0, 0));
+                            box.addView(tv, new android.widget.FrameLayout.LayoutParams(
+                                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                                    android.view.ViewGroup.LayoutParams.MATCH_PARENT));
+                            android.widget.FrameLayout.LayoutParams olp = new android.widget.FrameLayout.LayoutParams(
+                                    pillW, pillH, android.view.Gravity.TOP | android.view.Gravity.CENTER_HORIZONTAL);
+                            olp.topMargin = topY;
+                            activityDecor.addView(box, olp);
+                            livePosOverlay[0] = box;
+                            livePosBg[0] = bg;
+                            livePosLbl[0] = tv;
+                        } else {
+                            android.widget.FrameLayout.LayoutParams olp =
+                                    (android.widget.FrameLayout.LayoutParams) livePosOverlay[0].getLayoutParams();
+                            olp.width = pillW;
+                            olp.topMargin = topY;
+                            livePosOverlay[0].setLayoutParams(olp);
+                        }
+                        if (livePosBg[0] != null) {
+                            livePosBg[0].setPreviewParams(vState[0], vState[1], softnessCur, styleState[0], vState[6], vState[7]);
+                        }
+                        if (livePosLbl[0] != null) {
+                            String warn = vState[3] < 5 ? "  (зона статус-бара)" : "";
+                            livePosLbl[0].setText("Облачко здесь: " + vState[3] + "%" + warn);
+                        }
+                    };
+
+                    final int[] mins = new int[] { 0, 10, 65, 0, 60, 11, 0, 0 };
                     final int[] maxs = new int[] { 100, 96, 96, 40, 180, 20, 100, 22 };
                     final android.widget.TextView[] lbls = new android.widget.TextView[] { lblViolet, lblOpacity, lblWidth, lblTop, lblWave, lblFont, lblOrganic, lblLens };
                     for (int si = 0; si < 8; si++) {
@@ -4078,9 +3962,18 @@ public final class GboardPatchesSettingsActivity extends Activity
                             public void onProgressChanged(android.widget.SeekBar bar, int progress, boolean fromUser) {
                                 vState[idx] = mins[idx] + progress;
                                 refreshPreview.run();
+                                if (fromUser && idx == 3) {
+                                    showOrUpdateLivePosOverlay.run();
+                                }
                             }
-                            @Override public void onStartTrackingTouch(android.widget.SeekBar bar) {}
-                            @Override public void onStopTrackingTouch(android.widget.SeekBar bar) {}
+                            @Override
+                            public void onStartTrackingTouch(android.widget.SeekBar bar) {
+                                if (idx == 3) showOrUpdateLivePosOverlay.run();
+                            }
+                            @Override
+                            public void onStopTrackingTouch(android.widget.SeekBar bar) {
+                                if (idx == 3) animH.postDelayed(hideLivePosOverlay, 1200L);
+                            }
                         });
                         root.addView(sb);
                     }
@@ -4108,6 +4001,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                             .create();
                     dlg.setOnDismissListener(di -> {
                         alive[0] = false;
+                        hideLivePosOverlay.run();
                         animH.removeCallbacksAndMessages(null);
                         previewText.animate().cancel();
                     });
@@ -4182,10 +4076,10 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> aboutRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Версия сборки: (261223-0925-30) Рэйко",
+                "Версия сборки: (261223-0925-29.1) Рэйко",
                 "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
                 true,
-                () -> Toast.makeText(context, "Рэйко 261223-0925-30 • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+                () -> Toast.makeText(context, "Рэйко 261223-0925-29.1 • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
 
         // 0925-20: Clean thematic grouping + live 3-variant menu switcher (Табы / Хаб 2×2 / Аккордеон)
         String curLayout = GboardVoiceSelectorSettings.getSettingsLayout(context);
@@ -4311,50 +4205,10 @@ public final class GboardPatchesSettingsActivity extends Activity
             }
             sections.add(new GboardPatchesSettingsContract.Section("О программе", aboutRows));
         }
-        boolean govorunInstalled = GboardGovorunSettings.isGovorunInstalled(context);
-        boolean govorunEnabled = GboardGovorunSettings.isEnabled(context);
         List<GboardPatchesSettingsContract.Row> govorunRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
-        govorunRows.add(new GboardPatchesSettingsContract.ToggleRow(
-                "Говорун (офлайн)",
-                govorunInstalled
-                        ? "Добавляет кнопку микрофона Говоруна (офлайн, AIDL v1). Rambler оставлен только для AI Writing Tools."
-                        : "Приложение Говорун (com.govorun.lite) не установлено на этом устройстве.",
-                govorunInstalled,
-                govorunEnabled && govorunInstalled,
-                value -> {
-                    GboardGovorunSettings.writeEnabled(context, value);
-                    if (value) {
-                        GboardGovorunAccessPointRuntime.syncAccessPoint(context, false);
-                    }
-                    renderCurrentScreenSafely();
-                }));
-        String activeVoiceEngine = GboardVoiceSelectorSettings.getActiveEngine(context);
-        boolean useGovorunPrimary = govorunEnabled && govorunInstalled
-                && (GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(activeVoiceEngine)
-                    || GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(activeVoiceEngine));
-        govorunRows.add(new GboardPatchesSettingsContract.ToggleRow(
-                "Использовать Говорун как основной",
-                "Вкл — Говорун (AIDL v1); Выкл — Rambler / стандартный голосовой ввод.",
-                govorunInstalled,
-                useGovorunPrimary,
-                value -> {
-                    GboardVoiceSelectorSettings.setActiveEngine(
-                            context,
-                            value ? GboardVoiceSelectorSettings.ENGINE_GOVORUN
-                                  : GboardVoiceSelectorSettings.ENGINE_STANDARD);
-                    GboardGovorunSettings.writeEnabled(context, value);
-                    if (value) {
-                        GboardRamblerSettings.writeRamblerEnabled(context, false);
-                    }
-                    renderCurrentScreenSafely();
-                }));
-        govorunRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Разрешить доступ в Говоруне (AIDL v1)",
-                "Живая проверка Recognition API v1 (com.govorun.api.RECOGNITION_SERVICE) и кодов ошибок 1–9.",
-                govorunInstalled,
-                () -> ReikoVoiceRouter.requestGovorunAuthorization(
-                        context, this::renderCurrentScreenSafely)));
+        // 29.1: Legacy Govorun / Google / Rambler voice engine toggles removed; GigaAM-v4 is always active.
+        GboardVoiceSelectorSettings.ensureSyncedToDeviceStorage(context);
         govorunRows.add(new GboardPatchesSettingsContract.ActionRow(
                 "Скопировать диагностику (лог + телеметрия)",
                 com.akshaykadam.pixelboard.extension.govorun.ReikoVoiceLogger.getLastLine(context),

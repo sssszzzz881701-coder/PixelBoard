@@ -41,7 +41,6 @@ public final class ReikoSpeakerVerifier {
             "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/"
                     + MODEL_FILE_NAME;
     public static final String PROFILES_FILE_NAME = "voice_profiles.json";
-    public static final String VOXLOCK_SAMPLE_WAV = "voxlock_voice_sample.wav";
     public static final int MAX_PROFILES = 8;
     private static final int SAMPLE_RATE = 16000;
     private static final int ENROLL_SECONDS = 4;
@@ -104,68 +103,6 @@ public final class ReikoSpeakerVerifier {
 
     private static File getProfilesFile(Context ctx) {
         return new File(getModelDir(ctx), PROFILES_FILE_NAME);
-    }
-
-    public static File getVoxLockVoiceSampleFile(Context ctx) {
-        if (ctx == null) return null;
-        return new File(getModelDir(ctx), VOXLOCK_SAMPLE_WAV);
-    }
-
-    public static boolean hasVoxLockVoiceSample(Context ctx) {
-        File f = getVoxLockVoiceSampleFile(ctx);
-        return f != null && f.exists() && f.length() > 16000L;
-    }
-
-    private static void saveVoxLockWavSample(Context ctx, byte[] pcm16) {
-        if (ctx == null || pcm16 == null || pcm16.length < SAMPLE_RATE * 2) return;
-        File dir = getModelDir(ctx);
-        if (!dir.exists()) dir.mkdirs();
-        File outFile = new File(dir, VOXLOCK_SAMPLE_WAV);
-        File tmp = new File(dir, VOXLOCK_SAMPLE_WAV + ".tmp");
-        FileOutputStream fos = null;
-        try {
-            int dataLen = pcm16.length;
-            int totalDataLen = dataLen + 36;
-            int byteRate = SAMPLE_RATE * 2;
-            byte[] hdr = new byte[44];
-            hdr[0] = 'R'; hdr[1] = 'I'; hdr[2] = 'F'; hdr[3] = 'F';
-            hdr[4] = (byte) (totalDataLen & 0xff);
-            hdr[5] = (byte) ((totalDataLen >> 8) & 0xff);
-            hdr[6] = (byte) ((totalDataLen >> 16) & 0xff);
-            hdr[7] = (byte) ((totalDataLen >> 24) & 0xff);
-            hdr[8] = 'W'; hdr[9] = 'A'; hdr[10] = 'V'; hdr[11] = 'E';
-            hdr[12] = 'f'; hdr[13] = 'm'; hdr[14] = 't'; hdr[15] = ' ';
-            hdr[16] = 16; hdr[17] = 0; hdr[18] = 0; hdr[19] = 0;
-            hdr[20] = 1; hdr[21] = 0; // PCM
-            hdr[22] = 1; hdr[23] = 0; // mono
-            hdr[24] = (byte) (SAMPLE_RATE & 0xff);
-            hdr[25] = (byte) ((SAMPLE_RATE >> 8) & 0xff);
-            hdr[26] = (byte) ((SAMPLE_RATE >> 16) & 0xff);
-            hdr[27] = (byte) ((SAMPLE_RATE >> 24) & 0xff);
-            hdr[28] = (byte) (byteRate & 0xff);
-            hdr[29] = (byte) ((byteRate >> 8) & 0xff);
-            hdr[30] = (byte) ((byteRate >> 16) & 0xff);
-            hdr[31] = (byte) ((byteRate >> 24) & 0xff);
-            hdr[32] = 2; hdr[33] = 0; // block align
-            hdr[34] = 16; hdr[35] = 0; // bits per sample
-            hdr[36] = 'd'; hdr[37] = 'a'; hdr[38] = 't'; hdr[39] = 'a';
-            hdr[40] = (byte) (dataLen & 0xff);
-            hdr[41] = (byte) ((dataLen >> 8) & 0xff);
-            hdr[42] = (byte) ((dataLen >> 16) & 0xff);
-            hdr[43] = (byte) ((dataLen >> 24) & 0xff);
-            fos = new FileOutputStream(tmp);
-            fos.write(hdr);
-            fos.write(pcm16);
-            fos.flush();
-            fos.close();
-            fos = null;
-            if (outFile.exists()) outFile.delete();
-            tmp.renameTo(outFile);
-        } catch (Throwable ignored) {
-            if (tmp.exists()) tmp.delete();
-        } finally {
-            try { if (fos != null) fos.close(); } catch (Throwable ignored) {}
-        }
     }
 
     public static boolean isRuntimeAvailable() {
@@ -303,8 +240,6 @@ public final class ReikoSpeakerVerifier {
             try {
                 File f = getProfilesFile(ctx);
                 if (f.exists()) f.delete();
-                File wav = getVoxLockVoiceSampleFile(ctx);
-                if (wav != null && wav.exists()) wav.delete();
             } catch (Throwable ignored) {}
         }
     }
@@ -376,8 +311,6 @@ public final class ReikoSpeakerVerifier {
                     }
                     String safeLabel = (label == null || label.trim().isEmpty()) ? "Мой голос" : label.trim();
                     int total = saveProfile(ctx, safeLabel, vec);
-                    // Also export 16 kHz mono WAV sample for sherpa-onnx VoxLock voice locking
-                    saveVoxLockWavSample(ctx, bytes);
                     final int fTotal = total;
                     final int fRms = rms;
                     final String fLabel = safeLabel;

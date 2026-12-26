@@ -336,8 +336,12 @@ public final class ReikoGigaAmEngine {
             return "";
         }
 
+        long tPrep0 = SystemClock.uptimeMillis();
         Object preRec = getOrInitRecognizer(ctx);
+        long tLockWait0 = SystemClock.uptimeMillis();
+        long prepMs = tLockWait0 - tPrep0;
         synchronized (DECODE_LOCK) {
+            long lockWaitMs = SystemClock.uptimeMillis() - tLockWait0;
             // Re-read cachedRecognizer inside DECODE_LOCK so config-change releaseQuietly(oldRec) can never cause UAF
             Object rec = cachedRecognizer != null ? cachedRecognizer : preRec;
             Class<?> recCls = rec.getClass();
@@ -366,6 +370,8 @@ public final class ReikoGigaAmEngine {
                         ReikoVoiceLogger.logEvent(ctx, "GIGAAM", "decoded",
                                 new JSONObject()
                                         .put("cpu_decode_ms", decMs)
+                                        .put("lock_wait_ms", lockWaitMs)
+                                        .put("prep_ms", prepMs)
                                         .put("audio_s", Math.round(audioSec * 100.0) / 100.0)
                                         .put("threads", snapThreads)
                                         .put("decode_method", snapMethod)

@@ -61,7 +61,7 @@ public final class ReikoSileroVad {
             setProp(sileroCls, sileroCfg, "setMinSilenceDuration", float.class, 0.4f);
             setProp(sileroCls, sileroCfg, "setMinSpeechDuration", float.class, 0.25f);
             setProp(sileroCls, sileroCfg, "setWindowSize", int.class, WINDOW_SIZE);
-            setProp(sileroCls, sileroCfg, "setMaxSpeechDuration", float.class, 20.0f);
+            setProp(sileroCls, sileroCfg, "setMaxSpeechDuration", float.class, 9.0f);
 
             Class<?> vadCfgCls = Class.forName("com.k2fsa.sherpa.onnx.VadModelConfig");
             Object vadCfg = vadCfgCls.getDeclaredConstructor().newInstance();
@@ -84,7 +84,7 @@ public final class ReikoSileroVad {
                         new JSONObject()
                                 .put("file_bytes", vadFile.length())
                                 .put("min_silence_s", 0.4)
-                                .put("max_speech_s", 20.0));
+                                .put("max_speech_s", 9.0));
             } catch (Throwable ignored) {}
             try {
                 return new ReikoSileroVad(vadInstance);

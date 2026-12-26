@@ -24,9 +24,7 @@ import android.os.VibratorManager;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.TextUtils;
-import android.text.style.ForegroundColorSpan;
 import android.text.style.StyleSpan;
-import java.util.regex.Matcher;
 import android.util.TypedValue;
 import android.view.Choreographer;
 import android.view.Gravity;
@@ -465,15 +463,15 @@ public final class ReikoVoicePillOverlay {
                         lastMistChunk = mistText;
                         currentOrbLabel.animate().cancel();
                         currentOrbLabel.setAlpha(0.32f);
-                        currentOrbLabel.setText(formatLastWordBold(ovCtx, mistText));
+                        currentOrbLabel.setText(formatLastWordBold(mistText));
                         currentOrbLabel.animate().alpha(1f).setDuration(240L).start();
                     } else {
-                        currentOrbLabel.setText(formatLastWordBold(ovCtx, mistText));
+                        currentOrbLabel.setText(formatLastWordBold(mistText));
                     }
                 } else {
-                    // Teleprompter ("поездом справа налево") with bold last word + 0 ms filler markup
+                    // Teleprompter ("поездом справа налево") with bold last word
                     currentOrbLabel.setAlpha(1f);
-                    currentOrbLabel.setText(formatLastWordBold(ovCtx, clean));
+                    currentOrbLabel.setText(formatLastWordBold(clean));
                 }
                 // Re-measure label with UNSPECIFIED width so long sentences NEVER vanish off-screen!
                 if (currentMarqueeViewport != null) {
@@ -500,23 +498,8 @@ public final class ReikoVoicePillOverlay {
         });
     }
 
-    private static CharSequence formatLastWordBold(Context ctx, String text) {
+    private static CharSequence formatLastWordBold(String text) {
         SpannableStringBuilder ssb = new SpannableStringBuilder(text);
-        // 0925-30: 0 ms muted italic highlight for filler words during live dictation
-        if (ctx != null && GboardVoiceSelectorSettings.isCloudFillerHighlightEnabled(ctx)) {
-            try {
-                Matcher fm = ReikoTextCorrector.FILLER_HIGHLIGHT_PATTERN.matcher(text);
-                int mutedColor = Color.argb(145, 216, 198, 255);
-                while (fm.find()) {
-                    int s = fm.start();
-                    int e = fm.end();
-                    if (s >= 0 && e > s && e <= ssb.length()) {
-                        ssb.setSpan(new ForegroundColorSpan(mutedColor), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                        ssb.setSpan(new StyleSpan(Typeface.ITALIC), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                    }
-                }
-            } catch (Throwable ignored) {}
-        }
         int end = text.length();
         while (end > 0 && Character.isWhitespace(text.charAt(end - 1))) {
             end--;
@@ -608,6 +591,65 @@ public final class ReikoVoicePillOverlay {
                 if (currentStopBtn != null) {
                     currentStopBtn.setVisibility(View.GONE);
                 }
+            }
+        });
+    }
+
+    private static final Runnable DOWNLOAD_HIDE_RUNNABLE = new Runnable() {
+        @Override
+        public void run() {
+            hide();
+        }
+    };
+
+    /**
+     * 29.1: Shows or updates GigaAM-v4 download progress inside the floating cloud pill.
+     * Safe when keyboard is hidden (no-ops silently if IME window isn't attached).
+     */
+    public static void showDownloadStatus(final Context fallbackCtx, final String statusText) {
+        MAIN.post(new Runnable() {
+            @Override
+            public void run() {
+                MAIN.removeCallbacks(DOWNLOAD_HIDE_RUNNABLE);
+                if (!showing || currentRoot == null) {
+                    ReikoAiFloatingOverlay.hideAll();
+                    recordingStartMs = SystemClock.uptimeMillis();
+                    decodingMode = true;
+                    orbCollapsed = false;
+                    speechStarted = false;
+                    hasPartialText = false;
+                    liveTextMode = true;
+                    latestRms = 0;
+                    smoothedEnergy = 0.25f;
+                    showing = true;
+                    orbMode = true;
+                    attachOrb(fallbackCtx);
+                    if (currentRoot != null) {
+                        startFrameLoop();
+                    } else {
+                        showing = false;
+                        return;
+                    }
+                }
+                decodingMode = true;
+                dismissCancelPopup();
+                if (currentOrbLabel != null && statusText != null) {
+                    currentOrbLabel.setVisibility(View.VISIBLE);
+                    currentOrbLabel.setText(statusText);
+                    currentOrbLabel.setTranslationX(0f);
+                } else if (currentTimerView != null && statusText != null) {
+                    currentTimerView.setText(statusText);
+                }
+            }
+        });
+    }
+
+    public static void hideDownloadStatusDelayed(final long delayMs) {
+        MAIN.post(new Runnable() {
+            @Override
+            public void run() {
+                MAIN.removeCallbacks(DOWNLOAD_HIDE_RUNNABLE);
+                MAIN.postDelayed(DOWNLOAD_HIDE_RUNNABLE, Math.max(0L, delayMs));
             }
         });
     }

@@ -695,9 +695,6 @@ public final class GboardTrackpadRuntime {
             float density = ime.getResources().getDisplayMetrics().density;
             View decor = w.peekDecorView();
             long __reikoDispatchStartMs = SystemClock.uptimeMillis();
-            if (action == MotionEvent.ACTION_DOWN) {
-                ReikoVoiceRouter.flushTypewriterImmediately();
-            }
             if (action == MotionEvent.ACTION_DOWN && event.getPointerCount() == 1) {
                 ReikoUiTelemetry.onWindowTouchDown(ime, decor, event);
             } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
