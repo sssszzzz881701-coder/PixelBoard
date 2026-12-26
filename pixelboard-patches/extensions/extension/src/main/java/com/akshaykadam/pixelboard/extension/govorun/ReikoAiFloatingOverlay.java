@@ -866,7 +866,7 @@ public final class ReikoAiFloatingOverlay {
         }
         if (Build.VERSION.SDK_INT >= 23) {
             try {
-                popup.setWindowLayoutType(WindowManager.LayoutParams.TYPE_APPLICATION_ABOVE_SUB_PANEL);
+                popup.setWindowLayoutType(WindowManager.LayoutParams.TYPE_APPLICATION_SUB_PANEL);
             } catch (Throwable ignored) {
                 try {
                     popup.setWindowLayoutType(WindowManager.LayoutParams.TYPE_APPLICATION_PANEL);
