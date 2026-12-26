@@ -44,7 +44,13 @@ public final class ReikoTextCorrector {
     private static final Pattern FILLER_SINGLE_SMOOTH = Pattern.compile(
             "(?iu)(^|[\\s,.;:!?])(короче|типа|блин|ну)(?=([\\s,]+))");
     private static final Pattern DUP_WORD = Pattern.compile(
-            "(?iu)\\b([\\p{L}]{1,20})\\s+\\1\\b");
+            "(?iu)(?<![\\p{L}\\p{N}-])([\\p{L}]{1,20})\\s+\\1(?![\\p{L}\\p{N}-])");
+    // 29.2: Instant 0ms stutter removal for comma-separated repeated function words ("что, что", "там, там", "она, она")
+    private static final Pattern DUP_FUNC_WORD_COMMA = Pattern.compile(
+            "(?iu)(?<![\\p{L}\\p{N}-])(что|как|где|когда|чтобы|потому|если|или|но|ну|вот|это|там|тут|уже|просто|я|ты|он|она|мы|вы|они|в|на|по|за|из|к|с|у|и|а|не),\\s+\\1(?![\\p{L}\\p{N}-])");
+    // 29.2: Instant 0ms stutter removal for repeated 2-word phrases ("чтобы она, чтобы она", "я не я не")
+    private static final Pattern DUP_TWO_WORDS = Pattern.compile(
+            "(?iu)(?<![\\p{L}\\p{N}-])([\\p{L}]{1,20}\\s+[\\p{L}]{1,20})(?:,\\s+|\\s+)\\1(?![\\p{L}\\p{N}-])");
     private static final Pattern MULTI_COMMA = Pattern.compile(",\\s*,+");
     private static final Pattern LEADING_PUNCT = Pattern.compile("^[,.;:\\s]+");
     private static final Pattern SENTENCE_START = Pattern.compile("([.!?]\\s+)([\\p{L}])");
@@ -117,8 +123,26 @@ public final class ReikoTextCorrector {
                 s = e.getKey().matcher(s).replaceAll(Matcher.quoteReplacement(e.getValue()));
             }
         }
+        s = collapseStutters(s);
         s = MULTI_SPACE.matcher(s).replaceAll(" ").trim();
         if (isPhantomArtifact(s)) return "";
+        return s;
+    }
+
+    /**
+     * Instant (0 ms) stutter / double-word cleaner ("что, что" -> "что", "я я" -> "я",
+     * "чтобы она, чтобы она" -> "чтобы она"), preserving intentional greetings like "Привет, привет".
+     */
+    public static String collapseStutters(String input) {
+        if (input == null || input.length() < 3) return input == null ? "" : input;
+        String s = input;
+        for (int pass = 0; pass < 3; pass++) {
+            String next = DUP_TWO_WORDS.matcher(s).replaceAll("$1");
+            next = DUP_FUNC_WORD_COMMA.matcher(next).replaceAll("$1");
+            next = DUP_WORD.matcher(next).replaceAll("$1");
+            if (next.equals(s)) break;
+            s = next;
+        }
         return s;
     }
 

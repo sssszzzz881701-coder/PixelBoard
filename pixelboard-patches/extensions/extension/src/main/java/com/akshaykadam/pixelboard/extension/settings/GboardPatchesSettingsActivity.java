@@ -3878,14 +3878,82 @@ public final class GboardPatchesSettingsActivity extends Activity
                     btnLp.topMargin = Math.round(8f * d);
                     root.addView(btnAnim, btnLp);
 
-                    // 29.1: Live full-screen height position overlay attached to Activity decorView while dragging Высота
+                    // 29.2: Transparent Settings & Dialog while dragging Высота so the real-position cloud is 100% unobstructed!
                     final android.view.ViewGroup activityDecor = (getWindow() != null && getWindow().getDecorView() instanceof android.view.ViewGroup)
                             ? (android.view.ViewGroup) getWindow().getDecorView() : null;
+                    final android.app.AlertDialog[] dlgRef = new android.app.AlertDialog[1];
+                    final android.widget.SeekBar[] seekBars = new android.widget.SeekBar[8];
+                    final android.graphics.drawable.Drawable[] savedDlgBg = new android.graphics.drawable.Drawable[1];
+                    final float[] savedDim = new float[] { 0.5f };
+                    final boolean[] heightDragMode = new boolean[] { false };
                     final android.widget.FrameLayout[] livePosOverlay = new android.widget.FrameLayout[1];
                     final com.akshaykadam.pixelboard.extension.govorun.ReikoVoicePillOverlay.CloudGlowBgView[] livePosBg =
                             new com.akshaykadam.pixelboard.extension.govorun.ReikoVoicePillOverlay.CloudGlowBgView[1];
                     final android.widget.TextView[] livePosLbl = new android.widget.TextView[1];
+                    final java.util.function.Consumer<Boolean> setHeightDragVisuals = (dragging) -> {
+                        boolean on = Boolean.TRUE.equals(dragging);
+                        if (heightDragMode[0] == on) return;
+                        heightDragMode[0] = on;
+                        try {
+                            android.app.AlertDialog ad = dlgRef[0];
+                            if (ad != null && ad.getWindow() != null) {
+                                android.view.Window win = ad.getWindow();
+                                if (on) {
+                                    savedDlgBg[0] = win.getDecorView().getBackground();
+                                    savedDim[0] = win.getAttributes() != null ? win.getAttributes().dimAmount : 0.5f;
+                                    win.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
+                                    win.setDimAmount(0f);
+                                } else {
+                                    if (savedDlgBg[0] != null) {
+                                        win.setBackgroundDrawable(savedDlgBg[0]);
+                                    }
+                                    win.setDimAmount(savedDim[0]);
+                                }
+                                android.view.View dlgDecor = win.getDecorView();
+                                int titleId = context.getResources().getIdentifier("topPanel", "id", "android");
+                                int btnId = context.getResources().getIdentifier("buttonPanel", "id", "android");
+                                if (titleId != 0) {
+                                    android.view.View tp = dlgDecor.findViewById(titleId);
+                                    if (tp != null) tp.setAlpha(on ? 0f : 1f);
+                                }
+                                if (btnId != 0) {
+                                    android.view.View bp = dlgDecor.findViewById(btnId);
+                                    if (bp != null) bp.setAlpha(on ? 0f : 1f);
+                                }
+                            }
+                            for (int ci = 0; ci < root.getChildCount(); ci++) {
+                                android.view.View ch = root.getChildAt(ci);
+                                boolean keep = (ch == lblTop || ch == seekBars[3]);
+                                ch.setAlpha(on ? (keep ? 1f : 0f) : 1f);
+                            }
+                            if (on) {
+                                android.graphics.drawable.GradientDrawable pillBg = new android.graphics.drawable.GradientDrawable();
+                                pillBg.setColor(android.graphics.Color.argb(185, 18, 20, 28));
+                                pillBg.setCornerRadius(12f * d);
+                                lblTop.setBackground(pillBg);
+                                lblTop.setPadding(Math.round(10f * d), Math.round(4f * d), Math.round(10f * d), Math.round(4f * d));
+                                lblTop.setTextColor(android.graphics.Color.WHITE);
+                                if (seekBars[3] != null) {
+                                    android.graphics.drawable.GradientDrawable sbBg = new android.graphics.drawable.GradientDrawable();
+                                    sbBg.setColor(android.graphics.Color.argb(185, 18, 20, 28));
+                                    sbBg.setCornerRadius(12f * d);
+                                    seekBars[3].setBackground(sbBg);
+                                }
+                            } else {
+                                lblTop.setBackground(null);
+                                lblTop.setPadding(0, 0, 0, 0);
+                                if (seekBars[3] != null) seekBars[3].setBackground(null);
+                            }
+                            if (activityDecor != null && activityDecor.getChildCount() > 0) {
+                                android.view.View contentChild = activityDecor.getChildAt(0);
+                                if (contentChild != null && contentChild != livePosOverlay[0]) {
+                                    contentChild.setAlpha(on ? 0.08f : 1f);
+                                }
+                            }
+                        } catch (Throwable ignored) {}
+                    };
                     final Runnable hideLivePosOverlay = () -> {
+                        setHeightDragVisuals.accept(false);
                         if (activityDecor != null && livePosOverlay[0] != null) {
                             try { activityDecor.removeView(livePosOverlay[0]); } catch (Throwable ignored) {}
                             livePosOverlay[0] = null;
@@ -3896,6 +3964,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                     final Runnable showOrUpdateLivePosOverlay = () -> {
                         if (activityDecor == null) return;
                         animH.removeCallbacks(hideLivePosOverlay);
+                        setHeightDragVisuals.accept(true);
                         int decorW = activityDecor.getWidth();
                         int decorH = activityDecor.getHeight();
                         if (decorW <= 0 || decorH <= 0) return;
@@ -3955,6 +4024,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                         llp.topMargin = Math.round(8f * d);
                         root.addView(lbls[idx], llp);
                         android.widget.SeekBar sb = new android.widget.SeekBar(context);
+                        seekBars[idx] = sb;
                         sb.setMax(maxs[idx] - mins[idx]);
                         sb.setProgress(Math.max(0, Math.min(maxs[idx] - mins[idx], vState[idx] - mins[idx])));
                         sb.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
@@ -3972,7 +4042,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                             }
                             @Override
                             public void onStopTrackingTouch(android.widget.SeekBar bar) {
-                                if (idx == 3) animH.postDelayed(hideLivePosOverlay, 1200L);
+                                if (idx == 3) animH.postDelayed(hideLivePosOverlay, 600L);
                             }
                         });
                         root.addView(sb);
@@ -3999,6 +4069,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                             })
                             .setNegativeButton("Отмена", null)
                             .create();
+                    dlgRef[0] = dlg;
                     dlg.setOnDismissListener(di -> {
                         alive[0] = false;
                         hideLivePosOverlay.run();
@@ -4076,10 +4147,10 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> aboutRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Версия сборки: (261223-0925-29.1) Рэйко",
+                "Версия сборки: (261223-0925-29.2) Рэйко",
                 "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
                 true,
-                () -> Toast.makeText(context, "Рэйко 261223-0925-29.1 • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+                () -> Toast.makeText(context, "Рэйко 261223-0925-29.2 • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
 
         // 0925-20: Clean thematic grouping + live 3-variant menu switcher (Табы / Хаб 2×2 / Аккордеон)
         String curLayout = GboardVoiceSelectorSettings.getSettingsLayout(context);

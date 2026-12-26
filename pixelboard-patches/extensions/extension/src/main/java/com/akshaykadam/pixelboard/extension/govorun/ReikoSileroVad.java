@@ -57,11 +57,12 @@ public final class ReikoSileroVad {
             Class<?> sileroCls = Class.forName("com.k2fsa.sherpa.onnx.SileroVadModelConfig");
             Object sileroCfg = sileroCls.getDeclaredConstructor().newInstance();
             setProp(sileroCls, sileroCfg, "setModel", String.class, vadFile.getAbsolutePath());
-            setProp(sileroCls, sileroCfg, "setThreshold", float.class, 0.5f);
-            setProp(sileroCls, sileroCfg, "setMinSilenceDuration", float.class, 0.4f);
+            // 29.2: Gentle speech threshold & 0.9s silence pause so quiet/calm Russian speech is never chopped into 1s scraps
+            setProp(sileroCls, sileroCfg, "setThreshold", float.class, 0.32f);
+            setProp(sileroCls, sileroCfg, "setMinSilenceDuration", float.class, 0.9f);
             setProp(sileroCls, sileroCfg, "setMinSpeechDuration", float.class, 0.25f);
             setProp(sileroCls, sileroCfg, "setWindowSize", int.class, WINDOW_SIZE);
-            setProp(sileroCls, sileroCfg, "setMaxSpeechDuration", float.class, 9.0f);
+            setProp(sileroCls, sileroCfg, "setMaxSpeechDuration", float.class, 18.0f);
 
             Class<?> vadCfgCls = Class.forName("com.k2fsa.sherpa.onnx.VadModelConfig");
             Object vadCfg = vadCfgCls.getDeclaredConstructor().newInstance();
@@ -83,8 +84,9 @@ public final class ReikoSileroVad {
                 ReikoVoiceLogger.logEvent(ctx, "VAD", "silero_ready",
                         new JSONObject()
                                 .put("file_bytes", vadFile.length())
-                                .put("min_silence_s", 0.4)
-                                .put("max_speech_s", 9.0));
+                                .put("threshold", 0.32)
+                                .put("min_silence_s", 0.9)
+                                .put("max_speech_s", 18.0));
             } catch (Throwable ignored) {}
             try {
                 return new ReikoSileroVad(vadInstance);

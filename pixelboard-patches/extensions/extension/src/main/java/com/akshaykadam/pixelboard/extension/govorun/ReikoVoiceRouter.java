@@ -486,6 +486,7 @@ public final class ReikoVoiceRouter {
                 final StringBuilder committedChunks = new StringBuilder();
                 final AtomicBoolean rejectedBySv = new AtomicBoolean(false);
                 final LinkedBlockingQueue<AudioSegment> decodeQueue = new LinkedBlockingQueue<AudioSegment>();
+                final java.util.concurrent.atomic.AtomicInteger pendingFinalDecodes = new java.util.concurrent.atomic.AtomicInteger(0);
                 final boolean livePartialEnabled = GboardVoiceSelectorSettings.isLivePartialTextEnabled(appCtx);
                 final boolean debugWavOn = ReikoAudioDebugStore.isEnabled(appCtx);
 
@@ -531,7 +532,8 @@ public final class ReikoVoiceRouter {
                         stopGovorunDictation("Не удалось открыть микрофон (AudioRecord)", true);
                         return;
                     }
-                    if (GboardVoiceSelectorSettings.isNoiseSuppressorEnabled(appCtx)) {
+                    // 29.2: Avoid double noise suppression — VOICE_RECOGNITION already applies OEM DSP filtering
+                    if (usedSource == MediaRecorder.AudioSource.MIC && GboardVoiceSelectorSettings.isNoiseSuppressorEnabled(appCtx)) {
                         try {
                             if (NoiseSuppressor.isAvailable()) {
                                 ns = NoiseSuppressor.create(rec.getAudioSessionId());
@@ -556,7 +558,10 @@ public final class ReikoVoiceRouter {
                                     break;
                                 }
                                 if (seg.isPoison) break;
-                                if (CANCELLED.get() || sessionCancelled.get() || !sessionId.equals(activeSessionId)) continue;
+                                if (CANCELLED.get() || sessionCancelled.get() || !sessionId.equals(activeSessionId)) {
+                                    pendingFinalDecodes.decrementAndGet();
+                                    continue;
+                                }
                                 long tDec0 = SystemClock.uptimeMillis();
                                 long queueWaitMs = Math.max(0L, tDec0 - seg.enqueuedAtMs);
                                 try {
@@ -627,6 +632,8 @@ public final class ReikoVoiceRouter {
                                     try {
                                         ReikoVoiceLogger.log(appCtx, "ERR", "async_chunk: " + e.getClass().getSimpleName() + ": " + e.getMessage());
                                     } catch (Throwable ignored) {}
+                                } finally {
+                                    pendingFinalDecodes.decrementAndGet();
                                 }
                             }
                         }
@@ -693,7 +700,7 @@ public final class ReikoVoiceRouter {
                                 List<float[]> readySegs = sileroVad.drainSegments();
                                 if (!readySegs.isEmpty()) {
                                     for (float[] segSamples : readySegs) {
-                                        decodeQueue.offer(new AudioSegment(segSamples, null, false, "silero_vad"));
+                                        pendingFinalDecodes.incrementAndGet(); decodeQueue.offer(new AudioSegment(segSamples, null, false, "silero_vad"));
                                     }
                                     activePcm.reset();
                                     chunkStartMs = nowMs;
@@ -713,7 +720,7 @@ public final class ReikoVoiceRouter {
                                     activePcm.reset();
                                     chunkStartMs = nowMs;
                                     silenceStartMs = 0L;
-                                    decodeQueue.offer(new AudioSegment(null, cutBytes, false, "rms_pause"));
+                                    pendingFinalDecodes.incrementAndGet(); decodeQueue.offer(new AudioSegment(null, cutBytes, false, "rms_pause"));
                                     try {
                                         ReikoVoiceLogger.logEvent(appCtx, "GIGAAM", "VAD_CUT",
                                                 new JSONObject().put("chunk_ms", chunkDurMs).put("silence_ms", silenceDurMs).put("bytes", cutBytes.length));
@@ -721,16 +728,22 @@ public final class ReikoVoiceRouter {
                                 }
                             }
 
-                            // Live partial decodes ONLY when queue is idle so partials never stall real chunk decoding
+                            // 29.2: Live partial decodes ONLY when decoder & queue are 100% idle, capped to last 6s so it never stalls final chunks
                             if (livePartialEnabled
                                     && decodeQueue.isEmpty()
+                                    && pendingFinalDecodes.get() == 0
+                                    && !ReikoGigaAmEngine.isDecodeBusy()
                                     && activePcm.size() >= 19200
                                     && recentPeakRms >= 260
-                                    && nowMs - lastPartialMs >= 1150L
+                                    && nowMs - lastPartialMs >= 1250L
                                     && partialBusy.compareAndSet(false, true)) {
                                 lastPartialMs = nowMs;
                                 recentPeakRms = 0;
-                                final byte[] tailSnap = activePcm.toByteArray();
+                                byte[] rawTail = activePcm.toByteArray();
+                                final int maxPartialBytes = 192000; // 6.0 s at 16 kHz mono 16-bit
+                                final byte[] tailSnap = rawTail.length > maxPartialBytes
+                                        ? java.util.Arrays.copyOfRange(rawTail, rawTail.length - maxPartialBytes, rawTail.length)
+                                        : rawTail;
                                 final String partialSession = sessionId;
                                 new Thread(new Runnable() {
                                     @Override
@@ -802,12 +815,12 @@ public final class ReikoVoiceRouter {
                         if (usingSilero) {
                             List<float[]> tailSegs = sileroVad.flushAndDrain();
                             for (float[] segSamples : tailSegs) {
-                                decodeQueue.offer(new AudioSegment(segSamples, null, false, "silero_flush"));
+                                pendingFinalDecodes.incrementAndGet(); decodeQueue.offer(new AudioSegment(segSamples, null, false, "silero_flush"));
                             }
                         } else {
                             byte[] tailRaw = activePcm.toByteArray();
                             if (tailRaw.length >= 3200) {
-                                decodeQueue.offer(new AudioSegment(null, tailRaw, false, "rms_tail"));
+                                pendingFinalDecodes.incrementAndGet(); decodeQueue.offer(new AudioSegment(null, tailRaw, false, "rms_tail"));
                             }
                         }
                         decodeQueue.offer(new AudioSegment(null, null, true, "eof"));

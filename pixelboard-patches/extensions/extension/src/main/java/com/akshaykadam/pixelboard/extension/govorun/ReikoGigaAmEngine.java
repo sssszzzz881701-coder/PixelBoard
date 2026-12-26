@@ -25,7 +25,12 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public final class ReikoGigaAmEngine {
     private static final Object INIT_LOCK = new Object();
-    private static final Object DECODE_LOCK = new Object();
+    private static final java.util.concurrent.locks.ReentrantLock DECODE_LOCK =
+            new java.util.concurrent.locks.ReentrantLock(true);
+
+    public static boolean isDecodeBusy() {
+        return DECODE_LOCK.isLocked();
+    }
     private static final AtomicInteger INIT_COUNT = new AtomicInteger(0);
     private static final AtomicBoolean PREWARMING = new AtomicBoolean(false);
 
@@ -184,8 +189,11 @@ public final class ReikoGigaAmEngine {
             cachedActiveDecodeMethod = actualMethod;
             if (oldRec != null && oldRec != rec) {
                 // Release previous native recognizer safely outside decode lock or after swapping
-                synchronized (DECODE_LOCK) {
+                DECODE_LOCK.lock();
+                try {
                     releaseQuietly(oldRec);
+                } finally {
+                    DECODE_LOCK.unlock();
                 }
             }
 
@@ -223,13 +231,14 @@ public final class ReikoGigaAmEngine {
         }
         long t4 = -1L;
         long t6 = -1L;
-        synchronized (DECODE_LOCK) {
-            try {
-                t4 = measureSingleBench(appCtx, dir, testSamples, 4);
-                t6 = measureSingleBench(appCtx, dir, testSamples, 6);
-            } catch (Throwable e) {
-                return "Ошибка теста CPU: " + e.getClass().getSimpleName() + ": " + e.getMessage();
-            }
+        DECODE_LOCK.lock();
+        try {
+            t4 = measureSingleBench(appCtx, dir, testSamples, 4);
+            t6 = measureSingleBench(appCtx, dir, testSamples, 6);
+        } catch (Throwable e) {
+            return "Ошибка теста CPU: " + e.getClass().getSimpleName() + ": " + e.getMessage();
+        } finally {
+            DECODE_LOCK.unlock();
         }
         int best = (t6 > 0L && (t4 <= 0L || t6 < t4)) ? 6 : 4;
         GboardVoiceSelectorSettings.setGigaAmThreads(appCtx, best);
@@ -340,7 +349,15 @@ public final class ReikoGigaAmEngine {
         Object preRec = getOrInitRecognizer(ctx);
         long tLockWait0 = SystemClock.uptimeMillis();
         long prepMs = tLockWait0 - tPrep0;
-        synchronized (DECODE_LOCK) {
+        if (!isFinal) {
+            // 29.2: Partials must NEVER block or queue behind final chunks
+            if (!DECODE_LOCK.tryLock()) {
+                return "";
+            }
+        } else {
+            DECODE_LOCK.lock();
+        }
+        try {
             long lockWaitMs = SystemClock.uptimeMillis() - tLockWait0;
             // Re-read cachedRecognizer inside DECODE_LOCK so config-change releaseQuietly(oldRec) can never cause UAF
             Object rec = cachedRecognizer != null ? cachedRecognizer : preRec;
@@ -383,6 +400,8 @@ public final class ReikoGigaAmEngine {
             } finally {
                 try { stream.getClass().getMethod("release").invoke(stream); } catch (Throwable ignored) {}
             }
+        } finally {
+            DECODE_LOCK.unlock();
         }
     }
 
