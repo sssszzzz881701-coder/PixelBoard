@@ -6,7 +6,6 @@ import android.graphics.Color;
 import android.graphics.ColorFilter;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
-import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.RectF;
 import android.graphics.Shader;
@@ -15,9 +14,10 @@ import android.graphics.drawable.Drawable;
 import com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings;
 
 /**
- * Dynamic microphone badge factory for PixelBoard 1.4.2 (voice-step2):
- * - gigaam / govorun: Gemini Live-inspired purple-pink sound-wave bars + 4-point spark crest.
- * - rambler / standard: crisp native-style minimal microphone icon.
+ * Dynamic microphone badge factory (0925-27):
+ * - Idle: crisp bright white (#FFFFFFFF) minimal microphone silhouette (immune to grey tint).
+ * - Active recording (gigaam / govorun): vivid purple-magenta gradient (#A855F7 -> #D946EF)
+ *   with soft ambient halo, paired with smooth breathing pulse in GboardTrackpadRuntime.
  */
 public final class ReikoMicBadgeFactory {
     private static final java.util.Map<String, Drawable> CACHE =
@@ -59,7 +59,6 @@ public final class ReikoMicBadgeFactory {
         private final float density;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF rect = new RectF();
-        private final Path path = new Path();
         private Shader cachedShader;
         private float cachedW = -1f;
         private float cachedH = -1f;
@@ -70,18 +69,17 @@ public final class ReikoMicBadgeFactory {
             this.density = density;
         }
 
-        private Shader ensureGradient(float w, float h) {
+        private Shader ensurePurpleGradient(float w, float h) {
             if (cachedShader == null || cachedW != w || cachedH != h) {
                 cachedW = w;
                 cachedH = h;
                 cachedShader = new LinearGradient(
-                        0f, h * 0.15f, w, h * 0.85f,
+                        0f, h * 0.12f, w, h * 0.88f,
                         new int[] {
-                                Color.parseColor("#FF8B5CF6"), // violet
-                                Color.parseColor("#FFD946EF"), // magenta-pink
-                                Color.parseColor("#FFF472B6")  // dusty rose-pink
+                                Color.parseColor("#FFA855F7"), // vivid purple
+                                Color.parseColor("#FFD946EF")  // bright magenta-purple
                         },
-                        new float[] { 0f, 0.55f, 1f },
+                        new float[] { 0f, 1f },
                         Shader.TileMode.CLAMP);
             }
             return cachedShader;
@@ -97,85 +95,41 @@ public final class ReikoMicBadgeFactory {
             float cy = h * 0.5f;
             float s = Math.min(w, h);
 
-            boolean isGeminiLiveStyle = GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(engine)
+            boolean isPurpleEngine = GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(engine)
                     || GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(engine);
 
-            if (isGeminiLiveStyle) {
-                // Soft purple-pink ambient glow halo (stronger when active)
-                paint.setShader(null);
-                paint.setStyle(Paint.Style.FILL);
-                paint.setColor(active ? Color.parseColor("#4DD946EF") : Color.parseColor("#248B5CF6"));
-                canvas.drawCircle(cx, cy, s * 0.45f, paint);
-
-                // Gemini Live-style 3 rounded sound-wave bars with violet-pink gradient
-                paint.setShader(ensureGradient(w, h));
-                paint.setStyle(Paint.Style.FILL);
-                float barW = s * 0.115f;
-                float r = barW * 0.5f;
-                float gap = s * 0.175f;
-
-                float hLeft = s * (active ? 0.34f : 0.25f);
-                float hMid  = s * (active ? 0.52f : 0.44f);
-                float hRight = s * (active ? 0.38f : 0.30f);
-
-                // Left bar
-                rect.set(cx - gap - barW * 0.5f, cy - hLeft * 0.5f + s * 0.03f,
-                        cx - gap + barW * 0.5f, cy + hLeft * 0.5f + s * 0.03f);
-                canvas.drawRoundRect(rect, r, r, paint);
-                // Center bar
-                rect.set(cx - barW * 0.5f, cy - hMid * 0.5f + s * 0.03f,
-                        cx + barW * 0.5f, cy + hMid * 0.5f + s * 0.03f);
-                canvas.drawRoundRect(rect, r, r, paint);
-                // Right bar
-                rect.set(cx + gap - barW * 0.5f, cy - hRight * 0.5f + s * 0.03f,
-                        cx + gap + barW * 0.5f, cy + hRight * 0.5f + s * 0.03f);
-                canvas.drawRoundRect(rect, r, r, paint);
-
-                // Subtle 4-point spark at top-right (Gemini Live signature)
-                float bx = cx + s * 0.26f;
-                float by = cy - s * 0.24f;
-                float sr = s * 0.125f;
-                path.reset();
-                path.moveTo(bx, by - sr);
-                path.lineTo(bx + sr * 0.32f, by - sr * 0.32f);
-                path.lineTo(bx + sr, by);
-                path.lineTo(bx + sr * 0.32f, by + sr * 0.32f);
-                path.lineTo(bx, by + sr);
-                path.lineTo(bx - sr * 0.32f, by + sr * 0.32f);
-                path.lineTo(bx - sr, by);
-                path.lineTo(bx - sr * 0.32f, by - sr * 0.32f);
-                path.close();
-                paint.setShader(null);
-                paint.setColor(GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(engine)
-                        ? Color.parseColor("#FF7CC49A") // subtle mint dot for Govorun 2 distinction
-                        : Color.parseColor("#FFF9A8D4")); // soft rose spark for GigaAM-v4
-                canvas.drawPath(path, paint);
-                return;
-            }
-
-            // Standard / Rambler: crisp neutral microphone icon
-            paint.setShader(null);
-            int primaryColor = active ? Color.parseColor("#FF8AB4F8") : Color.parseColor("#FFE8EAED");
+            // Soft purple ambient halo ONLY while actively recording
             if (active) {
+                paint.setShader(null);
                 paint.setStyle(Paint.Style.FILL);
-                paint.setColor(Color.parseColor("#338AB4F8"));
-                canvas.drawCircle(cx, cy, s * 0.45f, paint);
+                paint.setColor(isPurpleEngine ? Color.parseColor("#44A855F7") : Color.parseColor("#388AB4F8"));
+                canvas.drawCircle(cx, cy, s * 0.46f, paint);
             }
+
+            // Crisp clean microphone silhouette: bright white when idle, bright purple when recording
+            if (active && isPurpleEngine) {
+                paint.setShader(ensurePurpleGradient(w, h));
+            } else {
+                paint.setShader(null);
+                paint.setColor(active ? Color.parseColor("#FF8AB4F8") : Color.WHITE);
+            }
+
+            // Mic capsule
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(primaryColor);
-            float capW = s * 0.22f;
-            float capH = s * 0.36f;
-            float capTop = cy - s * 0.26f;
+            float capW = s * 0.24f;
+            float capH = s * 0.40f;
+            float capTop = cy - s * 0.29f;
             rect.set(cx - capW * 0.5f, capTop, cx + capW * 0.5f, capTop + capH);
             canvas.drawRoundRect(rect, capW * 0.5f, capW * 0.5f, paint);
 
+            // Mic cradle arc + stem + base
             paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(Math.max(1.5f, s * 0.065f));
+            paint.setStrokeWidth(Math.max(1.8f, s * 0.075f));
             paint.setStrokeCap(Paint.Cap.ROUND);
-            rect.set(cx - s * 0.20f, cy - s * 0.14f, cx + s * 0.20f, cy + s * 0.20f);
+            rect.set(cx - s * 0.22f, cy - s * 0.14f, cx + s * 0.22f, cy + s * 0.22f);
             canvas.drawArc(rect, 0f, 180f, false, paint);
-            canvas.drawLine(cx, cy + s * 0.20f, cx, cy + s * 0.31f, paint);
-            canvas.drawLine(cx - s * 0.12f, cy + s * 0.31f, cx + s * 0.12f, cy + s * 0.31f, paint);
+            canvas.drawLine(cx, cy + s * 0.22f, cx, cy + s * 0.34f, paint);
+            canvas.drawLine(cx - s * 0.13f, cy + s * 0.34f, cx + s * 0.13f, cy + s * 0.34f, paint);
         }
 
         @Override
@@ -196,8 +150,8 @@ public final class ReikoMicBadgeFactory {
 
         @Override
         public void setColorFilter(ColorFilter colorFilter) {
-            paint.setColorFilter(colorFilter);
-            invalidateSelf();
+            // Intentionally ignore Gboard's grey toolbar tint so idle stays pure white
+            // and active recording stays vivid purple!
         }
 
         @Override

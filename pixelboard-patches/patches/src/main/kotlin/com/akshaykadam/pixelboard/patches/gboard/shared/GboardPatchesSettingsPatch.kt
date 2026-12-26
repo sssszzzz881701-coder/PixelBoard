@@ -20,7 +20,6 @@ import com.akshaykadam.pixelboard.patches.gboard.features.emoji.gboardCandidateE
 import com.akshaykadam.pixelboard.patches.gboard.features.emoji.gboardEmojiFrequentPatch
 import com.akshaykadam.pixelboard.patches.gboard.features.emoji.gboardEmojiSearchFallbackPatch
 import com.akshaykadam.pixelboard.patches.gboard.features.clipboard.gboardClipboardClearBytecodePatch
-import com.akshaykadam.pixelboard.patches.gboard.features.clipboard.gboardClipboardSyncPatch
 import com.akshaykadam.pixelboard.patches.gboard.features.clipboard.gboardClipboardHistorySliderPatch
 import com.akshaykadam.pixelboard.patches.gboard.features.clipboard.gboardClipboardRecentLimitPatch
 import com.akshaykadam.pixelboard.patches.gboard.features.clipboard.gboardClipboardTextLimitPatch
@@ -57,7 +56,6 @@ internal val gboardPatchesSettingsPatch = resourcePatch(
         gboardEmojiFrequentPatch,
         gboardEmojiSearchFallbackPatch,
         gboardClipboardClearBytecodePatch,
-        gboardClipboardSyncPatch,
         gboardClipboardHistorySliderPatch,
         gboardClipboardRecentLimitPatch,
         gboardClipboardTextLimitPatch,
@@ -729,7 +727,7 @@ internal fun Element.setAndroidAttribute(localName: String, value: String) {
     }
 }
 
-internal const val PIXELBOARD_SETTINGS_TITLE = "Настройки (261223-0925-26) Рэйко"
+internal const val PIXELBOARD_SETTINGS_TITLE = "Настройки (261223-0925-27) Рэйко"
 internal const val PIXELBOARD_SPELL_CHECKER_LABEL = "Проверка орфографии Рэйко"
 internal const val PIXELBOARD_SPELL_CHECKER_SETTINGS_LABEL = "Настройки проверки орфографии Рэйко"
 internal const val GBOARD_SETTINGS_ACTIVITY_CLASS =

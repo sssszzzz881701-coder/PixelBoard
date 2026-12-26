@@ -511,6 +511,55 @@ public final class GboardTrackpadRuntime {
             return x >= left && x <= right && y >= top && y <= bottom;
         }
 
+        private android.animation.AnimatorSet micPulseAnim;
+        private View micPulseTarget;
+
+        private void updateMicPulseAnimation(ImageView iv, boolean active) {
+            if (iv == null) return;
+            if (active) {
+                if (micPulseAnim != null && micPulseAnim.isRunning() && micPulseTarget == iv) {
+                    return;
+                }
+                stopMicPulseAnimation();
+                android.animation.ObjectAnimator sx = android.animation.ObjectAnimator.ofFloat(iv, "scaleX", 0.94f, 1.12f);
+                sx.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+                sx.setRepeatMode(android.animation.ValueAnimator.REVERSE);
+                android.animation.ObjectAnimator sy = android.animation.ObjectAnimator.ofFloat(iv, "scaleY", 0.94f, 1.12f);
+                sy.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+                sy.setRepeatMode(android.animation.ValueAnimator.REVERSE);
+                android.animation.ObjectAnimator al = android.animation.ObjectAnimator.ofFloat(iv, "alpha", 0.72f, 1.0f);
+                al.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+                al.setRepeatMode(android.animation.ValueAnimator.REVERSE);
+                android.animation.AnimatorSet set = new android.animation.AnimatorSet();
+                set.playTogether(sx, sy, al);
+                set.setDuration(680L);
+                set.setInterpolator(new android.view.animation.AccelerateDecelerateInterpolator());
+                set.start();
+                micPulseAnim = set;
+                micPulseTarget = iv;
+            } else {
+                stopMicPulseAnimation();
+                iv.setScaleX(1f);
+                iv.setScaleY(1f);
+                iv.setAlpha(1f);
+            }
+        }
+
+        private void stopMicPulseAnimation() {
+            if (micPulseAnim != null) {
+                try {
+                    micPulseAnim.cancel();
+                } catch (Throwable ignored) {}
+                micPulseAnim = null;
+            }
+            if (micPulseTarget != null) {
+                micPulseTarget.setScaleX(1f);
+                micPulseTarget.setScaleY(1f);
+                micPulseTarget.setAlpha(1f);
+                micPulseTarget = null;
+            }
+        }
+
         private void refreshGovorunBadge(View micView, Context ctx) {
             if (micView == null || ctx == null) return;
             try {
@@ -518,18 +567,21 @@ public final class GboardTrackpadRuntime {
                 if (iv == null) return;
                 String engine = GboardVoiceSelectorSettings.getActiveEngine(ctx);
                 if (!GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(engine)
-                        && !GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(engine)) return;
-                boolean active = ReikoVoiceRouter.isGovorunListening();
-                Drawable cur = iv.getDrawable();
-                if (ReikoMicBadgeFactory.isCustomBadgeDrawable(cur)
-                        && engine.equals(ReikoMicBadgeFactory.getBadgeEngine(cur))
-                        && ReikoMicBadgeFactory.isBadgeActive(cur) == active) {
+                        && !GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(engine)) {
+                    stopMicPulseAnimation();
                     return;
                 }
-                Drawable badge = ReikoMicBadgeFactory.createMicIcon(ctx, engine, active);
+                boolean active = ReikoVoiceRouter.isGovorunListening();
                 iv.clearColorFilter();
                 iv.setImageTintList(null);
-                iv.setImageDrawable(badge);
+                Drawable cur = iv.getDrawable();
+                if (!(ReikoMicBadgeFactory.isCustomBadgeDrawable(cur)
+                        && engine.equals(ReikoMicBadgeFactory.getBadgeEngine(cur))
+                        && ReikoMicBadgeFactory.isBadgeActive(cur) == active)) {
+                    Drawable badge = ReikoMicBadgeFactory.createMicIcon(ctx, engine, active);
+                    iv.setImageDrawable(badge);
+                }
+                updateMicPulseAnimation(iv, active);
             } catch (Throwable ignored) {
             }
         }

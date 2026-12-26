@@ -818,70 +818,14 @@ public final class ReikoVoicePillOverlay {
             }
         });
 
+        // 0925-27: Seamless borderless CloudGlowBgView directly in decor (zero frosted-glass capsule edges!)
         int initScreenW = ctx.getResources().getDisplayMetrics().widthPixels;
         int targetCloudW = Math.round(initScreenW * (isFieldMode ? 0.62f : (GboardVoiceSelectorSettings.getCloudWidthPct(ctx) / 100f)));
-        int[] dScreen = new int[2];
-        decor.getLocationOnScreen(dScreen);
-        int popX = Math.max(0, (initScreenW - targetCloudW) / 2);
-        int popY = dScreen[1] + topMarginPx;
-        boolean attachedInPopup = false;
-
-        if (decor.isAttachedToWindow() && decor.getWindowToken() != null) {
-            try {
-                Dialog dlg = new Dialog(ctx, android.R.style.Theme_Translucent_NoTitleBar);
-                dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
-                dlg.setCancelable(false);
-                dlg.setCanceledOnTouchOutside(false);
-                dlg.setContentView(root, new ViewGroup.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-                Window dw = dlg.getWindow();
-                if (dw != null) {
-                    // Strictly NO FLAG_BLUR_BEHIND (which blurs the whole screen/keyboard)!
-                    // Use Window.setBackgroundBlurRadius() with a rounded translucent capsule background
-                    // so GPU blur applies ONLY inside the cloud behind the letters!
-                    dw.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND
-                            | WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
-                    dw.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                            | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-                            | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-                            | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-                            | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS);
-                    GradientDrawable blurMask = new GradientDrawable();
-                    blurMask.setShape(GradientDrawable.RECTANGLE);
-                    blurMask.setCornerRadius(pillHeightPx * 0.5f);
-                    blurMask.setColor(Color.argb(10, 255, 255, 255));
-                    dw.setBackgroundDrawable(blurMask);
-                    if (Build.VERSION.SDK_INT >= 31) {
-                        int userBlur = Math.max(12, GboardVoiceSelectorSettings.getCloudLensBlur(ctx));
-                        int blurPx = Math.min(44, Math.round(userBlur * 1.8f));
-                        dw.setBackgroundBlurRadius(blurPx);
-                    }
-                    WindowManager.LayoutParams lp = dw.getAttributes();
-                    lp.type = WindowManager.LayoutParams.TYPE_APPLICATION_PANEL;
-                    lp.token = decor.getWindowToken();
-                    lp.gravity = Gravity.TOP | Gravity.START;
-                    lp.x = popX;
-                    lp.y = popY;
-                    lp.width = targetCloudW;
-                    lp.height = pillHeightPx;
-                    lp.dimAmount = 0f;
-                    dw.setAttributes(lp);
-                }
-                dlg.show();
-                currentCloudDialog = dlg;
-                currentCloudPopupTopPx = popY;
-                currentCloudPopupHeightPx = pillHeightPx;
-                attachedInPopup = true;
-            } catch (Throwable ignored) {
-                currentCloudDialog = null;
-            }
-        }
-        if (!attachedInPopup) {
-            FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(
-                    targetCloudW, pillHeightPx, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-            flp.topMargin = topMarginPx;
-            decor.addView(root, flp);
-        }
+        currentCloudDialog = null;
+        FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(
+                targetCloudW, pillHeightPx, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        flp.topMargin = topMarginPx;
+        decor.addView(root, flp);
         root.setAlpha(0f);
         root.setScaleX(0.86f);
         root.setScaleY(0.86f);
@@ -1245,14 +1189,15 @@ public final class ReikoVoicePillOverlay {
 
             }
 
-            // 0925-25: Softer, airier purple tint so real GPU backdrop blur shines cleanly behind letters
-            float effViolet = violetRatio * 0.58f;
-            int coreR = Math.round(30 + (82 - 30) * effViolet);
-            int coreG = Math.round(34 + (38 - 34) * effViolet);
-            int coreB = Math.round(48 + (168 - 48) * effViolet);
-            int mistR = Math.round(46 + (116 - 46) * effViolet);
-            int mistG = Math.round(50 + (68 - 50) * effViolet);
-            int mistB = Math.round(72 + (208 - 72) * effViolet);
+            // 0925-27: Seamless borderless cloud — denser dark-violet core right behind letters/waveform/×
+            // so white text reads crisply even on pure white backgrounds, fading smoothly to 0% alpha at edges
+            float effViolet = violetRatio * 0.64f;
+            int coreR = Math.round(22 + (74 - 22) * effViolet);
+            int coreG = Math.round(24 + (32 - 24) * effViolet);
+            int coreB = Math.round(38 + (158 - 38) * effViolet);
+            int mistR = Math.round(38 + (108 - 38) * effViolet);
+            int mistG = Math.round(42 + (58 - 42) * effViolet);
+            int mistB = Math.round(64 + (198 - 64) * effViolet);
             if (decoding) {
                 coreR = Math.min(255, coreR + 20);
                 coreB = Math.min(255, coreB + 26);
@@ -1285,7 +1230,7 @@ public final class ReikoVoicePillOverlay {
                 float cy = (lb[1] + driftY) * h;
                 float rx = Math.max(1f, lb[2] * w * pulse);
                 float ry = Math.max(1f, lb[3] * h * (1.0f + (organicRatio - 0.5f) * 0.18f));
-                float aPeak = Math.min(0.76f, lb[4] * opacityRatio * 0.78f * veilBoost);
+                float aPeak = Math.min(0.90f, lb[4] * opacityRatio * 0.96f * veilBoost);
                 int c0 = Color.argb(Math.round(255f * aPeak), coreR, coreG, coreB);
                 int c1 = Color.argb(Math.round(255f * aPeak * 0.64f), coreR, coreG, coreB);
                 int c2 = Color.argb(Math.round(255f * aPeak * 0.22f), mistR, mistG, mistB);
