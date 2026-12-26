@@ -36,14 +36,28 @@ public final class ReikoTextCorrector {
     public static String getModeLabel(int mode) {
         switch (mode) {
             case MODE_STYLE:
-                return "Текущий стиль диктовки";
+                return "🎯 Стиль диктовки";
             case MODE_SMOOTH:
-                return "Связно";
+                return "📝 Перефразировать связно";
             case MODE_LIGHT:
-                return "Лёгкая правка";
+                return "🪶 Лёгкая правка";
             case MODE_FIX:
             default:
-                return "Исправить ошибки";
+                return "✨ Исправить ошибки";
+        }
+    }
+
+    public static String getShortModeLabel(int mode) {
+        switch (mode) {
+            case MODE_STYLE:
+                return "🎯 Стиль";
+            case MODE_SMOOTH:
+                return "📝 Связно";
+            case MODE_LIGHT:
+                return "🪶 Лёгкая";
+            case MODE_FIX:
+            default:
+                return "✨ Исправить";
         }
     }
 

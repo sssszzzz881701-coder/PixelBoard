@@ -767,9 +767,10 @@ public final class ReikoVoiceRouter {
         if (text == null || text.trim().isEmpty()) return;
         ReikoVoicePillOverlay.haptic(appCtx, ReikoVoicePillOverlay.HAPTIC_DONE);
         final boolean shouldImprove = IMPROVE_NEXT_COMMIT.getAndSet(false);
+        final int swipeMode = ReikoAiFloatingOverlay.getSwipeUpDefaultMode(appCtx);
         final String rawTrimmed = text.trim();
         final String trimmed = shouldImprove
-                ? ReikoTextCorrector.correct(rawTrimmed, ReikoTextCorrector.MODE_FIX)
+                ? ReikoTextCorrector.correct(rawTrimmed, swipeMode)
                 : rawTrimmed;
         final boolean backupOnHide = keyboardHiddenDuringSession;
         MAIN.post(new Runnable() {
@@ -804,9 +805,9 @@ public final class ReikoVoiceRouter {
                         } catch (Throwable ignored) {}
                         toast(appCtx, "Не успела в поле — сохранила в черновики голоса");
                     } else {
-                        if (shouldImprove && !trimmed.equals(rawTrimmed)) {
+                        if (shouldImprove) {
                             ReikoAiFloatingOverlay.showUndoAfterVoiceImprove(
-                                    GboardTrackpadRuntime.getCurrentIme(), rawTrimmed, trimmed);
+                                    GboardTrackpadRuntime.getCurrentIme(), rawTrimmed, trimmed, swipeMode);
                         }
                         if (backupOnHide) {
                             ReikoVoiceDraftStore.addDraft(appCtx, trimmed);
@@ -1112,9 +1113,11 @@ public final class ReikoVoiceRouter {
         if (!LISTENING.get()) return;
         IMPROVE_NEXT_COMMIT.set(true);
         Context ctx = activeAppContext;
+        int swipeMode = ReikoAiFloatingOverlay.getSwipeUpDefaultMode(ctx);
         if (ctx != null) {
-            ReikoVoiceLogger.log(ctx, "TOGGLE", "stop_and_improve_requested");
+            ReikoVoiceLogger.log(ctx, "TOGGLE", "stop_and_improve_requested mode=" + swipeMode);
         }
+        ReikoAiFloatingOverlay.showProcessingStatus(GboardTrackpadRuntime.getCurrentIme(), swipeMode);
         stopGovorunDictation("Улучшаю…", false);
     }
 

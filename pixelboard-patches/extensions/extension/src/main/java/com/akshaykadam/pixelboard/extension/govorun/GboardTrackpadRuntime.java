@@ -569,6 +569,7 @@ public final class GboardTrackpadRuntime {
                 if (!GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(engine)
                         && !GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(engine)) {
                     stopMicPulseAnimation();
+                    ReikoAiFloatingOverlay.setMicPulseOverlayVisible(getCurrentIme(), false);
                     return;
                 }
                 boolean active = ReikoVoiceRouter.isGovorunListening();
@@ -582,6 +583,7 @@ public final class GboardTrackpadRuntime {
                     iv.setImageDrawable(badge);
                 }
                 updateMicPulseAnimation(iv, active);
+                ReikoAiFloatingOverlay.setMicPulseOverlayVisible(getCurrentIme(), active);
             } catch (Throwable ignored) {
             }
         }

@@ -1,6 +1,9 @@
 package com.akshaykadam.pixelboard.extension.govorun;
 
+import android.animation.ValueAnimator;
 import android.content.Context;
+import android.content.SharedPreferences;
+import android.view.animation.LinearInterpolator;
 import android.content.res.Configuration;
 import android.graphics.Canvas;
 import android.graphics.LinearGradient;
@@ -45,12 +48,22 @@ public final class ReikoAiFloatingOverlay {
 
     private static ViewGroup currentHost;
 
-    // PopupWindow-backed floating cluster (↺ + circular И✨) & 4-mode menu
+    private static final String PREF_AI_OVERLAY = "reiko_ai_overlay_prefs";
+    private static final String KEY_SWIPE_UP_MODE = "swipe_up_mode";
+
+    // PopupWindow-backed floating cluster (↺ + circular И✦), mic link, status pill & 4-mode menu
     private static PopupWindow aiClusterPopup;
+    private static PopupWindow micLinkPopup;
     private static LinearLayout aiCluster;
     private static FrameLayout undoBtn;
     private static FrameLayout aiBtn;
     private static PopupWindow aiMenuPopup;
+    private static PopupWindow statusPillPopup;
+    private static ValueAnimator aiProcessingAnim;
+
+    // Unclipped wide neon pulse rings centered on mic button during active recording
+    private static PopupWindow micPulsePopup;
+    private static MicPulseRingsView micPulseRingsView;
 
     // Swipe-left cancel overlay (soft smoky purple enveloping mic + red × on left)
     private static FrameLayout swipeLeftBar;
@@ -104,18 +117,100 @@ public final class ReikoAiFloatingOverlay {
         });
     }
 
+    public static int getSwipeUpDefaultMode(Context ctx) {
+        if (ctx == null) return ReikoTextCorrector.MODE_FIX;
+        try {
+            SharedPreferences sp = ctx.getSharedPreferences(PREF_AI_OVERLAY, Context.MODE_PRIVATE);
+            int m = sp.getInt(KEY_SWIPE_UP_MODE, ReikoTextCorrector.MODE_FIX);
+            if (m < ReikoTextCorrector.MODE_FIX || m > ReikoTextCorrector.MODE_LIGHT) {
+                return ReikoTextCorrector.MODE_FIX;
+            }
+            return m;
+        } catch (Throwable ignored) {
+            return ReikoTextCorrector.MODE_FIX;
+        }
+    }
+
+    public static void setSwipeUpDefaultMode(Context ctx, int mode) {
+        if (ctx == null) return;
+        try {
+            SharedPreferences sp = ctx.getSharedPreferences(PREF_AI_OVERLAY, Context.MODE_PRIVATE);
+            sp.edit().putInt(KEY_SWIPE_UP_MODE, mode).apply();
+        } catch (Throwable ignored) {}
+    }
+
+    public static void showProcessingStatus(final InputMethodService ime, final int mode) {
+        if (ime == null) return;
+        MAIN.post(new Runnable() {
+            @Override
+            public void run() {
+                ensureClusterAttached(ime, true, false);
+                startAiProcessingPulse();
+                showStatusPill(ime, "✨ Обрабатываю: " + ReikoTextCorrector.getShortModeLabel(mode) + "…", false, 8000L);
+            }
+        });
+    }
+
+    public static void setMicPulseOverlayVisible(final InputMethodService ime, final boolean visible) {
+        MAIN.post(new Runnable() {
+            @Override
+            public void run() {
+                if (!visible || ime == null) {
+                    removeMicPulseOnly();
+                    return;
+                }
+                ViewGroup decor = getDecorView(ime);
+                if (decor == null || !decor.isAttachedToWindow() || decor.getWindowToken() == null) return;
+                float d = ime.getResources().getDisplayMetrics().density;
+                int sz = Math.round(82f * d);
+                int[] micScreen = resolveMicAnchorOnScreen(ime, decor, -1f, -1f);
+                int leftPx = micScreen[0] - sz / 2;
+                int topPx = micScreen[1] - sz / 2;
+                if (micPulsePopup == null || !micPulsePopup.isShowing() || micPulseRingsView == null) {
+                    removeMicPulseOnly();
+                    MicPulseRingsView view = new MicPulseRingsView(ime);
+                    PopupWindow popup = new PopupWindow(view, sz, sz, false);
+                    configurePanelPopup(popup, false, false);
+                    try {
+                        popup.showAtLocation(decor, Gravity.TOP | Gravity.START, leftPx, topPx);
+                        micPulsePopup = popup;
+                        micPulseRingsView = view;
+                        view.startPulse();
+                    } catch (Throwable ignored) {}
+                } else {
+                    try {
+                        micPulsePopup.update(leftPx, topPx, sz, sz);
+                    } catch (Throwable ignored) {}
+                }
+            }
+        });
+    }
+
     public static void showUndoAfterVoiceImprove(
             final InputMethodService ime, final String rawText, final String improvedText) {
+        showUndoAfterVoiceImprove(ime, rawText, improvedText, ReikoTextCorrector.MODE_FIX);
+    }
+
+    public static void showUndoAfterVoiceImprove(
+            final InputMethodService ime, final String rawText, final String improvedText, final int mode) {
         if (ime == null || rawText == null || improvedText == null) return;
         MAIN.post(new Runnable() {
             @Override
             public void run() {
+                stopAiProcessingPulse();
                 undoOriginalText = rawText;
                 undoReplacedText = improvedText;
+                // Keep last dictated phrase selectable so tapping И✦ right after swipe-up can re-style it!
+                currentSelectedText = improvedText;
                 undoAvailable = true;
                 MAIN.removeCallbacks(HIDE_UNDO_RUNNABLE);
                 MAIN.postDelayed(HIDE_UNDO_RUNNABLE, UNDO_TTL_MS);
                 ensureClusterAttached(ime, true, true);
+                boolean changed = !improvedText.equals(rawText);
+                String msg = changed
+                        ? ("✓ " + ReikoTextCorrector.getShortModeLabel(mode) + " · можно откатить ↺")
+                        : "✓ Готово (без правок) · И✦ активна";
+                showStatusPill(ime, msg, true, 2400L);
             }
         });
     }
@@ -144,6 +239,8 @@ public final class ReikoAiFloatingOverlay {
                 undoReplacedText = null;
                 removeClusterAndMenu();
                 removeGestureOverlaysInternal();
+                removeMicPulseOnly();
+                removeStatusPillOnly();
             }
         });
     }
@@ -347,7 +444,8 @@ public final class ReikoAiFloatingOverlay {
                     swipeUpCircleBg.setArmed(armed);
                 }
                 if (swipeUpLabel != null) {
-                    swipeUpLabel.setText(armed ? "Отпустите ✦" : "Вверх — И✦");
+                    String shortMode = ReikoTextCorrector.getShortModeLabel(getSwipeUpDefaultMode(ime));
+                    swipeUpLabel.setText(armed ? ("↑ Отпустите: " + shortMode) : ("↑ " + shortMode));
                     swipeUpLabel.setTextColor(armed ? Color.WHITE : Color.parseColor("#E9D5FF"));
                 }
             }
@@ -360,9 +458,9 @@ public final class ReikoAiFloatingOverlay {
         if (decor == null || !decor.isAttachedToWindow() || decor.getWindowToken() == null) return;
         final float d = ime.getResources().getDisplayMetrics().density;
 
-        int aiSz = Math.round(40f * d);
-        int undoSz = Math.round(36f * d);
-        int gapPx = Math.round(6f * d);
+        int aiSz = Math.round(46f * d);
+        int undoSz = Math.round(42f * d);
+        int gapPx = Math.round(8f * d);
         int clusterW = (showUndo ? (undoSz + gapPx) : 0) + (showAi ? aiSz : 0);
         int clusterH = aiSz;
 
@@ -385,7 +483,7 @@ public final class ReikoAiFloatingOverlay {
             undoTxt.setGravity(Gravity.CENTER);
             undoTxt.setText("↺");
             undoTxt.setTextColor(Color.parseColor("#F5F3FF"));
-            undoTxt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
+            undoTxt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f);
             undoTxt.setTypeface(Typeface.DEFAULT_BOLD);
             undoTxt.setShadowLayer(3f * d, 0f, 1f * d, Color.argb(190, 10, 6, 24));
             undo.addView(undoTxt, new FrameLayout.LayoutParams(
@@ -407,7 +505,7 @@ public final class ReikoAiFloatingOverlay {
             aiTxt.setGravity(Gravity.CENTER);
             aiTxt.setText("И✦");
             aiTxt.setTextColor(Color.WHITE);
-            aiTxt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+            aiTxt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.0f);
             aiTxt.setTypeface(Typeface.DEFAULT_BOLD);
             aiTxt.setShadowLayer(4f * d, 0f, 1f * d, Color.argb(200, 12, 6, 28));
             ai.addView(aiTxt, new FrameLayout.LayoutParams(
@@ -442,6 +540,7 @@ public final class ReikoAiFloatingOverlay {
                 aiCluster = cluster;
                 undoBtn = undo;
                 aiBtn = ai;
+                ensureMicLinkAttached(ime, decor, pos[0] + (showUndo ? (undoSz + gapPx) : 0) + aiSz / 2, pos[1] + aiSz, d);
             } catch (Throwable ignored) {}
             return;
         }
@@ -455,6 +554,7 @@ public final class ReikoAiFloatingOverlay {
         try {
             int[] pos = computeClusterScreenPos(ime, decor, showUndo, aiSz, undoSz, gapPx, d);
             aiClusterPopup.update(pos[0], pos[1], Math.max(aiSz, clusterW), clusterH);
+            ensureMicLinkAttached(ime, decor, pos[0] + (showUndo ? (undoSz + gapPx) : 0) + aiSz / 2, pos[1] + aiSz, d);
         } catch (Throwable ignored) {}
     }
 
@@ -497,15 +597,19 @@ public final class ReikoAiFloatingOverlay {
         }
 
         final float d = ime.getResources().getDisplayMetrics().density;
+        FrameLayout menuHost = new FrameLayout(ime);
+        menuHost.setClipChildren(false);
+        menuHost.setClipToPadding(false);
+
+        GlassCloudMenuBgView cloudBg = new GlassCloudMenuBgView(ime);
+        menuHost.addView(cloudBg, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
         LinearLayout menu = new LinearLayout(ime);
         menu.setOrientation(LinearLayout.VERTICAL);
-        int pad = Math.round(6f * d);
-        menu.setPadding(pad, pad, pad, pad);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(16f * d);
-        bg.setColor(Color.parseColor("#EB1D1433"));
-        bg.setStroke(Math.round(1.0f * d), Color.parseColor("#55C4B5FD"));
-        menu.setBackground(bg);
+        int padH = Math.round(10f * d);
+        int padV = Math.round(10f * d);
+        menu.setPadding(padH, padV, padH, padV);
 
         final int[] modes = new int[] {
                 ReikoTextCorrector.MODE_FIX,
@@ -513,35 +617,62 @@ public final class ReikoAiFloatingOverlay {
                 ReikoTextCorrector.MODE_SMOOTH,
                 ReikoTextCorrector.MODE_LIGHT
         };
+        int activeDefault = getSwipeUpDefaultMode(ime);
         for (int i = 0; i < modes.length; i++) {
             final int mode = modes[i];
             TextView item = new TextView(ime);
             item.setText(ReikoTextCorrector.getModeLabel(mode));
-            item.setTextColor(Color.parseColor("#F5F3FF"));
+            item.setTextColor(Color.parseColor("#FAF5FF"));
             item.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-            item.setPadding(Math.round(12f * d), Math.round(9f * d), Math.round(12f * d), Math.round(9f * d));
+            item.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+            item.setPadding(Math.round(13f * d), Math.round(10f * d), Math.round(13f * d), Math.round(10f * d));
+
+            GradientDrawable rowBg = new GradientDrawable();
+            rowBg.setCornerRadius(12f * d);
+            rowBg.setColor(mode == activeDefault
+                    ? Color.parseColor("#40A855F7")
+                    : Color.parseColor("#1DFFFFFF"));
+            item.setBackground(rowBg);
+
             item.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
+                    setSwipeUpDefaultMode(ime, mode);
                     applyCorrectionToSelection(ime, mode);
                 }
             });
-            menu.addView(item, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i < modes.length - 1) {
+                lp.bottomMargin = Math.round(6f * d);
+            }
+            menu.addView(item, lp);
         }
 
-        int menuW = Math.round(218f * d);
-        int menuEstH = Math.round(170f * d);
+        menuHost.addView(menu, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        int menuW = Math.round(238f * d);
+        int menuEstH = Math.round(202f * d);
         int[] micScreen = resolveMicAnchorOnScreen(ime, decor, -1f, -1f);
         int screenW = ime.getResources().getDisplayMetrics().widthPixels;
         int leftPx = Math.max(Math.round(8f * d),
-                Math.min(micScreen[0] - menuW + Math.round(24f * d), screenW - menuW - Math.round(8f * d)));
-        int topPx = Math.max(Math.round(24f * d), micScreen[2] - Math.round(76f * d) - menuEstH);
+                Math.min(micScreen[0] - menuW + Math.round(26f * d), screenW - menuW - Math.round(8f * d)));
+        int topPx = Math.max(Math.round(24f * d), micScreen[2] - Math.round(82f * d) - menuEstH);
 
-        PopupWindow popup = new PopupWindow(menu, menuW, ViewGroup.LayoutParams.WRAP_CONTENT, false);
-        configurePanelPopup(popup, true, true);
+        PopupWindow popup = new PopupWindow(menuHost, menuW, ViewGroup.LayoutParams.WRAP_CONTENT, true);
+        configureMenuPopup(popup, d);
+        popup.setOnDismissListener(new PopupWindow.OnDismissListener() {
+            @Override
+            public void onDismiss() {
+                aiMenuPopup = null;
+            }
+        });
         try {
             popup.showAtLocation(decor, Gravity.TOP | Gravity.START, leftPx, topPx);
+            menuHost.setAlpha(0f);
+            menuHost.setTranslationY(8f * d);
+            menuHost.animate().alpha(1f).translationY(0f).setDuration(140L).start();
             aiMenuPopup = popup;
         } catch (Throwable ignored) {}
     }
@@ -562,16 +693,24 @@ public final class ReikoAiFloatingOverlay {
         String improved = ReikoTextCorrector.correct(src, mode);
         if (improved.isEmpty()) return;
         try {
+            CharSequence liveCheck = ic.getSelectedText(0);
+            if (liveCheck == null || liveCheck.length() == 0) {
+                CharSequence before = ic.getTextBeforeCursor(src.length() + 4, 0);
+                if (before != null && before.toString().endsWith(src)) {
+                    ic.deleteSurroundingText(src.length(), 0);
+                }
+            }
             ic.commitText(improved, 1);
             ReikoVoicePillOverlay.haptic(ime, ReikoVoicePillOverlay.HAPTIC_DONE);
             ReikoVoiceLogger.log(ime, "AI_FIX", "mode=" + mode + " in=" + src.length() + " out=" + improved.length());
             undoOriginalText = src;
             undoReplacedText = improved;
             undoAvailable = true;
-            currentSelectedText = null;
+            currentSelectedText = improved;
             MAIN.removeCallbacks(HIDE_UNDO_RUNNABLE);
             MAIN.postDelayed(HIDE_UNDO_RUNNABLE, UNDO_TTL_MS);
             ensureClusterAttached(ime, true, true);
+            showStatusPill(ime, "✓ " + ReikoTextCorrector.getShortModeLabel(mode), true, 1800L);
         } catch (Throwable ignored) {}
     }
 
@@ -714,8 +853,168 @@ public final class ReikoAiFloatingOverlay {
         aiMenuPopup = null;
     }
 
+    private static void configureMenuPopup(PopupWindow popup, float d) {
+        popup.setFocusable(true);
+        popup.setTouchable(true);
+        popup.setOutsideTouchable(true);
+        popup.setClippingEnabled(false);
+        popup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        if (Build.VERSION.SDK_INT >= 21) {
+            try {
+                popup.setElevation(24f * d);
+            } catch (Throwable ignored) {}
+        }
+        if (Build.VERSION.SDK_INT >= 23) {
+            try {
+                popup.setWindowLayoutType(WindowManager.LayoutParams.TYPE_APPLICATION_ABOVE_SUB_PANEL);
+            } catch (Throwable ignored) {
+                try {
+                    popup.setWindowLayoutType(WindowManager.LayoutParams.TYPE_APPLICATION_PANEL);
+                } catch (Throwable ignored2) {}
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 29) {
+            try {
+                popup.setIsLaidOutInScreen(true);
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    private static void ensureMicLinkAttached(
+            InputMethodService ime, ViewGroup decor, int aiCenterX, int aiBottomY, float d) {
+        int[] micScreen = resolveMicAnchorOnScreen(ime, decor, -1f, -1f);
+        int linkTop = aiBottomY - Math.round(4f * d);
+        int linkBottom = Math.max(linkTop + Math.round(14f * d), micScreen[2] + Math.round(4f * d));
+        int linkW = Math.round(16f * d);
+        int linkH = Math.min(Math.round(88f * d), Math.max(Math.round(16f * d), linkBottom - linkTop));
+        int leftPx = aiCenterX - linkW / 2;
+        if (micLinkPopup == null || !micLinkPopup.isShowing()) {
+            removeMicLinkOnly();
+            MicConnectorGlowView linkView = new MicConnectorGlowView(ime);
+            PopupWindow popup = new PopupWindow(linkView, linkW, linkH, false);
+            configurePanelPopup(popup, false, false);
+            try {
+                popup.showAtLocation(decor, Gravity.TOP | Gravity.START, leftPx, linkTop);
+                micLinkPopup = popup;
+            } catch (Throwable ignored) {}
+        } else {
+            try {
+                micLinkPopup.update(leftPx, linkTop, linkW, linkH);
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    private static final Runnable HIDE_STATUS_PILL_RUNNABLE = new Runnable() {
+        @Override
+        public void run() {
+            removeStatusPillOnly();
+        }
+    };
+
+    private static void showStatusPill(
+            InputMethodService ime, String text, boolean success, long ttlMs) {
+        ViewGroup decor = getDecorView(ime);
+        if (decor == null || !decor.isAttachedToWindow() || decor.getWindowToken() == null) return;
+        removeStatusPillOnly();
+        float d = ime.getResources().getDisplayMetrics().density;
+        TextView tv = new TextView(ime);
+        tv.setText(text);
+        tv.setTextColor(success ? Color.parseColor("#BBF7D0") : Color.parseColor("#F3E8FF"));
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        tv.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        tv.setPadding(Math.round(13f * d), Math.round(6f * d), Math.round(13f * d), Math.round(6f * d));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(999f);
+        bg.setColor(success ? Color.parseColor("#EB144030") : Color.parseColor("#EB2B1650"));
+        tv.setBackground(bg);
+
+        int[] micScreen = resolveMicAnchorOnScreen(ime, decor, -1f, -1f);
+        int screenW = ime.getResources().getDisplayMetrics().widthPixels;
+        tv.measure(View.MeasureSpec.makeMeasureSpec(screenW, View.MeasureSpec.AT_MOST),
+                View.MeasureSpec.makeMeasureSpec(Math.round(48f * d), View.MeasureSpec.AT_MOST));
+        int pillW = Math.max(Math.round(120f * d), tv.getMeasuredWidth());
+        int pillH = Math.max(Math.round(30f * d), tv.getMeasuredHeight());
+        int leftPx = Math.max(Math.round(10f * d), Math.min(micScreen[0] - pillW + Math.round(16f * d), screenW - pillW - Math.round(10f * d)));
+        int topPx = Math.max(Math.round(24f * d), micScreen[2] - Math.round(112f * d));
+
+        PopupWindow popup = new PopupWindow(tv, pillW, pillH, false);
+        configurePanelPopup(popup, false, false);
+        try {
+            popup.showAtLocation(decor, Gravity.TOP | Gravity.START, leftPx, topPx);
+            statusPillPopup = popup;
+            MAIN.removeCallbacks(HIDE_STATUS_PILL_RUNNABLE);
+            MAIN.postDelayed(HIDE_STATUS_PILL_RUNNABLE, ttlMs);
+        } catch (Throwable ignored) {}
+    }
+
+    private static void startAiProcessingPulse() {
+        stopAiProcessingPulse();
+        if (aiBtn == null) return;
+        ValueAnimator anim = ValueAnimator.ofFloat(0.95f, 1.13f);
+        anim.setDuration(460L);
+        anim.setRepeatCount(ValueAnimator.INFINITE);
+        anim.setRepeatMode(ValueAnimator.REVERSE);
+        anim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+            @Override
+            public void onAnimationUpdate(ValueAnimator animation) {
+                if (aiBtn != null) {
+                    float s = (Float) animation.getAnimatedValue();
+                    aiBtn.setScaleX(s);
+                    aiBtn.setScaleY(s);
+                }
+            }
+        });
+        anim.start();
+        aiProcessingAnim = anim;
+    }
+
+    private static void stopAiProcessingPulse() {
+        if (aiProcessingAnim != null) {
+            try { aiProcessingAnim.cancel(); } catch (Throwable ignored) {}
+            aiProcessingAnim = null;
+        }
+        if (aiBtn != null) {
+            aiBtn.setScaleX(1f);
+            aiBtn.setScaleY(1f);
+        }
+    }
+
+    private static void removeMicLinkOnly() {
+        try {
+            if (micLinkPopup != null && micLinkPopup.isShowing()) {
+                micLinkPopup.dismiss();
+            }
+        } catch (Throwable ignored) {}
+        micLinkPopup = null;
+    }
+
+    private static void removeStatusPillOnly() {
+        MAIN.removeCallbacks(HIDE_STATUS_PILL_RUNNABLE);
+        try {
+            if (statusPillPopup != null && statusPillPopup.isShowing()) {
+                statusPillPopup.dismiss();
+            }
+        } catch (Throwable ignored) {}
+        statusPillPopup = null;
+    }
+
+    private static void removeMicPulseOnly() {
+        if (micPulseRingsView != null) {
+            micPulseRingsView.stopPulse();
+            micPulseRingsView = null;
+        }
+        try {
+            if (micPulsePopup != null && micPulsePopup.isShowing()) {
+                micPulsePopup.dismiss();
+            }
+        } catch (Throwable ignored) {}
+        micPulsePopup = null;
+    }
+
     private static void removeClusterAndMenu() {
+        stopAiProcessingPulse();
         removeMenuOnly();
+        removeMicLinkOnly();
         try {
             if (aiClusterPopup != null && aiClusterPopup.isShowing()) {
                 aiClusterPopup.dismiss();
@@ -857,13 +1156,20 @@ public final class ReikoAiFloatingOverlay {
                     glowPaint.setShader(new RadialGradient(
                             cx, cy, Math.max(1f, r),
                             new int[] {
-                                    Color.argb(210, 42, 34, 68),
-                                    Color.argb(165, 42, 34, 68),
-                                    Color.argb(0, 42, 34, 68)
+                                    Color.argb(150, 139, 92, 246),
+                                    Color.argb(75, 124, 58, 237),
+                                    Color.argb(0, 124, 58, 237)
                             },
-                            new float[] { 0f, 0.72f, 1f },
+                            new float[] { 0f, 0.74f, 1f },
                             Shader.TileMode.CLAMP));
-                    corePaint.setShader(null);
+                    corePaint.setShader(new LinearGradient(
+                            cx - r * 0.7f, cy - r * 0.7f, cx + r * 0.7f, cy + r * 0.7f,
+                            new int[] {
+                                    Color.parseColor("#F03B2466"),
+                                    Color.parseColor("#F01F1438")
+                            },
+                            new float[] { 0f, 1f },
+                            Shader.TileMode.CLAMP));
                 } else {
                     int glowAlpha = armed ? 180 : 125;
                     glowPaint.setShader(new RadialGradient(
@@ -889,9 +1195,7 @@ public final class ReikoAiFloatingOverlay {
                 }
             }
             canvas.drawCircle(cx, cy, r, glowPaint);
-            if (!subtle) {
-                canvas.drawCircle(cx, cy, r * 0.84f, corePaint);
-            }
+            canvas.drawCircle(cx, cy, r * (subtle ? 0.82f : 0.86f), corePaint);
         }
     }
 
@@ -945,6 +1249,159 @@ public final class ReikoAiFloatingOverlay {
                         new float[] { 0f, 0.55f, 1f },
                         Shader.TileMode.CLAMP));
                 canvas.drawCircle(xCx, xCy, xR, redGlowPaint);
+            }
+        }
+    }
+
+    /**
+     * 0925-28: Soft vertical glowing connector linking И✦ visually to the microphone button below.
+     */
+    private static final class MicConnectorGlowView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private int lastW;
+        private int lastH;
+
+        MicConnectorGlowView(Context context) {
+            super(context);
+            paint.setStyle(Paint.Style.FILL);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            if (w != lastW || h != lastH || paint.getShader() == null) {
+                lastW = w;
+                lastH = h;
+                paint.setShader(new LinearGradient(
+                        0f, 0f, 0f, h,
+                        new int[] {
+                                Color.argb(205, 192, 132, 252),
+                                Color.argb(120, 236, 72, 153),
+                                Color.argb(0, 236, 72, 153)
+                        },
+                        new float[] { 0f, 0.55f, 1f },
+                        Shader.TileMode.CLAMP));
+            }
+            float cx = w * 0.5f;
+            float beamW = Math.max(3f, w * 0.34f);
+            android.graphics.RectF r = new android.graphics.RectF(cx - beamW * 0.5f, 0f, cx + beamW * 0.5f, h);
+            canvas.drawRoundRect(r, beamW * 0.5f, beamW * 0.5f, paint);
+        }
+    }
+
+    /**
+     * 0925-28: Borderless semi-transparent frosted-glass cloud background for AI menu.
+     */
+    private static final class GlassCloudMenuBgView extends View {
+        private final Paint basePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.RectF rect = new android.graphics.RectF();
+        private final float density;
+        private int lastW;
+        private int lastH;
+
+        GlassCloudMenuBgView(Context context) {
+            super(context);
+            this.density = context.getResources().getDisplayMetrics().density;
+            basePaint.setStyle(Paint.Style.FILL);
+            glowPaint.setStyle(Paint.Style.FILL);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            if (w != lastW || h != lastH || basePaint.getShader() == null) {
+                lastW = w;
+                lastH = h;
+                basePaint.setShader(new LinearGradient(
+                        0f, 0f, w, h,
+                        new int[] {
+                                Color.argb(226, 22, 16, 42),
+                                Color.argb(232, 30, 18, 56)
+                        },
+                        new float[] { 0f, 1f },
+                        Shader.TileMode.CLAMP));
+                glowPaint.setShader(new RadialGradient(
+                        w * 0.82f, h * 0.92f, Math.max(w, h) * 0.72f,
+                        new int[] {
+                                Color.argb(95, 168, 85, 247),
+                                Color.argb(35, 236, 72, 153),
+                                Color.argb(0, 22, 16, 42)
+                        },
+                        new float[] { 0f, 0.52f, 1f },
+                        Shader.TileMode.CLAMP));
+            }
+            float rad = 22f * density;
+            rect.set(0f, 0f, w, h);
+            canvas.drawRoundRect(rect, rad, rad, basePaint);
+            canvas.drawRoundRect(rect, rad, rad, glowPaint);
+        }
+    }
+
+    /**
+     * 0925-28: Unclipped wide neon purple-pink expanding pulse rings centered on the mic button.
+     */
+    private static final class MicPulseRingsView extends View {
+        private final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final float density;
+        private ValueAnimator animator;
+        private float phase = 0f;
+
+        MicPulseRingsView(Context context) {
+            super(context);
+            this.density = context.getResources().getDisplayMetrics().density;
+            ringPaint.setStyle(Paint.Style.STROKE);
+            ringPaint.setStrokeWidth(2.4f * density);
+        }
+
+        void startPulse() {
+            stopPulse();
+            ValueAnimator va = ValueAnimator.ofFloat(0f, 1f);
+            va.setDuration(1300L);
+            va.setRepeatCount(ValueAnimator.INFINITE);
+            va.setInterpolator(new LinearInterpolator());
+            va.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+                @Override
+                public void onAnimationUpdate(ValueAnimator animation) {
+                    phase = (Float) animation.getAnimatedValue();
+                    invalidate();
+                }
+            });
+            va.start();
+            animator = va;
+        }
+
+        void stopPulse() {
+            if (animator != null) {
+                try { animator.cancel(); } catch (Throwable ignored) {}
+                animator = null;
+            }
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            float cx = w * 0.5f;
+            float cy = h * 0.5f;
+            float minR = 17f * density;
+            float maxR = Math.min(w, h) * 0.48f;
+            float[] offsets = new float[] { 0f, 0.5f };
+            for (int i = 0; i < offsets.length; i++) {
+                float p = (phase + offsets[i]) % 1.0f;
+                float r = minR + (maxR - minR) * p;
+                int alpha = Math.round(225f * (1f - p));
+                if (alpha > 4) {
+                    ringPaint.setColor(i == 0
+                            ? Color.argb(alpha, 217, 70, 239)
+                            : Color.argb(alpha, 236, 72, 153));
+                    canvas.drawCircle(cx, cy, r, ringPaint);
+                }
             }
         }
     }
