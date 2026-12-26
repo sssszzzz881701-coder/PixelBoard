@@ -1,0 +1,451 @@
+package com.akshaykadam.pixelboard.extension.govorun;
+
+import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+
+import com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedInputStream;
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Method;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * On-demand local LLM engine for the И✦ button (0925-30):
+ * - One-time GGUF Q4_K_M model download (Qwen3-1.7B 1.11 GB or Gemma 3 1B 806 MB, ungated HF CDN).
+ * - Strict 2.5-minute (150 s) idle RAM auto-unload timer so the IME stays lean between uses.
+ * - Supports both local OpenAI-compatible loopback (Termux llama-server / Ollama / PocketPal)
+ *   and in-process llama.cpp AAR reflection when available, with instant 0-ms fallback to ReikoTextCorrector.
+ */
+public final class ReikoLocalLlmEngine {
+    public static final String MODEL_DIR_NAME = "models/llm";
+
+    public static final String MODEL_QWEN3_1_7B = "qwen3_1_7b";
+    public static final String MODEL_GEMMA3_1B = "gemma3_1b";
+
+    public static final String QWEN3_FILE = "Qwen3-1.7B-Q4_K_M.gguf";
+    public static final String QWEN3_URL =
+            "https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf";
+
+    public static final String GEMMA3_FILE = "gemma-3-1b-it-Q4_K_M.gguf";
+    public static final String GEMMA3_URL =
+            "https://huggingface.co/unsloth/gemma-3-1b-it-GGUF/resolve/main/gemma-3-1b-it-Q4_K_M.gguf";
+
+    // Strict idle auto-unload from RAM after 2.5 minutes (150,000 ms) of inactivity
+    public static final long IDLE_UNLOAD_MS = 150_000L;
+
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static final ExecutorService LLM_EXEC = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "ReikoLocalLlm");
+        t.setDaemon(true);
+        return t;
+    });
+    private static final Object MODEL_LOCK = new Object();
+    private static final AtomicBoolean DOWNLOADING = new AtomicBoolean(false);
+    private static final AtomicBoolean CANCEL_DL = new AtomicBoolean(false);
+
+    private static volatile Object loadedNativeModel;
+    private static volatile String loadedModelPath;
+    private static volatile long lastUsedUptimeMs;
+    private static volatile Context lastAppCtx;
+
+    private static final Runnable IDLE_UNLOAD_RUNNABLE = new Runnable() {
+        @Override
+        public void run() {
+            long idle = SystemClock.uptimeMillis() - lastUsedUptimeMs;
+            if (loadedNativeModel != null && idle >= IDLE_UNLOAD_MS - 1000L) {
+                unloadAsync("idle_timeout_150s");
+            }
+        }
+    };
+
+    public interface DownloadListener {
+        void onProgress(int percent, long doneMb, long totalMb);
+        void onComplete(File modelFile);
+        void onError(String message);
+    }
+
+    public interface RewriteCallback {
+        void onResult(String rewritten, boolean usedLlm, long elapsedMs);
+    }
+
+    private ReikoLocalLlmEngine() {}
+
+    public static File getModelDir(Context ctx) {
+        Context app = ctx.getApplicationContext();
+        return new File((app != null ? app : ctx).getFilesDir(), MODEL_DIR_NAME);
+    }
+
+    public static String getModelFileName(String modelId) {
+        return MODEL_GEMMA3_1B.equals(modelId) ? GEMMA3_FILE : QWEN3_FILE;
+    }
+
+    public static String getModelUrl(String modelId) {
+        return MODEL_GEMMA3_1B.equals(modelId) ? GEMMA3_URL : QWEN3_URL;
+    }
+
+    public static String describeModel(String modelId) {
+        return MODEL_GEMMA3_1B.equals(modelId)
+                ? "Gemma 3 1B Q4 (~806 МБ)"
+                : "Qwen3-1.7B Q4 (~1.11 ГБ, лучше для RU)";
+    }
+
+    public static File getActiveModelFile(Context ctx) {
+        String id = GboardVoiceSelectorSettings.getLocalLlmModel(ctx);
+        return new File(getModelDir(ctx), getModelFileName(id));
+    }
+
+    public static boolean isModelDownloaded(Context ctx) {
+        if (ctx == null) return false;
+        File f = getActiveModelFile(ctx);
+        return f.exists() && f.length() > 100L * 1024L * 1024L;
+    }
+
+    public static boolean isNativeLlamaRuntimeAvailable() {
+        try {
+            Class.forName("net.ladenthin.llama.LlamaModel");
+            return true;
+        } catch (Throwable ignored) {}
+        try {
+            Class.forName("dev.ffmpegkit.llama.Llama");
+            return true;
+        } catch (Throwable ignored) {}
+        return false;
+    }
+
+    public static boolean isLoadedInRam() {
+        return loadedNativeModel != null;
+    }
+
+    public static boolean isLocalEndpointConfigured(Context ctx) {
+        if (ctx == null) return false;
+        String url = GboardVoiceSelectorSettings.getLocalLlmEndpoint(ctx);
+        return url != null && (url.startsWith("http://") || url.startsWith("https://"));
+    }
+
+    public static boolean isReadyForInference(Context ctx) {
+        if (ctx == null || !GboardVoiceSelectorSettings.isLocalLlmEnabled(ctx)) return false;
+        return (isModelDownloaded(ctx) && isNativeLlamaRuntimeAvailable()) || isLocalEndpointConfigured(ctx);
+    }
+
+    public static String getStatusSummary(Context ctx) {
+        if (ctx == null) return "выкл";
+        if (!GboardVoiceSelectorSettings.isLocalLlmEnabled(ctx)) {
+            return "выкл (кнопка И✦ работает за 0 мс по правилам)";
+        }
+        String modelLabel = describeModel(GboardVoiceSelectorSettings.getLocalLlmModel(ctx));
+        if (isModelDownloaded(ctx)) {
+            long mb = Math.max(1L, getActiveModelFile(ctx).length() / (1024L * 1024L));
+            String ram = isLoadedInRam() ? "в RAM · автовыгрузка 2.5 мин" : "на диске (0 МБ в RAM)";
+            return modelLabel + " · " + mb + " МБ · " + ram;
+        }
+        if (isLocalEndpointConfigured(ctx)) {
+            return "локальный сервер: " + GboardVoiceSelectorSettings.getLocalLlmEndpoint(ctx);
+        }
+        return "модель не скачана (" + modelLabel + ")";
+    }
+
+    public static void cancelDownload() {
+        CANCEL_DL.set(true);
+    }
+
+    public static boolean deleteActiveModel(Context ctx) {
+        if (ctx == null) return false;
+        unloadAsync("model_deleted");
+        File f = getActiveModelFile(ctx);
+        File p = new File(f.getParentFile(), f.getName() + ".part");
+        if (p.exists()) p.delete();
+        return !f.exists() || f.delete();
+    }
+
+    public static void downloadActiveModelAsync(final Context ctx, final DownloadListener listener) {
+        final Handler main = new Handler(Looper.getMainLooper());
+        if (ctx == null) {
+            postError(main, listener, "Нет контекста");
+            return;
+        }
+        final Context app = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+        if (isModelDownloaded(app)) {
+            final File f = getActiveModelFile(app);
+            main.post(() -> { if (listener != null) listener.onComplete(f); });
+            return;
+        }
+        if (!DOWNLOADING.compareAndSet(false, true)) {
+            postError(main, listener, "Загрузка модели LLM уже идёт");
+            return;
+        }
+        CANCEL_DL.set(false);
+        final String modelId = GboardVoiceSelectorSettings.getLocalLlmModel(app);
+        final String urlStr = getModelUrl(modelId);
+        final File target = getActiveModelFile(app);
+
+        new Thread(() -> {
+            File dir = target.getParentFile();
+            if (dir != null && !dir.exists() && !dir.mkdirs()) {
+                DOWNLOADING.set(false);
+                postError(main, listener, "Не удалось создать папку для LLM");
+                return;
+            }
+            File part = new File(dir, target.getName() + ".part");
+            HttpURLConnection conn = null;
+            InputStream in = null;
+            FileOutputStream out = null;
+            try {
+                URL url = new URL(urlStr);
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(30000);
+                conn.setInstanceFollowRedirects(true);
+                int code = conn.getResponseCode();
+                if (code != HttpURLConnection.HTTP_OK) {
+                    throw new IllegalStateException("HTTP " + code);
+                }
+                final long total = conn.getContentLengthLong();
+                in = new BufferedInputStream(conn.getInputStream());
+                out = new FileOutputStream(part);
+                byte[] buf = new byte[65536];
+                long done = 0L;
+                int lastPct = -1;
+                int n;
+                while ((n = in.read(buf)) != -1) {
+                    if (CANCEL_DL.get()) {
+                        throw new IllegalStateException("Загрузка отменена");
+                    }
+                    out.write(buf, 0, n);
+                    done += n;
+                    int pct = total > 0 ? (int) Math.min(100L, (done * 100L) / total) : -1;
+                    if (pct != lastPct && (pct % 5 == 0 || pct == 100)) {
+                        lastPct = pct;
+                        final int fPct = pct;
+                        final long dMb = done / (1024L * 1024L);
+                        final long tMb = total > 0 ? (total / (1024L * 1024L)) : 0L;
+                        main.post(() -> { if (listener != null) listener.onProgress(fPct, dMb, tMb); });
+                    }
+                }
+                out.flush();
+                out.close();
+                out = null;
+                if (target.exists()) target.delete();
+                if (!part.renameTo(target)) {
+                    throw new IllegalStateException("Не удалось сохранить GGUF");
+                }
+                ReikoVoiceLogger.log(app, "LLM", "model_downloaded=" + target.getName() + " mb=" + (target.length() / (1024L * 1024L)));
+                main.post(() -> { if (listener != null) listener.onComplete(target); });
+            } catch (Throwable t) {
+                if (part.exists()) part.delete();
+                postError(main, listener, "Ошибка загрузки LLM: " + t.getMessage());
+            } finally {
+                try { if (in != null) in.close(); } catch (Throwable ignored) {}
+                try { if (out != null) out.close(); } catch (Throwable ignored) {}
+                if (conn != null) conn.disconnect();
+                DOWNLOADING.set(false);
+            }
+        }, "reiko-llm-dl").start();
+    }
+
+    public static void unloadAsync(final String reason) {
+        MAIN.removeCallbacks(IDLE_UNLOAD_RUNNABLE);
+        LLM_EXEC.execute(() -> {
+            synchronized (MODEL_LOCK) {
+                if (loadedNativeModel != null) {
+                    try {
+                        Method close = loadedNativeModel.getClass().getMethod("close");
+                        close.invoke(loadedNativeModel);
+                    } catch (Throwable ignored) {}
+                    loadedNativeModel = null;
+                    loadedModelPath = null;
+                    try {
+                        if (lastAppCtx != null) {
+                            ReikoVoiceLogger.log(lastAppCtx, "LLM", "unloaded_ram reason=" + reason);
+                        }
+                    } catch (Throwable ignored) {}
+                }
+            }
+        });
+    }
+
+    private static void bumpIdleUnloadTimer() {
+        lastUsedUptimeMs = SystemClock.uptimeMillis();
+        MAIN.removeCallbacks(IDLE_UNLOAD_RUNNABLE);
+        MAIN.postDelayed(IDLE_UNLOAD_RUNNABLE, IDLE_UNLOAD_MS);
+    }
+
+    /**
+     * Runs on-demand LLM rewrite on a background thread and returns on MAIN thread.
+     * Falls back cleanly to 0-ms ReikoTextCorrector if LLM is disabled or unreachable.
+     */
+    public static void rewriteAsync(
+            final Context ctx, final String input, final int mode, final RewriteCallback cb) {
+        if (cb == null) return;
+        final String ruleFallback = ReikoTextCorrector.correct(input, mode);
+        if (ctx == null || input == null || input.trim().isEmpty()
+                || !GboardVoiceSelectorSettings.isLocalLlmEnabled(ctx)) {
+            MAIN.post(() -> cb.onResult(ruleFallback, false, 0L));
+            return;
+        }
+        final Context app = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+        lastAppCtx = app;
+
+        LLM_EXEC.execute(() -> {
+            long t0 = SystemClock.uptimeMillis();
+            String result = null;
+            try {
+                // 1. Try local OpenAI-compatible loopback endpoint if configured
+                String endpoint = GboardVoiceSelectorSettings.getLocalLlmEndpoint(app);
+                if (endpoint != null && (endpoint.startsWith("http://") || endpoint.startsWith("https://"))) {
+                    result = callOpenAiCompatible(endpoint, input, mode);
+                }
+                // 2. Try in-process llama.cpp reflection (net.ladenthin.llama.LlamaModel) if model downloaded
+                if ((result == null || result.isEmpty()) && isModelDownloaded(app)) {
+                    result = callInProcessLlama(app, input, mode);
+                }
+            } catch (Throwable t) {
+                try {
+                    ReikoVoiceLogger.log(app, "LLM", "rewrite_err=" + t.getClass().getSimpleName() + ": " + t.getMessage());
+                } catch (Throwable ignored) {}
+            }
+            long ms = SystemClock.uptimeMillis() - t0;
+            if (result != null && !result.trim().isEmpty()) {
+                bumpIdleUnloadTimer();
+                final String cleaned = stripThinkTags(result.trim());
+                if (!cleaned.isEmpty()) {
+                    try {
+                        ReikoVoiceLogger.logEvent(app, "LLM", "rewritten",
+                                new JSONObject().put("mode", mode).put("ms", ms).put("out_len", cleaned.length()));
+                    } catch (Throwable ignored) {}
+                    MAIN.post(() -> cb.onResult(cleaned, true, ms));
+                    return;
+                }
+            }
+            MAIN.post(() -> cb.onResult(ruleFallback, false, ms));
+        });
+    }
+
+    private static String buildSystemPrompt(int mode) {
+        switch (mode) {
+            case ReikoTextCorrector.MODE_SMOOTH:
+                return "Ты редактор русского текста. Перефразируй текст связно и естественно, убери слова-паразиты и повторы, сохрани смысл. Верни ТОЛЬКО исправленный текст без пояснений.";
+            case ReikoTextCorrector.MODE_STYLE:
+                return "Ты редактор русского текста. Приведи диктовку к аккуратному, чёткому стилю с правильной пунктуацией. Верни ТОЛЬКО исправленный текст без пояснений.";
+            case ReikoTextCorrector.MODE_LIGHT:
+                return "Исправь только очевидные опечатки и пунктуацию, не меняй слова и стиль автора. Верни ТОЛЬКО исправленный текст.";
+            case ReikoTextCorrector.MODE_FIX:
+            default:
+                return "Исправь ошибки распознавания речи, орфографию и пунктуацию, убери слова-паразиты. Верни ТОЛЬКО готовый текст без комментариев.";
+        }
+    }
+
+    private static String stripThinkTags(String raw) {
+        if (raw == null) return "";
+        // Strip Qwen3 <think>...</think> reasoning block if emitted
+        int endThink = raw.indexOf("</think>");
+        if (endThink >= 0) {
+            raw = raw.substring(endThink + 8).trim();
+        }
+        if (raw.startsWith("\"") && raw.endsWith("\"") && raw.length() >= 2) {
+            raw = raw.substring(1, raw.length() - 1).trim();
+        }
+        return raw;
+    }
+
+    private static String callOpenAiCompatible(String endpointUrl, String userText, int mode) throws Exception {
+        URL url = new URL(endpointUrl);
+        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+        conn.setRequestMethod("POST");
+        conn.setConnectTimeout(2500);
+        conn.setReadTimeout(12000);
+        conn.setDoOutput(true);
+        conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+
+        JSONArray msgs = new JSONArray();
+        msgs.put(new JSONObject().put("role", "system").put("content", buildSystemPrompt(mode)));
+        msgs.put(new JSONObject().put("role", "user").put("content", "/no_think\n" + userText));
+        JSONObject payload = new JSONObject();
+        payload.put("messages", msgs);
+        payload.put("temperature", 0.2);
+        payload.put("max_tokens", Math.max(96, Math.min(512, userText.length() * 2)));
+
+        byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
+        OutputStream os = conn.getOutputStream();
+        os.write(body);
+        os.flush();
+        os.close();
+
+        int code = conn.getResponseCode();
+        if (code < 200 || code >= 300) {
+            conn.disconnect();
+            return null;
+        }
+        BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
+        StringBuilder sb = new StringBuilder();
+        String line;
+        while ((line = br.readLine()) != null) sb.append(line);
+        br.close();
+        conn.disconnect();
+
+        JSONObject resp = new JSONObject(sb.toString());
+        JSONArray choices = resp.optJSONArray("choices");
+        if (choices != null && choices.length() > 0) {
+            JSONObject first = choices.optJSONObject(0);
+            if (first != null) {
+                JSONObject msg = first.optJSONObject("message");
+                if (msg != null) return msg.optString("content", "");
+            }
+        }
+        return null;
+    }
+
+    private static String callInProcessLlama(Context app, String userText, int mode) throws Exception {
+        File modelFile = getActiveModelFile(app);
+        if (!modelFile.exists()) return null;
+        String path = modelFile.getAbsolutePath();
+        // Reflection path for pure-Java llama.cpp bindings (net.ladenthin.llama.LlamaModel)
+        Class<?> paramsCls = Class.forName("net.ladenthin.llama.ModelParameters");
+        Class<?> modelCls = Class.forName("net.ladenthin.llama.LlamaModel");
+        Class<?> inferCls = Class.forName("net.ladenthin.llama.InferenceParameters");
+
+        synchronized (MODEL_LOCK) {
+            if (loadedNativeModel == null || !path.equals(loadedModelPath)) {
+                if (loadedNativeModel != null) {
+                    try { loadedNativeModel.getClass().getMethod("close").invoke(loadedNativeModel); } catch (Throwable ignored) {}
+                    loadedNativeModel = null;
+                }
+                Object mp = paramsCls.getDeclaredConstructor().newInstance();
+                paramsCls.getMethod("setModel", String.class).invoke(mp, path);
+                try { paramsCls.getMethod("setCtxSize", int.class).invoke(mp, 1024); } catch (Throwable ignored) {}
+                try { paramsCls.getMethod("setThreads", int.class).invoke(mp, 4); } catch (Throwable ignored) {}
+                Constructor<?> ctor = modelCls.getConstructor(paramsCls);
+                loadedNativeModel = ctor.newInstance(mp);
+                loadedModelPath = path;
+            }
+            String prompt = "<|im_start|>system\n" + buildSystemPrompt(mode)
+                    + "<|im_end|>\n<|im_start|>user\n/no_think\n" + userText
+                    + "<|im_end|>\n<|im_start|>assistant\n";
+            Object ip = inferCls.getConstructor(String.class).newInstance(prompt);
+            try { inferCls.getMethod("setTemperature", float.class).invoke(ip, 0.2f); } catch (Throwable ignored) {}
+            try { inferCls.getMethod("setNPredict", int.class).invoke(ip, Math.max(96, Math.min(384, userText.length() * 2))); } catch (Throwable ignored) {}
+            Object out = modelCls.getMethod("complete", inferCls).invoke(loadedNativeModel, ip);
+            return out instanceof String ? (String) out : null;
+        }
+    }
+
+    private static void postError(Handler h, final DownloadListener l, final String msg) {
+        h.post(() -> { if (l != null) l.onError(msg); });
+    }
+}

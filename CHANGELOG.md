@@ -1,3 +1,10 @@
+## 261223-0925-30 (2026-12-26)
+- Added `ReikoSpeechDenoiser.java` (`GTCRN` 523 KB + `VoxLock` target-speaker isolation via verified `sherpa-onnx 2.0.4` reflection).
+- Added `ReikoLocalLlmEngine.java` (one-tap `Qwen3-1.7B` / `Gemma 3 1B` GGUF download, 2.5-min idle RAM auto-unload, local OpenAI endpoint + llama.cpp reflection + 0-ms fallback).
+- Added 0-ms muted italic filler-word highlighting in `ReikoVoicePillOverlay.java`.
+- Added opt-in smooth `typewriter` insertion with instant touch-down atomic flush in `ReikoVoiceRouter.java` & `GboardTrackpadRuntime.java`.
+- Upgraded `ReikoSpeakerVerifier.java` with metro/echo presets and automatic 16 kHz WAV export for `VoxLock`.
+
 ## 261223-0925-29 (2026-12-26)
 - P0 GigaAM-v4: асинхронный FIFO-пайплайн (`GigaAmChunkDecoder`) + Silero VAD (`com.k2fsa.sherpa.onnx.Vad`, ~629 КБ по запросу/автодокачке).
 - P0 GigaAM-v4: `modified_beam_search` (4 пути) + `bpe.vocab` + `hotwords.txt` (с откатом на `greedy_search`).

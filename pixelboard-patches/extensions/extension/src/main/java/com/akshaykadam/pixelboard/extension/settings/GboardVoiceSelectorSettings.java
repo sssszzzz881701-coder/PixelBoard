@@ -71,6 +71,17 @@ public final class GboardVoiceSelectorSettings {
     public static final String PREF_SV_THRESHOLD = "pref_reiko_sv_threshold";
     public static final float SV_THRESHOLD_DEFAULT = 0.52f;
 
+    // 0925-30: GTCRN / VoxLock denoiser, cloud filler highlight, smooth typewriter, on-demand local LLM
+    public static final String PREF_DENOISER_MODE = "pref_reiko_denoiser_mode";
+    public static final String DENOISER_OFF = "off";
+    public static final String DENOISER_GTCRN = "gtcrn";
+    public static final String DENOISER_VOXLOCK = "voxlock";
+    public static final String PREF_CLOUD_FILLER_HIGHLIGHT = "pref_reiko_cloud_filler_highlight";
+    public static final String PREF_TYPEWRITER_ENABLED = "pref_reiko_typewriter_enabled";
+    public static final String PREF_LOCAL_LLM_ENABLED = "pref_reiko_local_llm_enabled";
+    public static final String PREF_LOCAL_LLM_MODEL = "pref_reiko_local_llm_model";
+    public static final String PREF_LOCAL_LLM_ENDPOINT = "pref_reiko_local_llm_endpoint";
+
     public static final String AUDIO_FOCUS_AUTO = "auto";
     public static final String AUDIO_FOCUS_NONE = "none";
     public static final String AUDIO_FOCUS_DUCK = "duck";
@@ -736,5 +747,99 @@ public final class GboardVoiceSelectorSettings {
         if (t <= 0.43f) return "Мягкий (" + String.format(java.util.Locale.US, "%.2f", t) + ")";
         if (t >= 0.60f) return "Строгий (" + String.format(java.util.Locale.US, "%.2f", t) + ")";
         return "Средний (" + String.format(java.util.Locale.US, "%.2f", t) + ")";
+    }
+
+    // --- 0925-30: Neural denoiser (GTCRN / VoxLock), filler highlight, typewriter, local LLM ---
+
+    public static String getDenoiserMode(Context context) {
+        if (context == null) return DENOISER_OFF;
+        SharedPreferences p = prefs(context);
+        String v = p == null ? DENOISER_OFF : p.getString(PREF_DENOISER_MODE, DENOISER_OFF);
+        if (DENOISER_GTCRN.equals(v)) return DENOISER_GTCRN;
+        if (DENOISER_VOXLOCK.equals(v)) return DENOISER_VOXLOCK;
+        return DENOISER_OFF;
+    }
+
+    public static void setDenoiserMode(Context context, String mode) {
+        if (context == null) return;
+        String safe = DENOISER_OFF;
+        if (DENOISER_GTCRN.equals(mode)) safe = DENOISER_GTCRN;
+        else if (DENOISER_VOXLOCK.equals(mode)) safe = DENOISER_VOXLOCK;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putString(PREF_DENOISER_MODE, safe).commit();
+    }
+
+    public static String describeDenoiserMode(String mode) {
+        if (DENOISER_GTCRN.equals(mode)) return "GTCRN (улица / машина / ТВ)";
+        if (DENOISER_VOXLOCK.equals(mode)) return "VoxLock (строго мой голос)";
+        return "Выкл (тихая комната)";
+    }
+
+    public static boolean isCloudFillerHighlightEnabled(Context context) {
+        if (context == null) return true;
+        SharedPreferences p = prefs(context);
+        return p == null || p.getBoolean(PREF_CLOUD_FILLER_HIGHLIGHT, true);
+    }
+
+    public static void setCloudFillerHighlightEnabled(Context context, boolean enabled) {
+        if (context == null) return;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putBoolean(PREF_CLOUD_FILLER_HIGHLIGHT, enabled).commit();
+    }
+
+    public static boolean isTypewriterEnabled(Context context) {
+        if (context == null) return false;
+        SharedPreferences p = prefs(context);
+        return p != null && p.getBoolean(PREF_TYPEWRITER_ENABLED, false);
+    }
+
+    public static void setTypewriterEnabled(Context context, boolean enabled) {
+        if (context == null) return;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putBoolean(PREF_TYPEWRITER_ENABLED, enabled).commit();
+    }
+
+    public static boolean isLocalLlmEnabled(Context context) {
+        if (context == null) return false;
+        SharedPreferences p = prefs(context);
+        return p != null && p.getBoolean(PREF_LOCAL_LLM_ENABLED, false);
+    }
+
+    public static void setLocalLlmEnabled(Context context, boolean enabled) {
+        if (context == null) return;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putBoolean(PREF_LOCAL_LLM_ENABLED, enabled).commit();
+    }
+
+    public static String getLocalLlmModel(Context context) {
+        if (context == null) return com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.MODEL_QWEN3_1_7B;
+        SharedPreferences p = prefs(context);
+        String v = p == null ? null : p.getString(PREF_LOCAL_LLM_MODEL,
+                com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.MODEL_QWEN3_1_7B);
+        if (com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.MODEL_GEMMA3_1B.equals(v)) {
+            return com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.MODEL_GEMMA3_1B;
+        }
+        return com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.MODEL_QWEN3_1_7B;
+    }
+
+    public static void setLocalLlmModel(Context context, String model) {
+        if (context == null) return;
+        String safe = com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.MODEL_GEMMA3_1B.equals(model)
+                ? com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.MODEL_GEMMA3_1B
+                : com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.MODEL_QWEN3_1_7B;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putString(PREF_LOCAL_LLM_MODEL, safe).commit();
+    }
+
+    public static String getLocalLlmEndpoint(Context context) {
+        if (context == null) return "";
+        SharedPreferences p = prefs(context);
+        return p == null ? "" : p.getString(PREF_LOCAL_LLM_ENDPOINT, "").trim();
+    }
+
+    public static void setLocalLlmEndpoint(Context context, String url) {
+        if (context == null) return;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putString(PREF_LOCAL_LLM_ENDPOINT, url == null ? "" : url.trim()).commit();
     }
 }

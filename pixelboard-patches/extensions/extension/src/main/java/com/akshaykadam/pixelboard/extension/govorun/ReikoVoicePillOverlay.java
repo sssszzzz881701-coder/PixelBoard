@@ -24,7 +24,9 @@ import android.os.VibratorManager;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.TextUtils;
+import android.text.style.ForegroundColorSpan;
 import android.text.style.StyleSpan;
+import java.util.regex.Matcher;
 import android.util.TypedValue;
 import android.view.Choreographer;
 import android.view.Gravity;
@@ -463,15 +465,15 @@ public final class ReikoVoicePillOverlay {
                         lastMistChunk = mistText;
                         currentOrbLabel.animate().cancel();
                         currentOrbLabel.setAlpha(0.32f);
-                        currentOrbLabel.setText(formatLastWordBold(mistText));
+                        currentOrbLabel.setText(formatLastWordBold(ovCtx, mistText));
                         currentOrbLabel.animate().alpha(1f).setDuration(240L).start();
                     } else {
-                        currentOrbLabel.setText(formatLastWordBold(mistText));
+                        currentOrbLabel.setText(formatLastWordBold(ovCtx, mistText));
                     }
                 } else {
-                    // Teleprompter ("поездом справа налево") with bold last word
+                    // Teleprompter ("поездом справа налево") with bold last word + 0 ms filler markup
                     currentOrbLabel.setAlpha(1f);
-                    currentOrbLabel.setText(formatLastWordBold(clean));
+                    currentOrbLabel.setText(formatLastWordBold(ovCtx, clean));
                 }
                 // Re-measure label with UNSPECIFIED width so long sentences NEVER vanish off-screen!
                 if (currentMarqueeViewport != null) {
@@ -498,8 +500,23 @@ public final class ReikoVoicePillOverlay {
         });
     }
 
-    private static CharSequence formatLastWordBold(String text) {
+    private static CharSequence formatLastWordBold(Context ctx, String text) {
         SpannableStringBuilder ssb = new SpannableStringBuilder(text);
+        // 0925-30: 0 ms muted italic highlight for filler words during live dictation
+        if (ctx != null && GboardVoiceSelectorSettings.isCloudFillerHighlightEnabled(ctx)) {
+            try {
+                Matcher fm = ReikoTextCorrector.FILLER_HIGHLIGHT_PATTERN.matcher(text);
+                int mutedColor = Color.argb(145, 216, 198, 255);
+                while (fm.find()) {
+                    int s = fm.start();
+                    int e = fm.end();
+                    if (s >= 0 && e > s && e <= ssb.length()) {
+                        ssb.setSpan(new ForegroundColorSpan(mutedColor), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                        ssb.setSpan(new StyleSpan(Typeface.ITALIC), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }
         int end = text.length();
         while (end > 0 && Character.isWhitespace(text.charAt(end - 1))) {
             end--;

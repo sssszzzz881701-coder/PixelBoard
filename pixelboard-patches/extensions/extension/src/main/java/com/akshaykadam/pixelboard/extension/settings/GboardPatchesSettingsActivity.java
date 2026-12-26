@@ -3477,6 +3477,147 @@ public final class GboardPatchesSettingsActivity extends Activity
                     GboardVoiceSelectorSettings.setNoiseSuppressorEnabled(context, value);
                     renderCurrentScreenSafely();
                 }));
+        String curDenoiser = GboardVoiceSelectorSettings.getDenoiserMode(context);
+        String denoiserStatus = com.akshaykadam.pixelboard.extension.govorun.ReikoSpeechDenoiser.getStatusSummary(context);
+        engineVoiceRows.add(new GboardPatchesSettingsContract.ActionRow(
+                "Нейроочистка голоса: " + GboardVoiceSelectorSettings.describeDenoiserMode(curDenoiser),
+                "GTCRN (523 КБ) для улицы/машины/ТВ или VoxLock (~77 МБ) для выделения строго твоего голоса. Статус: " + denoiserStatus,
+                true,
+                () -> showChoiceDialog(
+                        "Нейроочистка голоса (sherpa-onnx 2.0.4)",
+                        new String[] {
+                                "Выкл (тихая комната, 0 мс)",
+                                "GTCRN (улица / машина / ТВ, 523 КБ)",
+                                "VoxLock (строго мой голос, ~77 МБ)"
+                        },
+                        new String[] {
+                                GboardVoiceSelectorSettings.DENOISER_OFF,
+                                GboardVoiceSelectorSettings.DENOISER_GTCRN,
+                                GboardVoiceSelectorSettings.DENOISER_VOXLOCK
+                        },
+                        curDenoiser,
+                        null,
+                        null,
+                        selected -> {
+                            GboardVoiceSelectorSettings.setDenoiserMode(context, selected);
+                            if (GboardVoiceSelectorSettings.DENOISER_GTCRN.equals(selected)) {
+                                com.akshaykadam.pixelboard.extension.govorun.ReikoSpeechDenoiser.ensureGtcrnDownloadedAsync(context);
+                            } else if (GboardVoiceSelectorSettings.DENOISER_OFF.equals(selected)) {
+                                com.akshaykadam.pixelboard.extension.govorun.ReikoSpeechDenoiser.releaseCached();
+                            }
+                            renderCurrentScreenSafely();
+                        })));
+        if (!com.akshaykadam.pixelboard.extension.govorun.ReikoSpeechDenoiser.isVoxLockReady(context)
+                || GboardVoiceSelectorSettings.DENOISER_VOXLOCK.equals(curDenoiser)) {
+            svGroupRows.add(new GboardPatchesSettingsContract.ActionRow(
+                    com.akshaykadam.pixelboard.extension.govorun.ReikoSpeechDenoiser.isVoxLockReady(context)
+                            ? "VoxLock загружен ✓ (enroll + chunk_int8)"
+                            : "Скачать нейромодель VoxLock (~77 МБ)",
+                    "Выделяет строго твой голос по 4-сек образцу из «Верификации голоса».",
+                    true,
+                    () -> {
+                        Toast.makeText(context, "Загружаю VoxLock (~77 МБ)…", Toast.LENGTH_SHORT).show();
+                        com.akshaykadam.pixelboard.extension.govorun.ReikoSpeechDenoiser.downloadVoxLockAsync(
+                                context,
+                                new com.akshaykadam.pixelboard.extension.govorun.ReikoSpeechDenoiser.DownloadListener() {
+                                    @Override public void onProgress(String fn, int pct, long d, long t) {
+                                        if (pct == 45 || pct == 90) {
+                                            Toast.makeText(context, "VoxLock (" + fn + "): " + pct + "%", Toast.LENGTH_SHORT).show();
+                                        }
+                                    }
+                                    @Override public void onComplete() {
+                                        Toast.makeText(context, "VoxLock готов офлайн ✓", Toast.LENGTH_SHORT).show();
+                                        renderCurrentScreenSafely();
+                                    }
+                                    @Override public void onError(String message) {
+                                        Toast.makeText(context, message, Toast.LENGTH_LONG).show();
+                                    }
+                                });
+                    }));
+        }
+        boolean llmOn = GboardVoiceSelectorSettings.isLocalLlmEnabled(context);
+        String llmStatus = com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.getStatusSummary(context);
+        engineVoiceRows.add(new GboardPatchesSettingsContract.ToggleRow(
+                "Локальная LLM для кнопки И✦",
+                "Запуск строго по кнопке И✦, автовыгрузка из RAM через 2.5 мин простоя. Статус: " + llmStatus,
+                true,
+                llmOn,
+                value -> {
+                    GboardVoiceSelectorSettings.setLocalLlmEnabled(context, value);
+                    if (!value) {
+                        com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.unloadAsync("toggle_off");
+                    }
+                    renderCurrentScreenSafely();
+                }));
+        String curLlmModel = GboardVoiceSelectorSettings.getLocalLlmModel(context);
+        engineVoiceRows.add(new GboardPatchesSettingsContract.ActionRow(
+                "Модель LLM: " + com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.describeModel(curLlmModel),
+                "Разовая докачка GGUF Q4_K_M с HuggingFace или работа через локальный OpenAI-сервер (127.0.0.1).",
+                true,
+                () -> showChoiceDialog(
+                        "Модель локальной LLM (GGUF Q4)",
+                        new String[] {
+                                "Qwen3-1.7B Q4 (~1.11 ГБ, лучше для RU)",
+                                "Gemma 3 1B Q4 (~806 МБ, легче)"
+                        },
+                        new String[] {
+                                com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.MODEL_QWEN3_1_7B,
+                                com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.MODEL_GEMMA3_1B
+                        },
+                        curLlmModel,
+                        null,
+                        null,
+                        selected -> {
+                            GboardVoiceSelectorSettings.setLocalLlmModel(context, selected);
+                            renderCurrentScreenSafely();
+                        })));
+        boolean llmDownloaded = com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.isModelDownloaded(context);
+        engineVoiceRows.add(new GboardPatchesSettingsContract.ActionRow(
+                llmDownloaded ? "Удалить скачанную GGUF-модель LLM" : "Скачать GGUF-модель LLM (разово)",
+                llmDownloaded
+                        ? "Модель на диске. Нажми, чтобы освободить память."
+                        : "Скачает выбранную модель (Qwen3-1.7B или Gemma 3 1B) в память приложения.",
+                true,
+                () -> {
+                    if (llmDownloaded) {
+                        com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.deleteActiveModel(context);
+                        Toast.makeText(context, "GGUF-модель удалена", Toast.LENGTH_SHORT).show();
+                        renderCurrentScreenSafely();
+                    } else {
+                        Toast.makeText(context, "Начинаю загрузку GGUF-модели…", Toast.LENGTH_SHORT).show();
+                        com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.downloadActiveModelAsync(
+                                context,
+                                new com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.DownloadListener() {
+                                    @Override public void onProgress(int pct, long doneMb, long totalMb) {
+                                        if (pct % 25 == 0) {
+                                            Toast.makeText(context, "LLM: " + pct + "% (" + doneMb + "/" + totalMb + " МБ)", Toast.LENGTH_SHORT).show();
+                                        }
+                                    }
+                                    @Override public void onComplete(java.io.File modelFile) {
+                                        Toast.makeText(context, "Модель LLM скачана ✓", Toast.LENGTH_SHORT).show();
+                                        renderCurrentScreenSafely();
+                                    }
+                                    @Override public void onError(String message) {
+                                        Toast.makeText(context, message, Toast.LENGTH_LONG).show();
+                                    }
+                                });
+                    }
+                }));
+        String curEndpoint = GboardVoiceSelectorSettings.getLocalLlmEndpoint(context);
+        engineVoiceRows.add(new GboardPatchesSettingsContract.ActionRow(
+                "Локальный LLM-сервер (опционально)",
+                curEndpoint.isEmpty()
+                        ? "Пусто (например http://127.0.0.1:8080/v1/chat/completions для llama-server / Ollama)."
+                        : curEndpoint,
+                true,
+                () -> showTextInputDialog(
+                        "URL локального LLM-сервера",
+                        "http://127.0.0.1:8080/v1/chat/completions",
+                        curEndpoint,
+                        newUrl -> {
+                            GboardVoiceSelectorSettings.setLocalLlmEndpoint(context, newUrl);
+                            renderCurrentScreenSafely();
+                        })));
         boolean vadNsOn = GboardVoiceSelectorSettings.isVadNsEnabled(context);
         engineVoiceRows.add(new GboardPatchesSettingsContract.ToggleRow(
                 "Жёсткий Noise Gate (отсечение тишины)",
@@ -3526,6 +3667,26 @@ public final class GboardPatchesSettingsActivity extends Activity
                 beepOn,
                 value -> {
                     GboardVoiceSelectorSettings.setBeepEnabled(context, value);
+                    renderCurrentScreenSafely();
+                }));
+        boolean fillerHlOn = GboardVoiceSelectorSettings.isCloudFillerHighlightEnabled(context);
+        cloudGroupRows.add(new GboardPatchesSettingsContract.ToggleRow(
+                "Подсветка слов-паразитов в облачке (0 мс)",
+                "Приглушённо выделяет курсивом «ну типа», «короче», «как бы», «эээ» прямо во время диктовки.",
+                true,
+                fillerHlOn,
+                value -> {
+                    GboardVoiceSelectorSettings.setCloudFillerHighlightEnabled(context, value);
+                    renderCurrentScreenSafely();
+                }));
+        boolean typewriterOn = GboardVoiceSelectorSettings.isTypewriterEnabled(context);
+        cloudGroupRows.add(new GboardPatchesSettingsContract.ToggleRow(
+                "Плавная «живая печать» (typewriter)",
+                "Мягко вставляет готовую фразу по словам за ~0.3 с. Мгновенно дописывает остаток при касании экрана.",
+                true,
+                typewriterOn,
+                value -> {
+                    GboardVoiceSelectorSettings.setTypewriterEnabled(context, value);
                     renderCurrentScreenSafely();
                 }));
         int curSoftness = GboardVoiceSelectorSettings.getCloudSoftness(context);
@@ -3622,8 +3783,8 @@ public final class GboardPatchesSettingsActivity extends Activity
                 true,
                 () -> showChoiceDialog(
                         "Условия записи образца (4 с)",
-                        new String[] { "Обычный (телефон)", "Тихо / вечером", "В наушниках", "С фоном / ТВ" },
-                        new String[] { "Обычный (телефон)", "Тихо / вечером", "В наушниках", "С фоном / ТВ" },
+                        new String[] { "Тишина (телефон)", "Метро / улица", "Эхо / комната", "В наушниках", "С фоном / ТВ" },
+                        new String[] { "Тишина (телефон)", "Метро / улица", "Эхо / комната", "В наушниках", "С фоном / ТВ" },
                         "Обычный (телефон)",
                         null,
                         null,
@@ -4021,10 +4182,10 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> aboutRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Версия сборки: (261223-0925-29) Рэйко",
+                "Версия сборки: (261223-0925-30) Рэйко",
                 "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
                 true,
-                () -> Toast.makeText(context, "Рэйко 261223-0925-29 • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+                () -> Toast.makeText(context, "Рэйко 261223-0925-30 • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
 
         // 0925-20: Clean thematic grouping + live 3-variant menu switcher (Табы / Хаб 2×2 / Аккордеон)
         String curLayout = GboardVoiceSelectorSettings.getSettingsLayout(context);
