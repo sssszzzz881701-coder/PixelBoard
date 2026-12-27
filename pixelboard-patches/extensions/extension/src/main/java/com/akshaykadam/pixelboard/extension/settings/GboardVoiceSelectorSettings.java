@@ -78,7 +78,7 @@ public final class GboardVoiceSelectorSettings {
     public static final String PREF_VAD_THRESHOLD = "pref_reiko_vad_threshold";
     public static final float VAD_THRESHOLD_DEFAULT = 0.18f;
     public static final String PREF_VAD_MIN_SILENCE_S = "pref_reiko_vad_min_silence_s";
-    public static final float VAD_MIN_SILENCE_DEFAULT = 0.65f;
+    public static final float VAD_MIN_SILENCE_DEFAULT = 1.15f;
     public static final String PREF_LOCAL_LLM_ENABLED = "pref_reiko_local_llm_enabled";
     public static final String PREF_LOCAL_LLM_MODEL = "pref_reiko_local_llm_model";
     public static final String PREF_LOCAL_LLM_ENDPOINT = "pref_reiko_local_llm_endpoint";
@@ -765,7 +765,8 @@ public final class GboardVoiceSelectorSettings {
         if (context == null) return VAD_MIN_SILENCE_DEFAULT;
         SharedPreferences p = prefs(context);
         float v = p == null ? VAD_MIN_SILENCE_DEFAULT : p.getFloat(PREF_VAD_MIN_SILENCE_S, VAD_MIN_SILENCE_DEFAULT);
-        return Math.max(0.35f, Math.min(1.50f, v));
+        if (Math.abs(v - 0.65f) < 0.015f) v = VAD_MIN_SILENCE_DEFAULT;
+        return Math.max(0.35f, Math.min(2.00f, v));
     }
 
     public static void setVadMinSilenceSec(Context context, float sec) {

@@ -38,6 +38,7 @@ public final class ReikoGigaAmEngine {
     private static volatile String cachedConfigKey;
     private static volatile int cachedThreads = 4;
     private static volatile String cachedActiveDecodeMethod = "greedy_search";
+    private static volatile Object cachedGreedyFallbackRecognizer;
 
     private ReikoGigaAmEngine() {}
 
@@ -382,8 +383,45 @@ public final class ReikoGigaAmEngine {
                         text = ((String) rawText).trim();
                     }
                 }
-                long decMs = SystemClock.uptimeMillis() - t0;
                 double audioSec = numSamples / 16000.0;
+                // 29.6: Rescue empty modified_beam_search result on >= 1.2s final chunks via greedy_search
+                if (isFinal && text.isEmpty() && audioSec >= 1.2 && !"greedy_search".equals(snapMethod)) {
+                    try {
+                        File fbDir = ReikoGigaAmManager.getModelDir(ctx);
+                        if (fbDir != null && fbDir.exists()) {
+                            Object fbRec = cachedGreedyFallbackRecognizer;
+                            if (fbRec == null) {
+                                fbRec = createRecognizerInstance(ctx, fbDir, snapThreads, GboardVoiceSelectorSettings.DECODE_GREEDY, null);
+                                cachedGreedyFallbackRecognizer = fbRec;
+                            }
+                            if (fbRec != null) {
+                                Class<?> fbCls = fbRec.getClass();
+                                Object fbStream = fbCls.getMethod("createStream").invoke(fbRec);
+                                try {
+                                    Class<?> fbStreamCls = fbStream.getClass();
+                                    fbStreamCls.getMethod("acceptWaveform", float[].class, int.class).invoke(fbStream, padded, 16000);
+                                    fbCls.getMethod("decode", fbStreamCls).invoke(fbRec, fbStream);
+                                    Object fbRes = fbCls.getMethod("getResult", fbStreamCls).invoke(fbRec, fbStream);
+                                    if (fbRes != null) {
+                                        Object fbRaw = fbRes.getClass().getMethod("getText").invoke(fbRes);
+                                        if (fbRaw instanceof String) {
+                                            String fbText = ((String) fbRaw).trim();
+                                            if (!fbText.isEmpty()) {
+                                                text = fbText;
+                                                snapMethod = "greedy_empty_rescue";
+                                            }
+                                        }
+                                    }
+                                } finally {
+                                    try { fbStream.getClass().getMethod("release").invoke(fbStream); } catch (Throwable ignored) {}
+                                }
+                            }
+                        }
+                    } catch (Throwable fbErr) {
+                        try { ReikoVoiceLogger.log(ctx, "GIGAAM", "empty_rescue_err: " + fbErr.getMessage()); } catch (Throwable ignored) {}
+                    }
+                }
+                long decMs = SystemClock.uptimeMillis() - t0;
                 if (isFinal) {
                     try {
                         ReikoVoiceLogger.logEvent(ctx, "GIGAAM", "decoded",

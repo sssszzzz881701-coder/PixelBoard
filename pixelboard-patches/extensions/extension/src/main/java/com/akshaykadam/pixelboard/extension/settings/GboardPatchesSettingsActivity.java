@@ -3392,12 +3392,7 @@ public final class GboardPatchesSettingsActivity extends Activity
 
         List<GboardPatchesSettingsContract.Section> sections =
                 new ArrayList<GboardPatchesSettingsContract.Section>();
-        if (!GboardVoiceSelectorSettings.LAYOUT_TABS.equals(GboardVoiceSelectorSettings.getSettingsLayout(context))
-                || "general".equals(GboardVoiceSelectorSettings.getSettingsTab(context))) {
-            sections.add(new GboardPatchesSettingsContract.Section(
-                    GboardSettingsText.get(context, R.string.gboard_patches_section_writing_tools),
-                    writingToolsRows));
-        }
+        // 29.6: All sections are assembled cleanly below once every row list is populated.
         // 0925-20: Open test toggles & thematic cards
         List<GboardPatchesSettingsContract.Row> engineVoiceRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
@@ -4322,10 +4317,10 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> aboutRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Версия сборки: (261223-0925-29.5) Рэйко",
+                "Версия сборки: (261223-0925-29.6) Рэйко",
                 "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
                 true,
-                () -> Toast.makeText(context, "Рэйко 261223-0925-29.5 • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+                () -> Toast.makeText(context, "Рэйко 261223-0925-29.6 • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
 
         // 0925-20: Clean thematic grouping + live 3-variant menu switcher (Табы / Хаб 2×2 / Аккордеон)
         String curLayout = GboardVoiceSelectorSettings.getSettingsLayout(context);
@@ -4355,19 +4350,7 @@ public final class GboardPatchesSettingsActivity extends Activity
             sections.add(new GboardPatchesSettingsContract.Section("🧩 Компоновка меню", modeRows));
         }
         if (GboardVoiceSelectorSettings.LAYOUT_TABS.equals(curLayout)) {
-            // 29.5: 4 horizontal pill tabs rendered natively at top: general | voice | appearance | logs
-            if ("voice".equals(curTab)) {
-                sections.add(new GboardPatchesSettingsContract.Section("Голос и ИИ", engineVoiceRows));
-                sections.add(new GboardPatchesSettingsContract.Section("Звук и гарнитура", soundHeadsetRows));
-                sections.add(new GboardPatchesSettingsContract.Section("Отпечаток голоса", svGroupRows));
-                sections.add(new GboardPatchesSettingsContract.Section("Rambler (резерв)", ramblerRows));
-            } else if ("appearance".equals(curTab)) {
-                sections.add(new GboardPatchesSettingsContract.Section("Облачко и стиль", cloudGroupRows));
-            } else if ("logs".equals(curTab)) {
-                sections.add(new GboardPatchesSettingsContract.Section("Черновики и отладка", draftDiagRows));
-                sections.add(new GboardPatchesSettingsContract.Section("Компоновка меню", modeRows));
-                sections.add(new GboardPatchesSettingsContract.Section("О программе", aboutRows));
-            }
+            // 29.6: Populated cleanly at the bottom once govorunRows & uiRows are built
         } else if (GboardVoiceSelectorSettings.LAYOUT_HUB.equals(curLayout)) {
             List<GboardPatchesSettingsContract.Row> hubRows = new ArrayList<GboardPatchesSettingsContract.Row>();
             hubRows.add(new GboardPatchesSettingsContract.ActionRow(
@@ -4597,9 +4580,82 @@ public final class GboardPatchesSettingsActivity extends Activity
                             .show();
                 }));
 
-        if (!GboardVoiceSelectorSettings.LAYOUT_TABS.equals(curLayout) || "general".equals(curTab)) {
+        if (GboardVoiceSelectorSettings.LAYOUT_TABS.equals(curLayout)) {
+            // 29.6: Clean 4-tab semantic grouping (no legacy Rambler header, no misplaced items)
+            List<GboardPatchesSettingsContract.Row> tabGeneralTrackpad = new ArrayList<GboardPatchesSettingsContract.Row>();
+            List<GboardPatchesSettingsContract.Row> tabVoiceCore = new ArrayList<GboardPatchesSettingsContract.Row>();
+            List<GboardPatchesSettingsContract.Row> tabAppearanceCloud = new ArrayList<GboardPatchesSettingsContract.Row>();
+            List<GboardPatchesSettingsContract.Row> tabAppearanceLook = new ArrayList<GboardPatchesSettingsContract.Row>();
+            List<GboardPatchesSettingsContract.Row> tabLogsExport = new ArrayList<GboardPatchesSettingsContract.Row>();
+            List<GboardPatchesSettingsContract.Row> tabLogsTools = new ArrayList<GboardPatchesSettingsContract.Row>();
+
+            // govorunRows: [0..5]=diag/export/clear -> Logs; [6..7]=GigaAM-v4 & postproc -> Voice; [8..9]=trackpad -> General
+            for (int ri = 0; ri < govorunRows.size(); ri++) {
+                GboardPatchesSettingsContract.Row r = govorunRows.get(ri);
+                if (ri <= 5) {
+                    tabLogsExport.add(r);
+                } else if (ri <= 7) {
+                    tabVoiceCore.add(r);
+                } else {
+                    tabGeneralTrackpad.add(r);
+                }
+            }
+            // draftDiagRows: [0]=CPU benchmark -> Logs; [1]=Mic calibration (15s) -> Voice; [2]=Drafts -> Logs
+            for (int ri = 0; ri < draftDiagRows.size(); ri++) {
+                GboardPatchesSettingsContract.Row r = draftDiagRows.get(ri);
+                if (ri == 1) {
+                    tabVoiceCore.add(r);
+                } else {
+                    tabLogsTools.add(r);
+                }
+            }
+            tabVoiceCore.addAll(engineVoiceRows);
+            // ramblerRows: [0]=advanced voice toggle -> Voice; [1]=duplicate GigaAM label (skip); [2..3]=live text & indicator mode -> Appearance
+            for (int ri = 0; ri < ramblerRows.size(); ri++) {
+                GboardPatchesSettingsContract.Row r = ramblerRows.get(ri);
+                if (ri == 0) {
+                    tabVoiceCore.add(r);
+                } else if (ri >= 2) {
+                    tabAppearanceCloud.add(r);
+                }
+            }
+            tabAppearanceCloud.addAll(cloudGroupRows);
+            // uiRows: [0..1]=Expressive look & top corners -> Appearance; [2]=Frequent emojis -> General; [3]=Vibration diag -> Logs
+            for (int ri = 0; ri < uiRows.size(); ri++) {
+                GboardPatchesSettingsContract.Row r = uiRows.get(ri);
+                if (ri <= 1) {
+                    tabAppearanceLook.add(r);
+                } else if (ri == 2) {
+                    tabGeneralTrackpad.add(r);
+                } else {
+                    tabLogsTools.add(r);
+                }
+            }
+
+            if ("voice".equals(curTab)) {
+                sections.add(new GboardPatchesSettingsContract.Section("Голос и ИИ", tabVoiceCore));
+                sections.add(new GboardPatchesSettingsContract.Section("Звук и гарнитура", soundHeadsetRows));
+                sections.add(new GboardPatchesSettingsContract.Section("Отпечаток голоса", svGroupRows));
+            } else if ("appearance".equals(curTab)) {
+                sections.add(new GboardPatchesSettingsContract.Section("Облачко и индикация", tabAppearanceCloud));
+                sections.add(new GboardPatchesSettingsContract.Section("Оформление клавиатуры", tabAppearanceLook));
+            } else if ("logs".equals(curTab)) {
+                sections.add(new GboardPatchesSettingsContract.Section("Диагностика и экспорт", tabLogsExport));
+                sections.add(new GboardPatchesSettingsContract.Section("Черновики и тесты", tabLogsTools));
+            } else {
+                sections.add(new GboardPatchesSettingsContract.Section(
+                        GboardSettingsText.get(context, R.string.gboard_patches_section_writing_tools),
+                        writingToolsRows));
+                sections.add(new GboardPatchesSettingsContract.Section("Трекпад и клавиатура", tabGeneralTrackpad));
+                sections.add(new GboardPatchesSettingsContract.Section("Компоновка меню", modeRows));
+                sections.add(new GboardPatchesSettingsContract.Section("О программе", aboutRows));
+            }
+        } else {
+            sections.add(0, new GboardPatchesSettingsContract.Section(
+                    GboardSettingsText.get(context, R.string.gboard_patches_section_writing_tools),
+                    writingToolsRows));
             sections.add(new GboardPatchesSettingsContract.Section(
-                    "Трекпад и Говорун",
+                    "Трекпад и диагностика",
                     govorunRows));
             sections.add(new GboardPatchesSettingsContract.Section(
                     GboardSettingsText.get(context, R.string.gboard_patches_section_ui_keyboard),
