@@ -25,6 +25,7 @@ import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.TextUtils;
 import android.text.style.StyleSpan;
+import android.text.style.ForegroundColorSpan;
 import android.util.TypedValue;
 import android.view.Choreographer;
 import android.view.Gravity;
@@ -87,6 +88,17 @@ public final class ReikoVoicePillOverlay {
     private static View currentLeftFade;
     private static float marqueeTargetTx = 0f;
     private static float marqueeCurrentTx = 0f;
+    // 29.7: 2-Line Dissolve Typewriter (0 px horizontal jump, adaptive 14-34ms/char, 320ms dissolve)
+    private static String twLastRaw = "";
+    private static String twCommitted = "";
+    private static int twDisplayedLen = 0;
+    private static int twPageStart = 0;
+    private static long twLastUpdateMs = 0L;
+    private static float twCharAccumSec = 0f;
+    private static boolean twDissolving = false;
+    private static float twDissolveSec = 0f;
+    private static final float TW_DISSOLVE_DURATION_SEC = 0.32f;
+    private static final int TW_PAGE_SOFT_LIMIT = 46;
     private static long lastFrameNanos = 0L;
     private static java.lang.reflect.Method cachedSetFrameRateMethod = null;
     private static String lastMistChunk = "";
@@ -143,17 +155,9 @@ public final class ReikoVoicePillOverlay {
                     currentCloudBg.setAlpha(Math.min(1.0f, 0.92f + smoothedEnergy * 0.08f));
                     currentCloudBg.setDecoding(decodingMode);
                 }
-                // 29.5: Silky one-way 120 Hz teleprompter glide (soft exp(-7.5), zero backward jitter)
-                if (hasPartialText && currentOrbLabel != null && currentMarqueeViewport != null) {
-                    float diff = marqueeTargetTx - marqueeCurrentTx;
-                    if (Math.abs(diff) > 0.35f) {
-                        float k = 1f - (float) Math.exp(-7.5 * dtSec);
-                        marqueeCurrentTx += diff * k;
-                        currentOrbLabel.setTranslationX(marqueeCurrentTx);
-                    } else if (diff != 0f) {
-                        marqueeCurrentTx = marqueeTargetTx;
-                        currentOrbLabel.setTranslationX(marqueeCurrentTx);
-                    }
+                // 29.7: 120 Hz 2-Line Dissolve Typewriter (zero horizontal scroll, soft ink reveal + dissolve)
+                if (hasPartialText && currentOrbLabel != null) {
+                    stepDissolveTypewriter(dtSec);
                 }
             } else {
                 if (!decodingMode && currentTimerView != null) {
@@ -378,6 +382,7 @@ public final class ReikoVoicePillOverlay {
                     orbCollapsed = false;
                     marqueeCurrentTx = 0f;
                     marqueeTargetTx = 0f;
+                    resetDissolveTypewriter();
                     currentOrbLabel.setTranslationX(0f);
                     // Switch cloud to fixed width ONCE on first word so waveform stays locked left!
                     if (currentRoot != null && currentContent != null && currentMarqueeViewport != null) {
@@ -431,56 +436,12 @@ public final class ReikoVoicePillOverlay {
                     // Re-sync × popup after fixed-width layout settles on first recognized word
                     syncCancelPopupPosition(true);
                 }
-                // 0925-20: User-selected animation mode (default = Teleprompter right->left with bold last word!)
-                Context ovCtx = currentOrbLabel.getContext();
-                String animMode = GboardVoiceSelectorSettings.getCloudAnimMode(ovCtx);
-                if (GboardVoiceSelectorSettings.CLOUD_ANIM_MIST.equals(animMode)) {
-                    String[] parts = clean.split("\\s+");
-                    String mistText = clean;
-                    if (parts.length > 3) {
-                        int start = Math.max(0, parts.length - 3);
-                        StringBuilder chunkSb = new StringBuilder();
-                        for (int i = start; i < parts.length; i++) {
-                            if (i > start) chunkSb.append(' ');
-                            chunkSb.append(parts[i]);
-                        }
-                        mistText = chunkSb.toString();
-                    }
-                    if (!mistText.equals(lastMistChunk)) {
-                        lastMistChunk = mistText;
-                        currentOrbLabel.animate().cancel();
-                        currentOrbLabel.setAlpha(0.32f);
-                        currentOrbLabel.setText(formatLastWordBold(mistText));
-                        currentOrbLabel.animate().alpha(1f).setDuration(240L).start();
-                    } else {
-                        currentOrbLabel.setText(formatLastWordBold(mistText));
-                    }
-                } else {
-                    // Teleprompter ("поездом справа налево") with bold last word
-                    currentOrbLabel.setAlpha(1f);
-                    currentOrbLabel.setText(formatLastWordBold(clean));
-                }
-                // Re-measure label with UNSPECIFIED width so long sentences NEVER vanish off-screen!
-                if (currentMarqueeViewport != null) {
-                    final int vpW = currentMarqueeViewport.getWidth();
-                    currentOrbLabel.measure(
-                            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
-                            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-                    final float fullW = currentOrbLabel.getMeasuredWidth() + Math.round(4f * d);
-                    if (vpW > 0 && fullW > vpW) {
-                        float nextTarget = vpW - fullW;
-                        // 29.5: Strictly monotonic right-to-left teleprompter — NEVER yank back right during dictation!
-                        if (nextTarget < marqueeTargetTx) {
-                            marqueeTargetTx = nextTarget;
-                        }
-                    } else if (marqueeTargetTx == 0f) {
-                        marqueeTargetTx = 0f;
-                    }
-                    if (currentMarqueeViewport instanceof AlphaFadeViewport) {
-                        AlphaFadeViewport afv = (AlphaFadeViewport) currentMarqueeViewport;
-                        afv.setLeftFadeActive(vpW > 0 && fullW > vpW);
-                        afv.setRightFadeActive(true);
-                    }
+                // 29.7: Feed 2-Line Dissolve Typewriter (stable prefix lock prevents trailing-word flicker)
+                feedDissolveTypewriter(clean);
+                if (currentMarqueeViewport instanceof AlphaFadeViewport) {
+                    AlphaFadeViewport afv = (AlphaFadeViewport) currentMarqueeViewport;
+                    afv.setLeftFadeActive(false);
+                    afv.setRightFadeActive(false);
                 }
             }
         });
@@ -512,6 +473,134 @@ public final class ReikoVoicePillOverlay {
         }
         return ssb;
     }
+
+    private static void resetDissolveTypewriter() {
+        twLastRaw = "";
+        twCommitted = "";
+        twDisplayedLen = 0;
+        twPageStart = 0;
+        twLastUpdateMs = 0L;
+        twCharAccumSec = 0f;
+        twDissolving = false;
+        twDissolveSec = 0f;
+        if (currentOrbLabel != null) {
+            currentOrbLabel.setTranslationX(0f);
+            currentOrbLabel.setTranslationY(0f);
+            currentOrbLabel.setAlpha(1f);
+        }
+    }
+
+    private static void feedDissolveTypewriter(String raw) {
+        if (raw == null) return;
+        String clean = raw.trim().replaceAll("\\s+", " ");
+        if (clean.isEmpty()) return;
+        twLastRaw = clean;
+        twLastUpdateMs = SystemClock.uptimeMillis();
+        // Hold back trailing unstable word until next word arrives (eliminates mid-word jumps)
+        int lastSpace = clean.lastIndexOf(' ');
+        String stable = lastSpace > 0 ? clean.substring(0, lastSpace + 1) : "";
+        if (stable.length() > twCommitted.length()) {
+            // If ASR prefix shifted slightly, keep already-displayed text untouched and append delta cleanly
+            if (twDisplayedLen > 0 && twDisplayedLen <= stable.length() && !stable.startsWith(twCommitted)) {
+                twCommitted = twCommitted.substring(0, Math.min(twDisplayedLen, twCommitted.length()))
+                        + stable.substring(Math.min(twDisplayedLen, stable.length()));
+            } else {
+                twCommitted = stable;
+            }
+        }
+    }
+
+    private static void stepDissolveTypewriter(float dtSec) {
+        if (currentOrbLabel == null) return;
+        final float d = currentOrbLabel.getResources().getDisplayMetrics().density;
+
+        // Release final trailing word smoothly after 360 ms pause or during final decoding
+        if (!twLastRaw.isEmpty() && twLastRaw.length() > twCommitted.length()) {
+            long idleMs = SystemClock.uptimeMillis() - twLastUpdateMs;
+            if (decodingMode || idleMs >= 360L) {
+                if (twDisplayedLen > 0 && twDisplayedLen <= twLastRaw.length() && !twLastRaw.startsWith(twCommitted)) {
+                    twCommitted = twCommitted.substring(0, Math.min(twDisplayedLen, twCommitted.length()))
+                            + twLastRaw.substring(Math.min(twDisplayedLen, twLastRaw.length()));
+                } else {
+                    twCommitted = twLastRaw;
+                }
+            }
+        }
+
+        if (twDissolving) {
+            twDissolveSec += dtSec;
+            float p = Math.min(1f, twDissolveSec / TW_DISSOLVE_DURATION_SEC);
+            // Smooth decelerate dissolve + subtle upward drift (-6dp)
+            float eased = 1f - (1f - p) * (1f - p);
+            currentOrbLabel.setAlpha(Math.max(0f, 1f - eased));
+            currentOrbLabel.setTranslationY(-6f * d * eased);
+            if (p >= 1f) {
+                twDissolving = false;
+                twDissolveSec = 0f;
+                twPageStart = twDisplayedLen;
+                // Skip leading spaces on the fresh 2-line page
+                while (twPageStart < twCommitted.length() && twCommitted.charAt(twPageStart) == ' ') {
+                    twPageStart++;
+                    if (twDisplayedLen < twPageStart) twDisplayedLen = twPageStart;
+                }
+                currentOrbLabel.setText("");
+                currentOrbLabel.setTranslationY(0f);
+                currentOrbLabel.setAlpha(1f);
+            }
+            return;
+        }
+
+        int qLen = twCommitted.length() - twDisplayedLen;
+        if (qLen <= 0) {
+            twCharAccumSec = 0f;
+            return;
+        }
+
+        // Adaptive character pacing: calm 34ms, normal 22ms, smooth catch-up 14ms
+        float intervalSec = qLen <= 6 ? 0.034f : (qLen <= 20 ? 0.022f : 0.014f);
+        twCharAccumSec += dtSec;
+        boolean changed = false;
+        int emitted = 0;
+        while (twCharAccumSec >= intervalSec && twDisplayedLen < twCommitted.length() && emitted < 2) {
+            char ch = twCommitted.charAt(twDisplayedLen);
+            int pageLen = twDisplayedLen - twPageStart;
+            boolean lineOverflow = currentOrbLabel.getLineCount() >= 2 && pageLen >= TW_PAGE_SOFT_LIMIT - 8;
+            if (ch == ' ' && (pageLen >= TW_PAGE_SOFT_LIMIT || lineOverflow)) {
+                twDisplayedLen++;
+                twDissolving = true;
+                twDissolveSec = 0f;
+                twCharAccumSec = 0f;
+                return;
+            }
+            twDisplayedLen++;
+            twCharAccumSec -= intervalSec;
+            changed = true;
+            emitted++;
+        }
+
+        if (changed && twDisplayedLen >= twPageStart) {
+            String pageText = twCommitted.substring(twPageStart, twDisplayedLen);
+            currentOrbLabel.setAlpha(1f);
+            currentOrbLabel.setTranslationY(0f);
+            currentOrbLabel.setText(formatLiquidInkText(pageText));
+        }
+    }
+
+    private static CharSequence formatLiquidInkText(String text) {
+        SpannableStringBuilder ssb = new SpannableStringBuilder(text);
+        int len = text.length();
+        // Soft liquid-ink fade on the trailing 1-3 freshly typed characters
+        int[] alphas = new int[] { 215, 165, 115 };
+        for (int k = 0; k < alphas.length; k++) {
+            int idx = len - 1 - k;
+            if (idx >= 0) {
+                int col = Color.argb(alphas[k], 248, 250, 252);
+                ssb.setSpan(new ForegroundColorSpan(col), idx, idx + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+        }
+        return ssb;
+    }
+
 
     public static void updateRms(int rms) {
         if (rms < 0) rms = 0;
@@ -697,6 +786,7 @@ public final class ReikoVoicePillOverlay {
         currentLeftFade = null;
         marqueeTargetTx = 0f;
         marqueeCurrentTx = 0f;
+        resetDissolveTypewriter();
         lastMistChunk = "";
         currentHost = null;
         try {
@@ -756,6 +846,7 @@ public final class ReikoVoicePillOverlay {
         currentLeftFade = null;
         marqueeTargetTx = 0f;
         marqueeCurrentTx = 0f;
+        resetDissolveTypewriter();
         lastMistChunk = "";
         currentHost = null;
     }
@@ -777,7 +868,7 @@ public final class ReikoVoicePillOverlay {
         String uiMode = GboardVoiceSelectorSettings.getVoiceUiMode(ctx);
         boolean isToolbarMode = GboardVoiceSelectorSettings.UI_MODE_TOOLBAR.equals(uiMode);
         boolean isFieldMode = GboardVoiceSelectorSettings.UI_MODE_FIELD.equals(uiMode);
-        int contentHeightPx = Math.round((isFieldMode ? 36f : (isToolbarMode ? 40f : 50f)) * d);
+        int contentHeightPx = Math.round((isFieldMode ? 36f : (isToolbarMode ? 42f : 58f)) * d);
         // 0925-24: Shift waveform leftward (aligned under Notes ←) & cancel × rightward (aligned under Готово)
         int haloPadLeft = Math.round((isFieldMode ? 14f : (isToolbarMode ? 14f : 12f)) * d);
         int haloPadRight = Math.round((isFieldMode ? 14f : (isToolbarMode ? 14f : 10f)) * d);
@@ -825,7 +916,7 @@ public final class ReikoVoicePillOverlay {
 
         TextView label = new TextView(ctx);
         FrameLayout.LayoutParams labelLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL | Gravity.START);
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL | Gravity.START);
         label.setLayoutParams(labelLp);
         label.setText("Слушаю…");
         label.setTextColor(Color.parseColor("#F8FAFC"));
@@ -836,11 +927,12 @@ public final class ReikoVoicePillOverlay {
         } else {
             label.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
         }
-        label.setPadding(0, 0, Math.round(14f * d), 0);
-        label.setSingleLine(true);
-        label.setMaxLines(1);
+        label.setPadding(0, 0, Math.round(4f * d), 0);
+        label.setSingleLine(false);
+        label.setMaxLines(2);
+        label.setLineSpacing(0f, 1.08f);
         label.setEllipsize(null);
-        label.setHorizontallyScrolling(true);
+        label.setHorizontallyScrolling(false);
         viewport.addView(label);
 
         View leftFade = new View(ctx);
@@ -897,6 +989,7 @@ public final class ReikoVoicePillOverlay {
         currentLeftFade = leftFade;
         marqueeTargetTx = 0f;
         marqueeCurrentTx = 0f;
+        resetDissolveTypewriter();
         lastMistChunk = "";
         applyHighRefreshRateHint(w, root, true);
     }
@@ -948,6 +1041,7 @@ public final class ReikoVoicePillOverlay {
         }
         marqueeTargetTx = 0f;
         marqueeCurrentTx = 0f;
+        resetDissolveTypewriter();
         lastMistChunk = "";
         if (currentMarqueeViewport != null) {
             ViewGroup.LayoutParams vlp = currentMarqueeViewport.getLayoutParams();

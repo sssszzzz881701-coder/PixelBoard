@@ -39,6 +39,11 @@ public final class ReikoTextCorrector {
     private static final Pattern MULTI_SPACE = Pattern.compile("[ \\t]{2,}");
     private static final Pattern SPACE_BEFORE_PUNCT = Pattern.compile("\\s+([,.;:!?])");
     private static final Pattern NO_SPACE_AFTER_PUNCT = Pattern.compile("([,.;:!?])([\\p{L}\\p{N}])");
+    // 29.8: Fix GigaAM-v4 BPE missing space around quotes (e.g. нажимал"стоп". -> нажимал "стоп".)
+    private static final Pattern NO_SPACE_BEFORE_QUOTED = Pattern.compile("([\\p{L}\\p{N}:;,])\"([^\"]+)\"");
+    private static final Pattern NO_SPACE_AFTER_QUOTED = Pattern.compile("\"([^\"]+)\"([\\p{L}\\p{N}])");
+    private static final Pattern NO_SPACE_BEFORE_GUILLEMET = Pattern.compile("([\\p{L}\\p{N}:;,])«");
+    private static final Pattern NO_SPACE_AFTER_GUILLEMET = Pattern.compile("»([\\p{L}\\p{N}])");
     private static final Pattern FILLER_PHRASES = Pattern.compile(
             "(?iu)(^|[\\s,.;:!?])(ну\\s+типа|ну\\s+вот|как\\s+бы|в\\s+общем-то|так\\s+сказать|ээ+|э-э+|мм+|эм+)(?=([\\s,.;:!?]|$))");
     private static final Pattern FILLER_SINGLE_SMOOTH = Pattern.compile(
@@ -124,6 +129,10 @@ public final class ReikoTextCorrector {
             }
         }
         s = collapseStutters(s);
+        s = NO_SPACE_BEFORE_QUOTED.matcher(s).replaceAll("$1 \"$2\"");
+        s = NO_SPACE_AFTER_QUOTED.matcher(s).replaceAll("\"$1\" $2");
+        s = NO_SPACE_BEFORE_GUILLEMET.matcher(s).replaceAll("$1 «");
+        s = NO_SPACE_AFTER_GUILLEMET.matcher(s).replaceAll("» $1");
         s = MULTI_SPACE.matcher(s).replaceAll(" ").trim();
         if (isPhantomArtifact(s)) return "";
         return s;
