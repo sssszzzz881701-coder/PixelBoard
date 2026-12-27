@@ -2852,6 +2852,62 @@ public final class GboardPatchesSettingsActivity extends Activity
         return insets.getSystemWindowInsetRight();
     }
 
+    private View buildHorizontalTabRibbon() {
+        final float d = getResources().getDisplayMetrics().density;
+        android.widget.HorizontalScrollView hsv = new android.widget.HorizontalScrollView(this);
+        hsv.setHorizontalScrollBarEnabled(false);
+        hsv.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        hsv.setClipToPadding(false);
+        int padH = Math.round(4f * d);
+        int padV = Math.round(6f * d);
+        hsv.setPadding(padH, padV, padH, Math.round(10f * d));
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+
+        final String curTab = GboardVoiceSelectorSettings.getSettingsTab(this);
+        final String[][] tabs = new String[][] {
+                { "general", "⚙️ Общие" },
+                { "voice", "🎤 Голос и ИИ" },
+                { "appearance", "🎨 Внешний вид" },
+                { "logs", "📊 Логи" }
+        };
+        for (int i = 0; i < tabs.length; i++) {
+            final String key = tabs[i][0];
+            final String label = tabs[i][1];
+            final boolean active = key.equals(curTab);
+
+            android.widget.TextView pill = new android.widget.TextView(this);
+            pill.setText(label);
+            pill.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13.5f);
+            pill.setSingleLine(true);
+            pill.setTypeface(null, active ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
+            pill.setTextColor(active ? 0xFFFFFFFF : 0xFFC8CED8);
+            pill.setPadding(Math.round(14f * d), Math.round(9f * d), Math.round(14f * d), Math.round(9f * d));
+
+            android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+            bg.setCornerRadius(999f * d);
+            bg.setColor(active ? 0xFF6B5CE7 : 0xFF23262F);
+            bg.setStroke(Math.round(1f * d), active ? 0xFF8C7DFF : 0xFF353945);
+            pill.setBackground(bg);
+
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            if (i > 0) lp.leftMargin = Math.round(8f * d);
+            pill.setLayoutParams(lp);
+            pill.setOnClickListener(v -> {
+                if (!key.equals(GboardVoiceSelectorSettings.getSettingsTab(this))) {
+                    GboardVoiceSelectorSettings.setSettingsTab(this, key);
+                    renderCurrentScreenSafely();
+                }
+            });
+            row.addView(pill);
+        }
+        hsv.addView(row);
+        return hsv;
+    }
+
     private void renderCurrentScreenSafely() {
         initializeFeaturesAndRenderSafely();
     }
@@ -2876,6 +2932,9 @@ public final class GboardPatchesSettingsActivity extends Activity
         applyPanelStyle(screen.getPanelStyle());
         stopRowIconAnimations();
         panelContainer.removeAllViews();
+        if (screenDepth == 0 && GboardVoiceSelectorSettings.LAYOUT_TABS.equals(GboardVoiceSelectorSettings.getSettingsLayout(this))) {
+            panelContainer.addView(buildHorizontalTabRibbon());
+        }
         for (GboardPatchesSettingsContract.StatusBlock statusBlock : screen.getStatusBlocks()) {
             panelContainer.addView(createStatusBlockView(statusBlock));
         }
@@ -3333,9 +3392,12 @@ public final class GboardPatchesSettingsActivity extends Activity
 
         List<GboardPatchesSettingsContract.Section> sections =
                 new ArrayList<GboardPatchesSettingsContract.Section>();
-        sections.add(new GboardPatchesSettingsContract.Section(
-                GboardSettingsText.get(context, R.string.gboard_patches_section_writing_tools),
-                writingToolsRows));
+        if (!GboardVoiceSelectorSettings.LAYOUT_TABS.equals(GboardVoiceSelectorSettings.getSettingsLayout(context))
+                || "general".equals(GboardVoiceSelectorSettings.getSettingsTab(context))) {
+            sections.add(new GboardPatchesSettingsContract.Section(
+                    GboardSettingsText.get(context, R.string.gboard_patches_section_writing_tools),
+                    writingToolsRows));
+        }
         // 0925-20: Open test toggles & thematic cards
         List<GboardPatchesSettingsContract.Row> engineVoiceRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
@@ -4260,10 +4322,10 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> aboutRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Версия сборки: (261223-0925-29.4) Рэйко",
+                "Версия сборки: (261223-0925-29.5) Рэйко",
                 "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
                 true,
-                () -> Toast.makeText(context, "Рэйко 261223-0925-29.4 • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+                () -> Toast.makeText(context, "Рэйко 261223-0925-29.5 • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
 
         // 0925-20: Clean thematic grouping + live 3-variant menu switcher (Табы / Хаб 2×2 / Аккордеон)
         String curLayout = GboardVoiceSelectorSettings.getSettingsLayout(context);
@@ -4289,46 +4351,21 @@ public final class GboardPatchesSettingsActivity extends Activity
                             .setNegativeButton("Закрыть", null)
                             .show();
                 }));
-        sections.add(new GboardPatchesSettingsContract.Section("🧩 Компоновка меню", modeRows));
+        if (!GboardVoiceSelectorSettings.LAYOUT_TABS.equals(curLayout)) {
+            sections.add(new GboardPatchesSettingsContract.Section("🧩 Компоновка меню", modeRows));
+        }
         if (GboardVoiceSelectorSettings.LAYOUT_TABS.equals(curLayout)) {
-            List<GboardPatchesSettingsContract.Row> tabBarRows = new ArrayList<GboardPatchesSettingsContract.Row>();
-            String tabLabel = "Голос";
-            if ("audio".equals(curTab)) tabLabel = "Звук";
-            else if ("sv".equals(curTab)) tabLabel = "Отпечаток";
-            else if ("cloud".equals(curTab)) tabLabel = "Облачко";
-            else if ("trackpad".equals(curTab)) tabLabel = "Трекпад";
-            else if ("system".equals(curTab)) tabLabel = "Система";
-            tabBarRows.add(new GboardPatchesSettingsContract.ActionRow(
-                    "Вкладка: " + tabLabel + " ▾",
-                    "Нажми для смены раздела: Голос • Звук • Отпечаток • Облачко • Трекпад • Система",
-                    true,
-                    () -> {
-                        final String[] tLabels = new String[] {
-                                "Голос и движок", "Звук и гарнитура", "Отпечаток голоса",
-                                "Облачко и стиль", "Трекпад и клавиши", "Черновики и система"
-                        };
-                        final String[] tKeys = new String[] { "voice", "audio", "sv", "cloud", "trackpad", "system" };
-                        new android.app.AlertDialog.Builder(context)
-                                .setTitle("Перейти к вкладке")
-                                .setItems(tLabels, (d1, idx1) -> {
-                                    GboardVoiceSelectorSettings.setSettingsTab(context, tKeys[idx1]);
-                                    renderCurrentScreenSafely();
-                                })
-                                .setNegativeButton("Отмена", null)
-                                .show();
-                    }));
-            sections.add(new GboardPatchesSettingsContract.Section("📑 Разделы", tabBarRows));
+            // 29.5: 4 horizontal pill tabs rendered natively at top: general | voice | appearance | logs
             if ("voice".equals(curTab)) {
-                sections.add(new GboardPatchesSettingsContract.Section("Голос и движок", engineVoiceRows));
-                sections.add(new GboardPatchesSettingsContract.Section("Rambler (резерв)", ramblerRows));
-            } else if ("audio".equals(curTab)) {
+                sections.add(new GboardPatchesSettingsContract.Section("Голос и ИИ", engineVoiceRows));
                 sections.add(new GboardPatchesSettingsContract.Section("Звук и гарнитура", soundHeadsetRows));
-            } else if ("sv".equals(curTab)) {
                 sections.add(new GboardPatchesSettingsContract.Section("Отпечаток голоса", svGroupRows));
-            } else if ("cloud".equals(curTab)) {
+                sections.add(new GboardPatchesSettingsContract.Section("Rambler (резерв)", ramblerRows));
+            } else if ("appearance".equals(curTab)) {
                 sections.add(new GboardPatchesSettingsContract.Section("Облачко и стиль", cloudGroupRows));
-            } else if ("system".equals(curTab)) {
+            } else if ("logs".equals(curTab)) {
                 sections.add(new GboardPatchesSettingsContract.Section("Черновики и отладка", draftDiagRows));
+                sections.add(new GboardPatchesSettingsContract.Section("Компоновка меню", modeRows));
                 sections.add(new GboardPatchesSettingsContract.Section("О программе", aboutRows));
             }
         } else if (GboardVoiceSelectorSettings.LAYOUT_HUB.equals(curLayout)) {
@@ -4560,12 +4597,10 @@ public final class GboardPatchesSettingsActivity extends Activity
                             .show();
                 }));
 
-        if (!GboardVoiceSelectorSettings.LAYOUT_TABS.equals(curLayout) || "trackpad".equals(curTab)) {
+        if (!GboardVoiceSelectorSettings.LAYOUT_TABS.equals(curLayout) || "general".equals(curTab)) {
             sections.add(new GboardPatchesSettingsContract.Section(
                     "Трекпад и Говорун",
                     govorunRows));
-        }
-        if (!GboardVoiceSelectorSettings.LAYOUT_TABS.equals(curLayout) || "system".equals(curTab) || "trackpad".equals(curTab)) {
             sections.add(new GboardPatchesSettingsContract.Section(
                     GboardSettingsText.get(context, R.string.gboard_patches_section_ui_keyboard),
                     uiRows));

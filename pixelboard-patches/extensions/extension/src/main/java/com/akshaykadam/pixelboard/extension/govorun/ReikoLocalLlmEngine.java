@@ -59,7 +59,7 @@ public final class ReikoLocalLlmEngine {
     public static final long IDLE_UNLOAD_MS = 150_000L;
 
     private static final Pattern SELF_CORRECTION_TRIGGER = Pattern.compile(
-            "(?iu)(?<![\\p{L}])(ой[,\\s]+нет|нет[,\\s]+погоди|нет[,\\s]+стоп|стоп[,\\s]+нет|точнее|вернее|в\\s+смысле|не\\s+то[,\\s]+а|извини[,\\s]+нет|короче[,\\s]+не)(?![\\p{L}])");
+            "(?iu)(?<![\\p{L}])(ой[,\\s]+нет|ой[,\\s]+то\\s+есть|то\\s+есть|а[,\\s]+нет|нет[,\\s]+погоди|нет[,\\s]+подожди|нет[,\\s]+стоп|стоп[,\\s]+нет|точнее|вернее|в\\s+смысле|не\\s+то[,\\s]+а|извини[,\\s]+нет|короче[,\\s]+не)(?![\\p{L}])");
 
     private static final Pattern BAD_ASSISTANT_PREFIX = Pattern.compile(
             "(?iu)^(конечно|вот\\s+исправленн|исправленный\\s+текст|я\\s+могу|как\\s+ии|привет[!,.]|хорошо[,!.]|sure[,!]|here\\s+is)\\b.*");

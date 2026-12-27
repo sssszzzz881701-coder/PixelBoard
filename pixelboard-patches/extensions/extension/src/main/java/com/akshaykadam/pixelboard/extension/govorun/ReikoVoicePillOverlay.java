@@ -143,11 +143,11 @@ public final class ReikoVoicePillOverlay {
                     currentCloudBg.setAlpha(Math.min(1.0f, 0.92f + smoothedEnergy * 0.08f));
                     currentCloudBg.setDecoding(decodingMode);
                 }
-                // 29.3: Silky 120 Hz teleprompter glide (fixes 4dp oscillation, Stop freeze, and sluggish exp(-5) lag)
+                // 29.5: Silky one-way 120 Hz teleprompter glide (soft exp(-7.5), zero backward jitter)
                 if (hasPartialText && currentOrbLabel != null && currentMarqueeViewport != null) {
                     float diff = marqueeTargetTx - marqueeCurrentTx;
                     if (Math.abs(diff) > 0.35f) {
-                        float k = 1f - (float) Math.exp(-13.5 * dtSec);
+                        float k = 1f - (float) Math.exp(-7.5 * dtSec);
                         marqueeCurrentTx += diff * k;
                         currentOrbLabel.setTranslationX(marqueeCurrentTx);
                     } else if (diff != 0f) {
@@ -469,12 +469,11 @@ public final class ReikoVoicePillOverlay {
                     final float fullW = currentOrbLabel.getMeasuredWidth() + Math.round(4f * d);
                     if (vpW > 0 && fullW > vpW) {
                         float nextTarget = vpW - fullW;
-                        // 29.3: 24dp hysteresis against tiny partial shrinks (no jump/yank back right, no hard teleport snap)
-                        float shrinkDelta = nextTarget - marqueeTargetTx;
-                        if (shrinkDelta <= 0f || shrinkDelta > 24f * d) {
+                        // 29.5: Strictly monotonic right-to-left teleprompter — NEVER yank back right during dictation!
+                        if (nextTarget < marqueeTargetTx) {
                             marqueeTargetTx = nextTarget;
                         }
-                    } else {
+                    } else if (marqueeTargetTx == 0f) {
                         marqueeTargetTx = 0f;
                     }
                     if (currentMarqueeViewport instanceof AlphaFadeViewport) {

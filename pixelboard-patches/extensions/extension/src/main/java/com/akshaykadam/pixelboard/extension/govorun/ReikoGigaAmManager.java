@@ -225,6 +225,10 @@ public final class ReikoGigaAmManager {
                         ReikoVoiceLogger.log(app, "VAD", "v63_fallback_v4: " + primaryErr.getMessage());
                         downloadSingleFile(SILERO_VAD_FALLBACK_URL, target, VAD_FILE_NAME, null, null);
                     }
+                    try {
+                        File legacy = new File(getVadDir(app), "silero_vad.onnx");
+                        if (legacy.exists() && !legacy.getName().equals(target.getName())) legacy.delete();
+                    } catch (Throwable ignored) {}
                     ReikoVoiceLogger.log(app, "VAD", "silero_vad_downloaded (" + target.length() + " B)");
                 } catch (Throwable t) {
                     ReikoVoiceLogger.log(app, "VAD", "silero_vad_dl_skip: " + t.getMessage());

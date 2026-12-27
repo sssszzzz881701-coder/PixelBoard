@@ -736,13 +736,12 @@ public final class ReikoVoiceRouter {
                                         synchronized (committedChunks) {
                                             fullSoFar = committedChunks.toString();
                                         }
-                                        if (!fullSoFar.isEmpty()) {
-                                            if (GboardVoiceSelectorSettings.UI_MODE_FIELD.equals(GboardVoiceSelectorSettings.getVoiceUiMode(appCtx))) {
-                                                updateInlineComposing(fullSoFar);
-                                            } else {
-                                                ReikoVoicePillOverlay.updatePartialText(fullSoFar);
-                                            }
+                                        if (!fullSoFar.isEmpty()
+                                                && GboardVoiceSelectorSettings.UI_MODE_FIELD.equals(GboardVoiceSelectorSettings.getVoiceUiMode(appCtx))) {
+                                            updateInlineComposing(fullSoFar);
                                         }
+                                        // 29.5: In cloud teleprompter mode, do NOT overwrite live partial with shorter committedChunks
+                                        // (prevents text disappearing & jumping back on every Silero pause cut!).
                                     }
                                 } catch (Throwable e) {
                                     try {
@@ -783,6 +782,7 @@ public final class ReikoVoiceRouter {
                     final AtomicBoolean partialBusy = new AtomicBoolean(false);
                     final String[] lastPartialHyp = new String[] { "" };
                     final String[] lockedPartialPrefix = new String[] { "" };
+                    final int[] lastRenderedCloudLen = new int[] { 0 };
 
                     while (LISTENING.get() && sessionId.equals(activeSessionId)) {
                         int read = rec.read(chunk, 0, chunk.length);
@@ -847,9 +847,24 @@ public final class ReikoVoiceRouter {
                                 sileroVad.acceptPcm16(chunk, read);
                                 List<float[]> readySegs = sileroVad.drainSegments();
                                 if (!readySegs.isEmpty()) {
+                                    boolean firstCut = !sileroCutEmitted;
                                     sileroCutEmitted = true;
-                                    for (float[] segSamples : readySegs) {
-                                        pendingFinalDecodes.incrementAndGet(); decodeQueue.offer(new AudioSegment(segSamples, null, false, "silero_vad"));
+                                    byte[] rawSoFar = firstCut ? activePcm.toByteArray() : null;
+                                    boolean rescuedQuietStart = false;
+                                    if (firstCut && rawSoFar != null && rawSoFar.length >= 48000 && readySegs.size() == 1) {
+                                        int rawSamples = rawSoFar.length / 2;
+                                        int vadSamples = readySegs.get(0) != null ? readySegs.get(0).length : 0;
+                                        // 29.5: Quiet-start guard — if Silero missed >= 45% of the opening speech, decode full rawSoFar!
+                                        if (vadSamples < (int) (rawSamples * 0.55f) && rawSoFar.length <= 576000) {
+                                            pendingFinalDecodes.incrementAndGet();
+                                            decodeQueue.offer(new AudioSegment(null, rawSoFar, false, "quiet_start_rescue"));
+                                            rescuedQuietStart = true;
+                                        }
+                                    }
+                                    if (!rescuedQuietStart) {
+                                        for (float[] segSamples : readySegs) {
+                                            pendingFinalDecodes.incrementAndGet(); decodeQueue.offer(new AudioSegment(segSamples, null, false, "silero_vad"));
+                                        }
                                     }
                                     activePcm.reset();
                                     chunkStartMs = nowMs;
@@ -892,7 +907,7 @@ public final class ReikoVoiceRouter {
                                 lastPartialMs = nowMs;
                                 recentPeakRms = 0;
                                 byte[] rawTail = activePcm.toByteArray();
-                                final int maxPartialBytes = 96000; // 3.0 s at 16 kHz mono 16-bit
+                                final int maxPartialBytes = 384000; // 29.5: 12.0 s window so left words never drop out mid-sentence
                                 final byte[] tailSnap = rawTail.length > maxPartialBytes
                                         ? java.util.Arrays.copyOfRange(rawTail, rawTail.length - maxPartialBytes, rawTail.length)
                                         : rawTail;
@@ -916,7 +931,12 @@ public final class ReikoVoiceRouter {
                                                     prefix = committedChunks.toString();
                                                 }
                                                 String combined = prefix.isEmpty() ? stabilized : (prefix + " " + stabilized);
-                                                ReikoVoicePillOverlay.updatePartialText(combined);
+                                                if (combined.length() >= lastRenderedCloudLen[0] - 6) {
+                                                    if (combined.length() > lastRenderedCloudLen[0]) {
+                                                        lastRenderedCloudLen[0] = combined.length();
+                                                    }
+                                                    ReikoVoicePillOverlay.updatePartialText(combined);
+                                                }
                                             }
                                         } catch (Throwable ignored) {
                                         } finally {

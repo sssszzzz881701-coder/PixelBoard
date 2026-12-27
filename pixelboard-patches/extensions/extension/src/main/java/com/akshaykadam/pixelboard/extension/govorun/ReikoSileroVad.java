@@ -59,7 +59,7 @@ public final class ReikoSileroVad {
             setProp(sileroCls, sileroCfg, "setModel", String.class, vadFile.getAbsolutePath());
             // 29.3: Calibrated threshold + negThreshold hysteresis + 0.65s minSilence (no 13s stalls!)
             float thresh = com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings.getVadThreshold(ctx);
-            float negThresh = Math.max(0.10f, thresh - 0.15f);
+            float negThresh = Math.max(0.08f, thresh - 0.10f);
             float minSilence = com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings.getVadMinSilenceSec(ctx);
             setProp(sileroCls, sileroCfg, "setThreshold", float.class, thresh);
             trySetProp(sileroCls, sileroCfg, "setNegThreshold", float.class, negThresh);

@@ -76,7 +76,7 @@ public final class GboardVoiceSelectorSettings {
     public static final float MIC_GAIN_DB_DEFAULT = 12.0f;
     public static final String PREF_MIC_CALIB_SUMMARY = "pref_reiko_mic_calib_summary";
     public static final String PREF_VAD_THRESHOLD = "pref_reiko_vad_threshold";
-    public static final float VAD_THRESHOLD_DEFAULT = 0.32f;
+    public static final float VAD_THRESHOLD_DEFAULT = 0.18f;
     public static final String PREF_VAD_MIN_SILENCE_S = "pref_reiko_vad_min_silence_s";
     public static final float VAD_MIN_SILENCE_DEFAULT = 0.65f;
     public static final String PREF_LOCAL_LLM_ENABLED = "pref_reiko_local_llm_enabled";
@@ -612,10 +612,14 @@ public final class GboardVoiceSelectorSettings {
     }
 
     public static String getSettingsTab(Context context) {
-        if (context == null) return "voice";
+        if (context == null) return "general";
         SharedPreferences p = prefs(context);
-        String v = p == null ? "voice" : p.getString(PREF_SETTINGS_TAB, "voice");
-        return v == null || v.isEmpty() ? "voice" : v;
+        String v = p == null ? "general" : p.getString(PREF_SETTINGS_TAB, "general");
+        if ("audio".equals(v) || "sv".equals(v)) return "voice";
+        if ("cloud".equals(v)) return "appearance";
+        if ("system".equals(v)) return "logs";
+        if ("trackpad".equals(v)) return "general";
+        return v == null || v.isEmpty() ? "general" : v;
     }
 
     public static void setSettingsTab(Context context, String tab) {
@@ -747,12 +751,12 @@ public final class GboardVoiceSelectorSettings {
         if (context == null) return VAD_THRESHOLD_DEFAULT;
         SharedPreferences p = prefs(context);
         float v = p == null ? VAD_THRESHOLD_DEFAULT : p.getFloat(PREF_VAD_THRESHOLD, VAD_THRESHOLD_DEFAULT);
-        return Math.max(0.18f, Math.min(0.65f, v));
+        return Math.max(0.14f, Math.min(0.65f, v));
     }
 
     public static void setVadThreshold(Context context, float threshold) {
         if (context == null) return;
-        float safe = Math.max(0.18f, Math.min(0.65f, threshold));
+        float safe = Math.max(0.14f, Math.min(0.65f, threshold));
         SharedPreferences p = prefs(context);
         if (p != null) p.edit().putFloat(PREF_VAD_THRESHOLD, safe).commit();
     }
