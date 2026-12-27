@@ -32,13 +32,6 @@ public final class ReikoSileroVad {
 
     private final float[] frameBuf = new float[WINDOW_SIZE];
     private int framePos = 0;
-    // 29.3: 300 ms (4800 samples at 16 kHz) pre-roll ring buffer so initial consonants are never clipped
-    private static final int PRE_ROLL_SAMPLES = 4800;
-    private final float[] preRollRing = new float[PRE_ROLL_SAMPLES];
-    private int preRollPos = 0;
-    private int preRollFilled = 0;
-    private boolean prevSpeechState = false;
-    private float[] pendingPreRoll = null;
     private boolean released = false;
 
     private ReikoSileroVad(Object vadObj) throws Exception {
@@ -95,9 +88,10 @@ public final class ReikoSileroVad {
                 ReikoVoiceLogger.logEvent(ctx, "VAD", "silero_ready",
                         new JSONObject()
                                 .put("file_bytes", vadFile.length())
-                                .put("threshold", 0.32)
-                                .put("min_silence_s", 0.9)
-                                .put("max_speech_s", 18.0));
+                                .put("threshold", Math.round(thresh * 100.0) / 100.0)
+                                .put("neg_threshold", Math.round(negThresh * 100.0) / 100.0)
+                                .put("min_silence_s", Math.round(minSilence * 100.0) / 100.0)
+                                .put("max_speech_s", 14.0));
             } catch (Throwable ignored) {}
             try {
                 return new ReikoSileroVad(vadInstance);
@@ -151,29 +145,7 @@ public final class ReikoSileroVad {
 
     private void feedFrame(float[] frame) {
         try {
-            boolean wasSpeech = prevSpeechState;
-            if (!wasSpeech) {
-                for (int i = 0; i < frame.length; i++) {
-                    preRollRing[preRollPos] = frame[i];
-                    preRollPos = (preRollPos + 1) % PRE_ROLL_SAMPLES;
-                    if (preRollFilled < PRE_ROLL_SAMPLES) preRollFilled++;
-                }
-            }
             mAcceptWaveform.invoke(vadObj, (Object) frame);
-            boolean nowSpeech = Boolean.TRUE.equals(mIsSpeechDetected.invoke(vadObj));
-            if (!wasSpeech && nowSpeech && preRollFilled > 0) {
-                float[] snap = new float[preRollFilled];
-                int start = (preRollPos - preRollFilled + PRE_ROLL_SAMPLES) % PRE_ROLL_SAMPLES;
-                int firstPart = Math.min(preRollFilled, PRE_ROLL_SAMPLES - start);
-                System.arraycopy(preRollRing, start, snap, 0, firstPart);
-                if (firstPart < preRollFilled) {
-                    System.arraycopy(preRollRing, 0, snap, firstPart, preRollFilled - firstPart);
-                }
-                pendingPreRoll = snap;
-                preRollFilled = 0;
-                preRollPos = 0;
-            }
-            prevSpeechState = nowSpeech;
         } catch (Throwable ignored) {}
     }
 
@@ -199,15 +171,7 @@ public final class ReikoSileroVad {
                     if (samplesObj instanceof float[]) {
                         float[] arr = (float[]) samplesObj;
                         if (arr.length >= 1600) { // >= 100 ms
-                            if (pendingPreRoll != null && pendingPreRoll.length > 0) {
-                                float[] merged = new float[pendingPreRoll.length + arr.length];
-                                System.arraycopy(pendingPreRoll, 0, merged, 0, pendingPreRoll.length);
-                                System.arraycopy(arr, 0, merged, pendingPreRoll.length, arr.length);
-                                pendingPreRoll = null;
-                                out.add(merged);
-                            } else {
-                                out.add(arr);
-                            }
+                            out.add(arr);
                         }
                     }
                 }

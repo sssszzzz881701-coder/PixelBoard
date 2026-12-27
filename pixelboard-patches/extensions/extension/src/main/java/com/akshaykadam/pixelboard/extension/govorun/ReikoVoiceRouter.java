@@ -779,6 +779,7 @@ public final class ReikoVoiceRouter {
                     long lastRmsPushMs = 0L;
                     long lastPartialMs = startMs;
                     int recentPeakRms = 0;
+                    boolean sileroCutEmitted = false;
                     final AtomicBoolean partialBusy = new AtomicBoolean(false);
                     final String[] lastPartialHyp = new String[] { "" };
                     final String[] lockedPartialPrefix = new String[] { "" };
@@ -846,6 +847,7 @@ public final class ReikoVoiceRouter {
                                 sileroVad.acceptPcm16(chunk, read);
                                 List<float[]> readySegs = sileroVad.drainSegments();
                                 if (!readySegs.isEmpty()) {
+                                    sileroCutEmitted = true;
                                     for (float[] segSamples : readySegs) {
                                         pendingFinalDecodes.incrementAndGet(); decodeQueue.offer(new AudioSegment(segSamples, null, false, "silero_vad"));
                                     }
@@ -957,17 +959,19 @@ public final class ReikoVoiceRouter {
                         playCueBeep(appCtx, false);
                         ReikoVoicePillOverlay.showDecoding(appCtx);
 
-                        // Flush remaining speech from Silero VAD or RMS tail into FIFO queue
-                        if (usingSilero) {
+                        // 29.4: For short/medium utterances with no mid-speech Silero cut, decode the clean whole activePcm
+                        // directly so Silero VAD can never clip opening words ("Раз, два, три...").
+                        byte[] tailRaw = activePcm.toByteArray();
+                        if (!sileroCutEmitted && tailRaw.length >= 3200 && tailRaw.length <= 576000) {
+                            pendingFinalDecodes.incrementAndGet();
+                            decodeQueue.offer(new AudioSegment(null, tailRaw, false, "whole_pcm"));
+                        } else if (usingSilero) {
                             List<float[]> tailSegs = sileroVad.flushAndDrain();
                             for (float[] segSamples : tailSegs) {
                                 pendingFinalDecodes.incrementAndGet(); decodeQueue.offer(new AudioSegment(segSamples, null, false, "silero_flush"));
                             }
-                        } else {
-                            byte[] tailRaw = activePcm.toByteArray();
-                            if (tailRaw.length >= 3200) {
-                                pendingFinalDecodes.incrementAndGet(); decodeQueue.offer(new AudioSegment(null, tailRaw, false, "rms_tail"));
-                            }
+                        } else if (tailRaw.length >= 3200) {
+                            pendingFinalDecodes.incrementAndGet(); decodeQueue.offer(new AudioSegment(null, tailRaw, false, "rms_tail"));
                         }
                         decodeQueue.offer(new AudioSegment(null, null, true, "eof"));
                         try {

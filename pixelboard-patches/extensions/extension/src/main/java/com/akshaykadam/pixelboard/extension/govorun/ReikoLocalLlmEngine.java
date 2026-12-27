@@ -140,12 +140,19 @@ public final class ReikoLocalLlmEngine {
         return f.exists() && f.length() > 100L * 1024L * 1024L;
     }
 
+    private static String resolveLlamaPackage() {
+        String[] pkgs = new String[] { "net.ladenthin.llama", "de.kherud.llama" };
+        for (String pkg : pkgs) {
+            try {
+                Class.forName(pkg + ".LlamaModel");
+                return pkg;
+            } catch (Throwable ignored) {}
+        }
+        return null;
+    }
+
     public static boolean isNativeLlamaRuntimeAvailable() {
-        try {
-            Class.forName("net.ladenthin.llama.LlamaModel");
-            return true;
-        } catch (Throwable ignored) {}
-        return false;
+        return resolveLlamaPackage() != null;
     }
 
     public static boolean isLoadedInRam() {
@@ -479,9 +486,11 @@ public final class ReikoLocalLlmEngine {
         File modelFile = getActiveModelFile(app);
         if (!modelFile.exists()) return null;
         String path = modelFile.getAbsolutePath();
-        Class<?> paramsCls = Class.forName("net.ladenthin.llama.ModelParameters");
-        Class<?> modelCls = Class.forName("net.ladenthin.llama.LlamaModel");
-        Class<?> inferCls = Class.forName("net.ladenthin.llama.InferenceParameters");
+        String pkg = resolveLlamaPackage();
+        if (pkg == null) throw new IllegalStateException("llama-android runtime not bundled");
+        Class<?> paramsCls = Class.forName(pkg + ".ModelParameters");
+        Class<?> modelCls = Class.forName(pkg + ".LlamaModel");
+        Class<?> inferCls = Class.forName(pkg + ".InferenceParameters");
 
         synchronized (MODEL_LOCK) {
             if (loadedNativeModel == null || !path.equals(loadedModelPath)) {
