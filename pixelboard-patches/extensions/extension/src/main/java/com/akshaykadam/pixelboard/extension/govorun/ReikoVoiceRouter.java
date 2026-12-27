@@ -159,17 +159,35 @@ public final class ReikoVoiceRouter {
      * 29.3: LocalAgreement-2 stabilizer — locks common word prefix between two consecutive partial hypotheses.
      */
     private static String stabilizePartialWords(String prevHypothesis, String currentHypothesis, String lockedPrefix) {
-        if (currentHypothesis == null || currentHypothesis.isEmpty()) return lockedPrefix;
-        if (prevHypothesis == null || prevHypothesis.isEmpty()) return currentHypothesis;
-        String[] prevW = prevHypothesis.split("\\s+");
-        String[] curW = currentHypothesis.split("\\s+");
+        if (currentHypothesis == null || currentHypothesis.trim().isEmpty()) {
+            return lockedPrefix == null ? "" : lockedPrefix;
+        }
+        String curClean = currentHypothesis.trim().replaceAll("\\s+", " ");
+        if (prevHypothesis == null || prevHypothesis.trim().isEmpty()) {
+            return lockedPrefix == null ? "" : lockedPrefix;
+        }
+        String prevClean = prevHypothesis.trim().replaceAll("\\s+", " ");
+        String[] prevW = prevClean.split("\\s+");
+        String[] curW = curClean.split("\\s+");
         int common = 0;
         int lim = Math.min(prevW.length, curW.length);
         while (common < lim && prevW[common].equalsIgnoreCase(curW[common])) {
             common++;
         }
-        if (common == 0) return currentHypothesis;
-        return currentHypothesis;
+        if (common <= 0) {
+            return lockedPrefix == null ? "" : lockedPrefix;
+        }
+        // Build agreed prefix from the words that matched across 2 consecutive partials (LocalAgreement-2)
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < common; i++) {
+            if (i > 0) sb.append(' ');
+            sb.append(curW[i]);
+        }
+        String agreed = sb.toString();
+        if (lockedPrefix != null && !lockedPrefix.isEmpty() && agreed.length() < lockedPrefix.length()) {
+            return lockedPrefix;
+        }
+        return agreed;
     }
     private static final AtomicBoolean LISTENING = new AtomicBoolean(false);
     private static final AtomicBoolean CANCELLED = new AtomicBoolean(false);

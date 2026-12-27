@@ -436,13 +436,14 @@ public final class ReikoVoicePillOverlay {
                     // Re-sync × popup after fixed-width layout settles on first recognized word
                     syncCancelPopupPosition(true);
                 }
-                // 29.7: Feed 2-Line Dissolve Typewriter (stable prefix lock prevents trailing-word flicker)
-                feedDissolveTypewriter(clean);
+                // 29.9: Enable bounded 2-line wrapping + feed word-boundary dissolve typewriter
                 if (currentMarqueeViewport instanceof AlphaFadeViewport) {
                     AlphaFadeViewport afv = (AlphaFadeViewport) currentMarqueeViewport;
+                    afv.setAllowWrap(true);
                     afv.setLeftFadeActive(false);
                     afv.setRightFadeActive(false);
                 }
+                feedDissolveTypewriter(clean);
             }
         });
     }
@@ -490,40 +491,52 @@ public final class ReikoVoicePillOverlay {
         }
     }
 
+    private static String sanitizePreviewPunctuation(String s) {
+        if (s == null || s.isEmpty()) return "";
+        // Remove spurious dots/question marks glued between letters (preserve version numbers like 3.10.3)
+        String out = s.replaceAll("(?<=\\p{L})[.?]+(?=\\p{L})", " ");
+        // Remove repeated dots (".." / "...") inside partial preview
+        out = out.replaceAll("\\.{2,}", "");
+        return out.replaceAll("\\s+", " ").trim();
+    }
+
+    private static void appendNewWordsOnly(String candidate) {
+        if (candidate == null || candidate.isEmpty()) return;
+        String[] candWords = candidate.split("\\s+");
+        if (candWords.length == 0) return;
+        String[] committedWords = twCommitted.trim().isEmpty()
+                ? new String[0]
+                : twCommitted.trim().split("\\s+");
+        if (candWords.length <= committedWords.length) return;
+        StringBuilder sb = new StringBuilder(twCommitted.trim());
+        for (int i = committedWords.length; i < candWords.length; i++) {
+            String w = candWords[i];
+            if (w.isEmpty()) continue;
+            if (sb.length() > 0) sb.append(' ');
+            sb.append(w);
+        }
+        twCommitted = sb.toString() + " ";
+    }
+
     private static void feedDissolveTypewriter(String raw) {
         if (raw == null) return;
-        String clean = raw.trim().replaceAll("\\s+", " ");
+        String clean = sanitizePreviewPunctuation(raw);
         if (clean.isEmpty()) return;
         twLastRaw = clean;
         twLastUpdateMs = SystemClock.uptimeMillis();
-        // Hold back trailing unstable word until next word arrives (eliminates mid-word jumps)
-        int lastSpace = clean.lastIndexOf(' ');
-        String stable = lastSpace > 0 ? clean.substring(0, lastSpace + 1) : "";
-        if (stable.length() > twCommitted.length()) {
-            // If ASR prefix shifted slightly, keep already-displayed text untouched and append delta cleanly
-            if (twDisplayedLen > 0 && twDisplayedLen <= stable.length() && !stable.startsWith(twCommitted)) {
-                twCommitted = twCommitted.substring(0, Math.min(twDisplayedLen, twCommitted.length()))
-                        + stable.substring(Math.min(twDisplayedLen, stable.length()));
-            } else {
-                twCommitted = stable;
-            }
-        }
+        // Append only stabilized whole words (never splice by raw char index)
+        appendNewWordsOnly(clean);
     }
 
     private static void stepDissolveTypewriter(float dtSec) {
         if (currentOrbLabel == null) return;
         final float d = currentOrbLabel.getResources().getDisplayMetrics().density;
 
-        // Release final trailing word smoothly after 360 ms pause or during final decoding
-        if (!twLastRaw.isEmpty() && twLastRaw.length() > twCommitted.length()) {
+        // Release trailing word only during final decoding or after a full pause (900 ms > 420 ms hop)
+        if (!twLastRaw.isEmpty()) {
             long idleMs = SystemClock.uptimeMillis() - twLastUpdateMs;
-            if (decodingMode || idleMs >= 360L) {
-                if (twDisplayedLen > 0 && twDisplayedLen <= twLastRaw.length() && !twLastRaw.startsWith(twCommitted)) {
-                    twCommitted = twCommitted.substring(0, Math.min(twDisplayedLen, twCommitted.length()))
-                            + twLastRaw.substring(Math.min(twDisplayedLen, twLastRaw.length()));
-                } else {
-                    twCommitted = twLastRaw;
-                }
+            if (decodingMode || idleMs >= 900L) {
+                appendNewWordsOnly(twLastRaw);
             }
         }
 
@@ -899,15 +912,16 @@ public final class ReikoVoicePillOverlay {
 
         OrbPulseView pulse = new OrbPulseView(ctx);
         float waveScale = GboardVoiceSelectorSettings.getCloudWaveScale(ctx) / 100f;
-        int pulsePx = Math.round(30f * waveScale * d);
+        int rawPulsePx = Math.round(30f * waveScale * d);
+        int pulsePx = isToolbarMode ? Math.min(rawPulsePx, contentHeightPx) : rawPulsePx;
         LinearLayout.LayoutParams pulseLp = new LinearLayout.LayoutParams(pulsePx, pulsePx);
         pulse.setLayoutParams(pulseLp);
         content.addView(pulse);
 
-        // True transparent alpha-fade viewport (zero colored square box!) + unbounded child width
+        // 29.9: Bounded 2-line viewport aligned vertically to oscillogram bounds
         AlphaFadeViewport viewport = new AlphaFadeViewport(ctx, Math.round(28f * d));
         LinearLayout.LayoutParams vpLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                ViewGroup.LayoutParams.WRAP_CONTENT, pulsePx);
         vpLp.leftMargin = Math.round(8f * d);
         viewport.setLayoutParams(vpLp);
         viewport.setClipChildren(true);
@@ -920,17 +934,23 @@ public final class ReikoVoicePillOverlay {
         label.setLayoutParams(labelLp);
         label.setText("Слушаю…");
         label.setTextColor(Color.parseColor("#F8FAFC"));
-        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, GboardVoiceSelectorSettings.getCloudTextSp(ctx));
+        float userSp = GboardVoiceSelectorSettings.getCloudTextSp(ctx);
+        float pulseDp = pulsePx / Math.max(1f, d);
+        float twoLineSp = Math.min(userSp, Math.max(11.5f, Math.min(15.5f, pulseDp * 0.36f)));
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, twoLineSp);
         label.setShadowLayer(5f * d, 0f, 1.5f * d, Color.argb(215, 6, 4, 16));
         if (Build.VERSION.SDK_INT >= 28) {
             label.setTypeface(Typeface.create(Typeface.SANS_SERIF, 300, false));
         } else {
             label.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
         }
-        label.setPadding(0, 0, Math.round(4f * d), 0);
+        int barInsetY = Math.max(0, Math.round(pulsePx * 0.08f));
+        label.setPadding(0, barInsetY, Math.round(4f * d), barInsetY);
+        label.setIncludeFontPadding(false);
+        label.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         label.setSingleLine(false);
         label.setMaxLines(2);
-        label.setLineSpacing(0f, 1.08f);
+        label.setLineSpacing(0f, 1.0f);
         label.setEllipsize(null);
         label.setHorizontallyScrolling(false);
         viewport.addView(label);
@@ -1037,7 +1057,10 @@ public final class ReikoVoicePillOverlay {
         }
         if (currentLeftFade != null) currentLeftFade.setVisibility(View.GONE);
         if (currentMarqueeViewport instanceof AlphaFadeViewport) {
-            ((AlphaFadeViewport) currentMarqueeViewport).setLeftFadeActive(false);
+            AlphaFadeViewport afv = (AlphaFadeViewport) currentMarqueeViewport;
+            afv.setAllowWrap(false);
+            afv.setLeftFadeActive(false);
+            afv.setRightFadeActive(false);
         }
         marqueeTargetTx = 0f;
         marqueeCurrentTx = 0f;
@@ -1460,7 +1483,7 @@ public final class ReikoVoicePillOverlay {
             float startX = (w - innerW) / 2f;
             float step = innerW / BAR_COUNT;
             float barW = Math.max(2f, step * 0.56f);
-            float maxHalf = h * 0.34f;
+            float maxHalf = h * 0.42f;
             float minHalf = Math.max(2f, h * 0.08f);
             float radius = barW / 2f;
 
@@ -1564,6 +1587,7 @@ public final class ReikoVoicePillOverlay {
         private final int fadeWidthPx;
         private final int rightFadePx;
         private final Paint maskPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private boolean allowWrap = false;
         private boolean leftFadeActive = false;
         private boolean rightFadeActive = false;
         private boolean lastLeftFade = false;
@@ -1585,6 +1609,13 @@ public final class ReikoVoicePillOverlay {
             }
         }
 
+        void setAllowWrap(boolean allow) {
+            if (this.allowWrap != allow) {
+                this.allowWrap = allow;
+                requestLayout();
+            }
+        }
+
         void setRightFadeActive(boolean active) {
             if (this.rightFadeActive != active) {
                 this.rightFadeActive = active;
@@ -1596,7 +1627,15 @@ public final class ReikoVoicePillOverlay {
         protected void measureChildWithMargins(View child, int parentWidthMeasureSpec, int widthUsed,
                                                int parentHeightMeasureSpec, int heightUsed) {
             final MarginLayoutParams lp = (MarginLayoutParams) child.getLayoutParams();
-            final int childWidthSpec = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
+            final int childWidthSpec;
+            if (allowWrap) {
+                childWidthSpec = getChildMeasureSpec(
+                        parentWidthMeasureSpec,
+                        getPaddingLeft() + getPaddingRight() + lp.leftMargin + lp.rightMargin + widthUsed,
+                        lp.width);
+            } else {
+                childWidthSpec = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
+            }
             final int childHeightSpec = getChildMeasureSpec(
                     parentHeightMeasureSpec,
                     getPaddingTop() + getPaddingBottom() + lp.topMargin + lp.bottomMargin + heightUsed,

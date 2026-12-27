@@ -2852,6 +2852,8 @@ public final class GboardPatchesSettingsActivity extends Activity
         return insets.getSystemWindowInsetRight();
     }
 
+    private static int sTabRibbonScrollX = 0;
+
     private View buildHorizontalTabRibbon() {
         final float d = getResources().getDisplayMetrics().density;
         android.widget.HorizontalScrollView hsv = new android.widget.HorizontalScrollView(this);
@@ -2898,6 +2900,7 @@ public final class GboardPatchesSettingsActivity extends Activity
             pill.setLayoutParams(lp);
             pill.setOnClickListener(v -> {
                 if (!key.equals(GboardVoiceSelectorSettings.getSettingsTab(this))) {
+                    sTabRibbonScrollX = hsv.getScrollX();
                     GboardVoiceSelectorSettings.setSettingsTab(this, key);
                     renderCurrentScreenSafely();
                 }
@@ -2905,6 +2908,14 @@ public final class GboardPatchesSettingsActivity extends Activity
             row.addView(pill);
         }
         hsv.addView(row);
+        hsv.post(() -> {
+            if (sTabRibbonScrollX > 0) {
+                hsv.scrollTo(sTabRibbonScrollX, 0);
+            }
+            if ("logs".equals(curTab)) {
+                hsv.fullScroll(View.FOCUS_RIGHT);
+            }
+        });
         return hsv;
     }
 
@@ -3693,18 +3704,13 @@ public final class GboardPatchesSettingsActivity extends Activity
                             renderCurrentScreenSafely();
                         })));
         boolean llmDownloaded = com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.isModelDownloaded(context);
-        engineVoiceRows.add(new GboardPatchesSettingsContract.ActionRow(
-                llmDownloaded ? "Удалить скачанную модель LLM" : "Скачать модель LLM (разово)",
-                llmDownloaded
-                        ? "Модель на диске. Нажми, чтобы освободить место."
-                        : "Скачает выбранную модель в память приложения.",
-                true,
-                () -> {
-                    if (llmDownloaded) {
-                        com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.deleteActiveModel(context);
-                        Toast.makeText(context, "Модель LLM удалена", Toast.LENGTH_SHORT).show();
-                        renderCurrentScreenSafely();
-                    } else {
+        java.util.List<String> downloadedLlmIds = com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.listDownloadedModelIds(context);
+        if (!llmDownloaded) {
+            engineVoiceRows.add(new GboardPatchesSettingsContract.ActionRow(
+                    "Скачать модель LLM (разово)",
+                    "Скачает выбранную модель в память приложения.",
+                    true,
+                    () -> {
                         Toast.makeText(context, "Начинаю загрузку модели LLM…", Toast.LENGTH_SHORT).show();
                         com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.downloadActiveModelAsync(
                                 context,
@@ -3722,8 +3728,35 @@ public final class GboardPatchesSettingsActivity extends Activity
                                         Toast.makeText(context, message, Toast.LENGTH_LONG).show();
                                     }
                                 });
-                    }
-                }));
+                    }));
+        }
+        if (!downloadedLlmIds.isEmpty()) {
+            engineVoiceRows.add(new GboardPatchesSettingsContract.ActionRow(
+                    "Удалить скачанную модель LLM (" + downloadedLlmIds.size() + ")",
+                    "Выбрать конкретную модель на диске, чтобы освободить место.",
+                    true,
+                    () -> {
+                        final String[] ids = downloadedLlmIds.toArray(new String[0]);
+                        final String[] labels = new String[ids.length];
+                        for (int i = 0; i < ids.length; i++) {
+                            java.io.File mf = com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.getModelFile(context, ids[i]);
+                            long mb = (mf != null && mf.exists()) ? (mf.length() / (1024L * 1024L)) : 0L;
+                            labels[i] = com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.describeModel(ids[i])
+                                    + (mb > 0L ? " (" + mb + " МБ)" : "");
+                        }
+                        new android.app.AlertDialog.Builder(context)
+                                .setTitle("Какую модель LLM удалить?")
+                                .setItems(labels, (d, idx) -> {
+                                    boolean ok = com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.deleteModelById(context, ids[idx]);
+                                    Toast.makeText(context,
+                                            ok ? ("Удалена: " + labels[idx]) : "Не удалось удалить модель",
+                                            Toast.LENGTH_SHORT).show();
+                                    renderCurrentScreenSafely();
+                                })
+                                .setNegativeButton("Отмена", null)
+                                .show();
+                    }));
+        }
 
         // 0925-20: Offline multi-profile Speaker Verification ("только я")
         boolean svOn = GboardVoiceSelectorSettings.isSpeakerVerifyEnabled(context);
@@ -4317,10 +4350,10 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> aboutRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Версия сборки: (261223-0925-29.8) Рэйко",
+                "Версия сборки: (261223-0925-29.9) Рэйко",
                 "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
                 true,
-                () -> Toast.makeText(context, "Рэйко 261223-0925-29.8 • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+                () -> Toast.makeText(context, "Рэйко 261223-0925-29.9 • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
 
         // 0925-20: Clean thematic grouping + live 3-variant menu switcher (Табы / Хаб 2×2 / Аккордеон)
         String curLayout = GboardVoiceSelectorSettings.getSettingsLayout(context);
@@ -4437,19 +4470,8 @@ public final class GboardPatchesSettingsActivity extends Activity
                     com.akshaykadam.pixelboard.extension.govorun.ReikoAudioDebugStore.setEnabled(context, value);
                     renderCurrentScreenSafely();
                 }));
-        boolean snapDbgOn = com.akshaykadam.pixelboard.extension.govorun.ReikoScreenDebugStore.isEnabled(context);
-        int snapDbgCount = com.akshaykadam.pixelboard.extension.govorun.ReikoScreenDebugStore.getSavedCount(context);
-        govorunRows.add(new GboardPatchesSettingsContract.ToggleRow(
-                "Авто-снимки окна клавиатуры (JPEG) — " + snapDbgCount + " шт.",
-                "Показывает красный бейдж «● СНИМОК ОТЛАДКИ» при каждом кадре. Снимает ТОЛЬКО клавиатуру (без чатов и разрешений) в моменты плашки диктовки и фризов. По умолчанию выкл.",
-                true,
-                snapDbgOn,
-                value -> {
-                    com.akshaykadam.pixelboard.extension.govorun.ReikoScreenDebugStore.setEnabled(context, value);
-                    renderCurrentScreenSafely();
-                }));
         govorunRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Экспорт диагностики + аудио + снимки (.zip) — " + audioDbgCount + " WAV / " + snapDbgCount + " JPG",
+                "Экспорт диагностики + аудио (.zip) — " + audioDbgCount + " WAV",
                 "Сохраняет в Загрузки и открывает Поделиться: телеметрия нажатий/фризов, manifest.jsonl и WAV-записи.",
                 true,
                 () -> com.akshaykadam.pixelboard.extension.govorun.ReikoAudioDebugStore.exportAndShareZip(

@@ -212,13 +212,40 @@ public final class ReikoLocalLlmEngine {
         CANCEL_DL.set(true);
     }
 
-    public static boolean deleteActiveModel(Context ctx) {
+    public static File getModelFile(Context ctx, String modelId) {
+        return new File(getModelDir(ctx), getModelFileName(modelId));
+    }
+
+    public static boolean isModelIdDownloaded(Context ctx, String modelId) {
         if (ctx == null) return false;
-        unloadAsync("model_deleted");
-        File f = getActiveModelFile(ctx);
+        File f = getModelFile(ctx, modelId);
+        return f.exists() && f.length() > 100L * 1024L * 1024L;
+    }
+
+    public static java.util.List<String> listDownloadedModelIds(Context ctx) {
+        java.util.List<String> out = new java.util.ArrayList<String>();
+        if (ctx == null) return out;
+        String[] all = new String[] { MODEL_QWEN3_1_7B, MODEL_QWEN35_2B, MODEL_GEMMA3_1B };
+        for (String id : all) {
+            if (isModelIdDownloaded(ctx, id)) out.add(id);
+        }
+        return out;
+    }
+
+    public static boolean deleteModelById(Context ctx, String modelId) {
+        if (ctx == null) return false;
+        if (modelId != null && modelId.equals(GboardVoiceSelectorSettings.getLocalLlmModel(ctx))) {
+            unloadAsync("model_deleted");
+        }
+        File f = getModelFile(ctx, modelId);
         File p = new File(f.getParentFile(), f.getName() + ".part");
         if (p.exists()) p.delete();
         return !f.exists() || f.delete();
+    }
+
+    public static boolean deleteActiveModel(Context ctx) {
+        if (ctx == null) return false;
+        return deleteModelById(ctx, GboardVoiceSelectorSettings.getLocalLlmModel(ctx));
     }
 
     public static void downloadActiveModelAsync(final Context ctx, final DownloadListener listener) {
