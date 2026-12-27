@@ -127,16 +127,11 @@ public final class ReikoVoiceRouter {
                 String summary = String.format(java.util.Locale.US, "+%.1f дБ · шум %.0f дБ · речь %.0f дБ", finalGainDb, noiseDbfs, speechDbfs);
                 GboardVoiceSelectorSettings.setMicCalibrationSummary(app, summary);
 
-                final String report = "Калибровка завершена!
-"
-                        + "• Шум комнаты: " + String.format(java.util.Locale.US, "%.1f dBFS", noiseDbfs) + "
-"
-                        + "• Твой голос (p95): " + String.format(java.util.Locale.US, "%.1f dBFS", speechDbfs) + "
-"
-                        + "• Соотношение сигнал/шум: " + String.format(java.util.Locale.US, "%.1f дБ", snrDb) + "
-"
-                        + "• Сохранено усиление: +" + String.format(java.util.Locale.US, "%.1f дБ", finalGainDb) + "
-"
+                final String report = "Калибровка завершена!\n"
+                        + "• Шум комнаты: " + String.format(java.util.Locale.US, "%.1f dBFS", noiseDbfs) + "\n"
+                        + "• Твой голос (p95): " + String.format(java.util.Locale.US, "%.1f dBFS", speechDbfs) + "\n"
+                        + "• Соотношение сигнал/шум: " + String.format(java.util.Locale.US, "%.1f дБ", snrDb) + "\n"
+                        + "• Сохранено усиление: +" + String.format(java.util.Locale.US, "%.1f дБ", finalGainDb) + "\n"
                         + "• Порог Silero VAD: " + String.format(java.util.Locale.US, "%.2f", vadThresh);
                 try {
                     ReikoVoiceLogger.log(app, "CALIB", summary + " snr=" + Math.round(snrDb));
@@ -166,8 +161,8 @@ public final class ReikoVoiceRouter {
     private static String stabilizePartialWords(String prevHypothesis, String currentHypothesis, String lockedPrefix) {
         if (currentHypothesis == null || currentHypothesis.isEmpty()) return lockedPrefix;
         if (prevHypothesis == null || prevHypothesis.isEmpty()) return currentHypothesis;
-        String[] prevW = prevHypothesis.split("\s+");
-        String[] curW = currentHypothesis.split("\s+");
+        String[] prevW = prevHypothesis.split("\\s+");
+        String[] curW = currentHypothesis.split("\\s+");
         int common = 0;
         int lim = Math.min(prevW.length, curW.length);
         while (common < lim && prevW[common].equalsIgnoreCase(curW[common])) {
