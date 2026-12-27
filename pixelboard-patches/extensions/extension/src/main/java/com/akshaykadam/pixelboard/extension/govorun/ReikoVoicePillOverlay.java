@@ -436,7 +436,7 @@ public final class ReikoVoicePillOverlay {
                     // Re-sync × popup after fixed-width layout settles on first recognized word
                     syncCancelPopupPosition(true);
                 }
-                // 29.9: Enable bounded 2-line wrapping + feed word-boundary dissolve typewriter
+                // 29.10: Enable bounded 2-line wrapping + feed word-boundary dissolve typewriter
                 if (currentMarqueeViewport instanceof AlphaFadeViewport) {
                     AlphaFadeViewport afv = (AlphaFadeViewport) currentMarqueeViewport;
                     afv.setAllowWrap(true);
@@ -918,7 +918,7 @@ public final class ReikoVoicePillOverlay {
         pulse.setLayoutParams(pulseLp);
         content.addView(pulse);
 
-        // 29.9: Bounded 2-line viewport aligned vertically to oscillogram bounds
+        // 29.10: Bounded 2-line viewport aligned vertically to oscillogram bounds
         AlphaFadeViewport viewport = new AlphaFadeViewport(ctx, Math.round(28f * d));
         LinearLayout.LayoutParams vpLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, pulsePx);

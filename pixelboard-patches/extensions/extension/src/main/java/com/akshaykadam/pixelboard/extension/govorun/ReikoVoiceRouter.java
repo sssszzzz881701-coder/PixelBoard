@@ -824,10 +824,13 @@ public final class ReikoVoiceRouter {
                                 hpfPrevX = x;
                                 hpfPrevY = y;
                                 float boosted = y * effectiveGain;
-                                // Soft-knee limiter at -1 dBFS (~29200)
-                                if (boosted > 29200f) boosted = 29200f + (boosted - 29200f) * 0.15f;
-                                else if (boosted < -29200f) boosted = -29200f + (boosted + 29200f) * 0.15f;
-                                int clamped = Math.max(-32767, Math.min(32767, Math.round(boosted)));
+                                // 29.10: Smooth tanh soft limiter capped at ~30000 (-0.77 dBFS) to prevent loud short-word clipping
+                                if (Math.abs(boosted) > 24000f) {
+                                    float sign = boosted < 0f ? -1f : 1f;
+                                    float excess = (Math.abs(boosted) - 24000f) / 6000f;
+                                    boosted = sign * (24000f + 6000f * (float) Math.tanh(excess));
+                                }
+                                int clamped = Math.max(-30000, Math.min(30000, Math.round(boosted)));
                                 chunk[i] = (byte) (clamped & 0xff);
                                 chunk[i + 1] = (byte) ((clamped >> 8) & 0xff);
                                 double ds = (double) clamped;
