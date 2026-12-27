@@ -929,12 +929,12 @@ public final class ReikoVoiceRouter {
                                     && !ReikoGigaAmEngine.isDecodeBusy()
                                     && activePcm.size() >= 12800
                                     && speechActiveForPartial
-                                    && nowMs - lastPartialMs >= 420L
+                                    && nowMs - lastPartialMs >= 480L
                                     && partialBusy.compareAndSet(false, true)) {
                                 lastPartialMs = nowMs;
                                 recentPeakRms = 0;
                                 byte[] rawTail = activePcm.toByteArray();
-                                final int maxPartialBytes = 384000; // 29.5: 12.0 s window so left words never drop out mid-sentence
+                                final int maxPartialBytes = 112000; // 29.12: 3.5 s window so partial decode stays fast and never starves DECODE_LOCK
                                 final byte[] tailSnap = rawTail.length > maxPartialBytes
                                         ? java.util.Arrays.copyOfRange(rawTail, rawTail.length - maxPartialBytes, rawTail.length)
                                         : rawTail;

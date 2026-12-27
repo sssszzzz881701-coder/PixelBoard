@@ -544,45 +544,30 @@ public final class ReikoVoicePillOverlay {
             }
         }
 
-        // 29.11: Zero blackout wipes! Keep a continuous rolling 2-line window on word boundaries.
+        // 29.12: Zero per-char layout thrashing — commit whole updated hypothesis ONCE per arrival.
         twDissolving = false;
         twDissolveSec = 0f;
+        twCharAccumSec = 0f;
 
-        int qLen = twCommitted.length() - twDisplayedLen;
-        if (qLen <= 0) {
-            twCharAccumSec = 0f;
+        if (twDisplayedLen == twCommitted.length()) {
             return;
         }
-
-        // Adaptive character pacing: smooth, responsive catch-up with no stalls
-        float intervalSec = qLen <= 8 ? 0.024f : (qLen <= 24 ? 0.014f : 0.008f);
-        twCharAccumSec += dtSec;
-        boolean changed = false;
-        int emitted = 0;
-        while (twCharAccumSec >= intervalSec && twDisplayedLen < twCommitted.length() && emitted < 4) {
-            twDisplayedLen++;
-            twCharAccumSec -= intervalSec;
-            changed = true;
-            emitted++;
-        }
-
-        if (changed) {
-            int maxWindow = Math.max(44, TW_PAGE_SOFT_LIMIT);
-            if (twDisplayedLen - twPageStart > maxWindow) {
-                int targetStart = twDisplayedLen - maxWindow;
-                int nextSpace = twCommitted.indexOf(' ', targetStart);
-                if (nextSpace >= 0 && nextSpace + 1 < twDisplayedLen) {
-                    twPageStart = nextSpace + 1;
-                } else {
-                    twPageStart = targetStart;
-                }
+        twDisplayedLen = twCommitted.length();
+        int maxWindow = Math.max(48, TW_PAGE_SOFT_LIMIT);
+        if (twDisplayedLen - twPageStart > maxWindow) {
+            int targetStart = twDisplayedLen - maxWindow;
+            int nextSpace = twCommitted.indexOf(' ', targetStart);
+            if (nextSpace >= 0 && nextSpace + 1 < twDisplayedLen) {
+                twPageStart = nextSpace + 1;
+            } else {
+                twPageStart = targetStart;
             }
-            if (twPageStart > twDisplayedLen) twPageStart = 0;
-            String pageText = twCommitted.substring(twPageStart, twDisplayedLen).trim();
-            currentOrbLabel.setAlpha(1f);
-            currentOrbLabel.setTranslationY(0f);
-            currentOrbLabel.setText(formatLiquidInkText(pageText));
         }
+        if (twPageStart > twDisplayedLen) twPageStart = 0;
+        String pageText = twCommitted.substring(twPageStart, twDisplayedLen).trim();
+        currentOrbLabel.setAlpha(1f);
+        currentOrbLabel.setTranslationY(0f);
+        currentOrbLabel.setText(formatLastWordBold(pageText));
     }
 
     private static CharSequence formatLiquidInkText(String text) {

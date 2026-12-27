@@ -422,20 +422,18 @@ public final class ReikoGigaAmEngine {
                     }
                 }
                 long decMs = SystemClock.uptimeMillis() - t0;
-                if (isFinal) {
-                    try {
-                        ReikoVoiceLogger.logEvent(ctx, "GIGAAM", "decoded",
-                                new JSONObject()
-                                        .put("cpu_decode_ms", decMs)
-                                        .put("lock_wait_ms", lockWaitMs)
-                                        .put("prep_ms", prepMs)
-                                        .put("audio_s", Math.round(audioSec * 100.0) / 100.0)
-                                        .put("threads", snapThreads)
-                                        .put("decode_method", snapMethod)
-                                        .put("silero", fromSileroVad)
-                                        .put("len", text.length()));
-                    } catch (Throwable ignored) {}
-                }
+                try {
+                    ReikoVoiceLogger.logEvent(ctx, "GIGAAM", isFinal ? "decoded" : "PARTIAL_DEC",
+                            new JSONObject()
+                                    .put("cpu_decode_ms", decMs)
+                                    .put("lock_wait_ms", lockWaitMs)
+                                    .put("prep_ms", prepMs)
+                                    .put("audio_s", Math.round(audioSec * 100.0) / 100.0)
+                                    .put("threads", snapThreads)
+                                    .put("decode_method", snapMethod)
+                                    .put("silero", fromSileroVad)
+                                    .put("len", text.length()));
+                } catch (Throwable ignored) {}
                 return text;
             } finally {
                 try { stream.getClass().getMethod("release").invoke(stream); } catch (Throwable ignored) {}
