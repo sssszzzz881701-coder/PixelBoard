@@ -71,6 +71,19 @@ public final class GboardVoiceSelectorSettings {
     public static final String PREF_SV_THRESHOLD = "pref_reiko_sv_threshold";
     public static final float SV_THRESHOLD_DEFAULT = 0.52f;
 
+    // 29.3: Acoustic front-end calibration (15s mic check) + Silero VAD v6.3 + Local LLM self-correction
+    public static final String PREF_MIC_GAIN_DB = "pref_reiko_mic_gain_db";
+    public static final float MIC_GAIN_DB_DEFAULT = 12.0f;
+    public static final String PREF_MIC_CALIB_SUMMARY = "pref_reiko_mic_calib_summary";
+    public static final String PREF_VAD_THRESHOLD = "pref_reiko_vad_threshold";
+    public static final float VAD_THRESHOLD_DEFAULT = 0.32f;
+    public static final String PREF_VAD_MIN_SILENCE_S = "pref_reiko_vad_min_silence_s";
+    public static final float VAD_MIN_SILENCE_DEFAULT = 0.65f;
+    public static final String PREF_LOCAL_LLM_ENABLED = "pref_reiko_local_llm_enabled";
+    public static final String PREF_LOCAL_LLM_MODEL = "pref_reiko_local_llm_model";
+    public static final String PREF_LOCAL_LLM_ENDPOINT = "pref_reiko_local_llm_endpoint";
+    public static final String PREF_LLM_AUTO_SELF_CORRECT = "pref_reiko_llm_auto_self_correct";
+
     public static final String AUDIO_FOCUS_AUTO = "auto";
     public static final String AUDIO_FOCUS_NONE = "none";
     public static final String AUDIO_FOCUS_DUCK = "duck";
@@ -698,5 +711,113 @@ public final class GboardVoiceSelectorSettings {
         if (t <= 0.43f) return "Мягкий (" + String.format(java.util.Locale.US, "%.2f", t) + ")";
         if (t >= 0.60f) return "Строгий (" + String.format(java.util.Locale.US, "%.2f", t) + ")";
         return "Средний (" + String.format(java.util.Locale.US, "%.2f", t) + ")";
+    }
+
+    public static float getMicGainDb(Context context) {
+        if (context == null) return MIC_GAIN_DB_DEFAULT;
+        SharedPreferences p = prefs(context);
+        float v = p == null ? MIC_GAIN_DB_DEFAULT : p.getFloat(PREF_MIC_GAIN_DB, MIC_GAIN_DB_DEFAULT);
+        return Math.max(0.0f, Math.min(24.0f, v));
+    }
+
+    public static void setMicGainDb(Context context, float gainDb) {
+        if (context == null) return;
+        float safe = Math.max(0.0f, Math.min(24.0f, gainDb));
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putFloat(PREF_MIC_GAIN_DB, safe).commit();
+    }
+
+    public static String getMicCalibrationSummary(Context context) {
+        if (context == null) return "по умолчанию (+12 дБ)";
+        SharedPreferences p = prefs(context);
+        String v = p == null ? null : p.getString(PREF_MIC_CALIB_SUMMARY, null);
+        if (v == null || v.trim().isEmpty()) {
+            return String.format(java.util.Locale.US, "по умолчанию (+%.0f дБ)", getMicGainDb(context));
+        }
+        return v;
+    }
+
+    public static void setMicCalibrationSummary(Context context, String summary) {
+        if (context == null) return;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putString(PREF_MIC_CALIB_SUMMARY, summary == null ? "" : summary).commit();
+    }
+
+    public static float getVadThreshold(Context context) {
+        if (context == null) return VAD_THRESHOLD_DEFAULT;
+        SharedPreferences p = prefs(context);
+        float v = p == null ? VAD_THRESHOLD_DEFAULT : p.getFloat(PREF_VAD_THRESHOLD, VAD_THRESHOLD_DEFAULT);
+        return Math.max(0.18f, Math.min(0.65f, v));
+    }
+
+    public static void setVadThreshold(Context context, float threshold) {
+        if (context == null) return;
+        float safe = Math.max(0.18f, Math.min(0.65f, threshold));
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putFloat(PREF_VAD_THRESHOLD, safe).commit();
+    }
+
+    public static float getVadMinSilenceSec(Context context) {
+        if (context == null) return VAD_MIN_SILENCE_DEFAULT;
+        SharedPreferences p = prefs(context);
+        float v = p == null ? VAD_MIN_SILENCE_DEFAULT : p.getFloat(PREF_VAD_MIN_SILENCE_S, VAD_MIN_SILENCE_DEFAULT);
+        return Math.max(0.35f, Math.min(1.50f, v));
+    }
+
+    public static void setVadMinSilenceSec(Context context, float sec) {
+        if (context == null) return;
+        float safe = Math.max(0.35f, Math.min(1.50f, sec));
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putFloat(PREF_VAD_MIN_SILENCE_S, safe).commit();
+    }
+
+    public static boolean isLocalLlmEnabled(Context context) {
+        if (context == null) return false;
+        SharedPreferences p = prefs(context);
+        return p != null && p.getBoolean(PREF_LOCAL_LLM_ENABLED, false);
+    }
+
+    public static void setLocalLlmEnabled(Context context, boolean enabled) {
+        if (context == null) return;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putBoolean(PREF_LOCAL_LLM_ENABLED, enabled).commit();
+    }
+
+    public static String getLocalLlmModel(Context context) {
+        if (context == null) return "qwen3_1_7b";
+        SharedPreferences p = prefs(context);
+        String v = p == null ? "qwen3_1_7b" : p.getString(PREF_LOCAL_LLM_MODEL, "qwen3_1_7b");
+        return (v == null || v.trim().isEmpty()) ? "qwen3_1_7b" : v;
+    }
+
+    public static void setLocalLlmModel(Context context, String modelId) {
+        if (context == null) return;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putString(PREF_LOCAL_LLM_MODEL, modelId == null ? "qwen3_1_7b" : modelId).commit();
+    }
+
+    public static String getLocalLlmEndpoint(Context context) {
+        if (context == null) return "";
+        SharedPreferences p = prefs(context);
+        String v = p == null ? "" : p.getString(PREF_LOCAL_LLM_ENDPOINT, "");
+        return v == null ? "" : v.trim();
+    }
+
+    public static void setLocalLlmEndpoint(Context context, String url) {
+        if (context == null) return;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putString(PREF_LOCAL_LLM_ENDPOINT, url == null ? "" : url.trim()).commit();
+    }
+
+    public static boolean isLlmAutoSelfCorrectEnabled(Context context) {
+        if (context == null) return true;
+        SharedPreferences p = prefs(context);
+        return p == null || p.getBoolean(PREF_LLM_AUTO_SELF_CORRECT, true);
+    }
+
+    public static void setLlmAutoSelfCorrectEnabled(Context context, boolean enabled) {
+        if (context == null) return;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putBoolean(PREF_LLM_AUTO_SELF_CORRECT, enabled).commit();
     }
 }

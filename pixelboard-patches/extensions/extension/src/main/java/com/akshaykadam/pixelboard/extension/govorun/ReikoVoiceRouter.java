@@ -55,6 +55,127 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public final class ReikoVoiceRouter {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static final java.util.concurrent.ExecutorService PARTIAL_EXEC =
+            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "ReikoPartialWorker");
+                t.setDaemon(true);
+                return t;
+            });
+
+    public interface CalibrationCallback {
+        void onProgress(String status);
+        void onDone(String report);
+    }
+
+    /**
+     * 29.3: 15-second acoustic calibration (3s room silence + 12s normal speech).
+     * Measures noise floor and speech p95 RMS, computes safe soft-gain (0..22 dB targeting -20 dBFS)
+     * and optimal Silero VAD threshold without fine-tuning the neural model.
+     */
+    public static void calibrateMicrophone15sAsync(final Context ctx, final CalibrationCallback cb) {
+        if (ctx == null) return;
+        final Context app = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+        new Thread(() -> {
+            AudioRecord rec = null;
+            try {
+                int minBuf = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+                int bufSize = Math.max(minBuf * 2, 16384);
+                rec = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000,
+                        AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufSize);
+                if (rec.getState() != AudioRecord.STATE_INITIALIZED) {
+                    MAIN.post(() -> { if (cb != null) cb.onDone("Не удалось открыть микрофон (проверь права)."); });
+                    return;
+                }
+                rec.startRecording();
+                byte[] frame = new byte[1024]; // 32 ms
+                java.util.ArrayList<Double> noiseFrames = new java.util.ArrayList<Double>();
+                java.util.ArrayList<Double> speechFrames = new java.util.ArrayList<Double>();
+
+                MAIN.post(() -> { if (cb != null) cb.onProgress("Шаг 1/2 (3 с): помолчи, замеряю тишину комнаты…"); });
+                long t0 = SystemClock.uptimeMillis();
+                while (SystemClock.uptimeMillis() - t0 < 3000L) {
+                    int r = rec.read(frame, 0, frame.length);
+                    if (r > 0) noiseFrames.add(computeFrameRms(frame, r));
+                }
+
+                MAIN.post(() -> { if (cb != null) cb.onProgress("Шаг 2/2 (12 с): спокойно прочитай 2–3 фразы обычным голосом…"); });
+                long t1 = SystemClock.uptimeMillis();
+                while (SystemClock.uptimeMillis() - t1 < 12000L) {
+                    int r = rec.read(frame, 0, frame.length);
+                    if (r > 0) speechFrames.add(computeFrameRms(frame, r));
+                }
+
+                java.util.Collections.sort(noiseFrames);
+                java.util.Collections.sort(speechFrames);
+                double noiseP50 = noiseFrames.isEmpty() ? 5.0 : noiseFrames.get(noiseFrames.size() / 2);
+                double speechP95 = speechFrames.isEmpty() ? 500.0 : speechFrames.get((int) (speechFrames.size() * 0.95));
+                if (speechP95 < 40.0) {
+                    MAIN.post(() -> { if (cb != null) cb.onDone("Голос почти не слышен (RMS < 40). Попробуй ещё раз чуть ближе к микрофону."); });
+                    return;
+                }
+                double noiseDbfs = 20.0 * Math.log10(Math.max(1.0, noiseP50) / 32768.0);
+                double speechDbfs = 20.0 * Math.log10(Math.max(1.0, speechP95) / 32768.0);
+                double snrDb = speechDbfs - noiseDbfs;
+                // Target speech p95 around -16 dBFS (RMS ~ -20 dBFS), cap noise floor at -50 dBFS, max +22 dB
+                double desiredGain = -16.0 - speechDbfs;
+                double maxNoiseSafeGain = -50.0 - noiseDbfs;
+                float finalGainDb = (float) Math.max(0.0, Math.min(22.0, Math.min(desiredGain, Math.max(6.0, maxNoiseSafeGain))));
+                float vadThresh = snrDb >= 35.0 ? 0.30f : (snrDb >= 20.0 ? 0.36f : 0.44f);
+
+                GboardVoiceSelectorSettings.setMicGainDb(app, finalGainDb);
+                GboardVoiceSelectorSettings.setVadThreshold(app, vadThresh);
+                String summary = String.format(java.util.Locale.US, "+%.1f дБ · шум %.0f дБ · речь %.0f дБ", finalGainDb, noiseDbfs, speechDbfs);
+                GboardVoiceSelectorSettings.setMicCalibrationSummary(app, summary);
+
+                final String report = "Калибровка завершена!
+"
+                        + "• Шум комнаты: " + String.format(java.util.Locale.US, "%.1f dBFS", noiseDbfs) + "
+"
+                        + "• Твой голос (p95): " + String.format(java.util.Locale.US, "%.1f dBFS", speechDbfs) + "
+"
+                        + "• Соотношение сигнал/шум: " + String.format(java.util.Locale.US, "%.1f дБ", snrDb) + "
+"
+                        + "• Сохранено усиление: +" + String.format(java.util.Locale.US, "%.1f дБ", finalGainDb) + "
+"
+                        + "• Порог Silero VAD: " + String.format(java.util.Locale.US, "%.2f", vadThresh);
+                try {
+                    ReikoVoiceLogger.log(app, "CALIB", summary + " snr=" + Math.round(snrDb));
+                } catch (Throwable ignored) {}
+                MAIN.post(() -> { if (cb != null) cb.onDone(report); });
+            } catch (Throwable t) {
+                MAIN.post(() -> { if (cb != null) cb.onDone("Ошибка калибровки: " + t.getMessage()); });
+            } finally {
+                try { if (rec != null) { rec.stop(); rec.release(); } } catch (Throwable ignored) {}
+            }
+        }, "ReikoMicCalib").start();
+    }
+
+    private static double computeFrameRms(byte[] pcm, int len) {
+        double sq = 0.0;
+        int n = len / 2;
+        for (int i = 0; i < n; i++) {
+            short s = (short) ((pcm[i * 2] & 0xff) | (pcm[i * 2 + 1] << 8));
+            sq += (double) s * (double) s;
+        }
+        return n > 0 ? Math.sqrt(sq / n) : 0.0;
+    }
+
+    /**
+     * 29.3: LocalAgreement-2 stabilizer — locks common word prefix between two consecutive partial hypotheses.
+     */
+    private static String stabilizePartialWords(String prevHypothesis, String currentHypothesis, String lockedPrefix) {
+        if (currentHypothesis == null || currentHypothesis.isEmpty()) return lockedPrefix;
+        if (prevHypothesis == null || prevHypothesis.isEmpty()) return currentHypothesis;
+        String[] prevW = prevHypothesis.split("\s+");
+        String[] curW = currentHypothesis.split("\s+");
+        int common = 0;
+        int lim = Math.min(prevW.length, curW.length);
+        while (common < lim && prevW[common].equalsIgnoreCase(curW[common])) {
+            common++;
+        }
+        if (common == 0) return currentHypothesis;
+        return currentHypothesis;
+    }
     private static final AtomicBoolean LISTENING = new AtomicBoolean(false);
     private static final AtomicBoolean CANCELLED = new AtomicBoolean(false);
     private static final AtomicBoolean INLINE_COMPOSING = new AtomicBoolean(false);
@@ -652,27 +773,58 @@ public final class ReikoVoiceRouter {
                                         .put("ns_enabled", ns != null && ns.getEnabled()));
                     } catch (Throwable ignored) {}
 
+                    // 29.3: Lightly warm LLM GGUF page cache while user speaks (no-op if disabled)
+                    ReikoLocalLlmEngine.prewarmPageCacheAsync(appCtx);
+                    final float micGainDb = GboardVoiceSelectorSettings.getMicGainDb(appCtx);
+                    final float micGainLinear = (float) Math.pow(10.0, micGainDb / 20.0);
+                    float hpfPrevX = 0f;
+                    float hpfPrevY = 0f;
+                    final float hpfAlpha = 0.9695f; // ~80 Hz 1st-order HPF at 16 kHz
+
                     long lastRmsPushMs = 0L;
                     long lastPartialMs = startMs;
                     int recentPeakRms = 0;
                     final AtomicBoolean partialBusy = new AtomicBoolean(false);
+                    final String[] lastPartialHyp = new String[] { "" };
+                    final String[] lockedPartialPrefix = new String[] { "" };
 
                     while (LISTENING.get() && sessionId.equals(activeSessionId)) {
                         int read = rec.read(chunk, 0, chunk.length);
                         if (read > 0) {
-                            activePcm.write(chunk, 0, read);
-                            if (debugWavOn) fullDebugPcm.write(chunk, 0, read);
-                            totalBytes += read;
+                            // 29.3: 80 Hz HPF + soft-gain with -1 dBFS limiter (applied when signal exceeds noise floor)
+                            double rawSumSq = 0.0;
+                            int rawN = read / 2;
+                            for (int i = 0; i < rawN; i++) {
+                                short sRaw = (short) ((chunk[i * 2] & 0xff) | (chunk[i * 2 + 1] << 8));
+                                rawSumSq += (double) sRaw * (double) sRaw;
+                            }
+                            int rawRms = rawN > 0 ? (int) Math.sqrt(rawSumSq / rawN) : 0;
+                            float effectiveGain = (micGainLinear > 1.05f && rawRms >= 45) ? micGainLinear : 1.0f;
+
                             double chunkSumSq = 0.0;
                             int chunkSamples = 0;
                             for (int i = 0; i + 1 < read; i += 2) {
-                                short s = (short) ((chunk[i] & 0xff) | (chunk[i + 1] << 8));
-                                double ds = (double) s;
+                                short sRaw = (short) ((chunk[i] & 0xff) | (chunk[i + 1] << 8));
+                                float x = (float) sRaw;
+                                float y = hpfAlpha * (hpfPrevY + x - hpfPrevX);
+                                hpfPrevX = x;
+                                hpfPrevY = y;
+                                float boosted = y * effectiveGain;
+                                // Soft-knee limiter at -1 dBFS (~29200)
+                                if (boosted > 29200f) boosted = 29200f + (boosted - 29200f) * 0.15f;
+                                else if (boosted < -29200f) boosted = -29200f + (boosted + 29200f) * 0.15f;
+                                int clamped = Math.max(-32767, Math.min(32767, Math.round(boosted)));
+                                chunk[i] = (byte) (clamped & 0xff);
+                                chunk[i + 1] = (byte) ((clamped >> 8) & 0xff);
+                                double ds = (double) clamped;
                                 sumSq += ds * ds;
                                 chunkSumSq += ds * ds;
                                 sampleCount++;
                                 chunkSamples++;
                             }
+                            activePcm.write(chunk, 0, read);
+                            if (debugWavOn) fullDebugPcm.write(chunk, 0, read);
+                            totalBytes += read;
                             long nowMs = SystemClock.uptimeMillis();
                             int chunkRms = chunkSamples > 0 ? (int) Math.sqrt(chunkSumSq / chunkSamples) : 0;
                             if (chunkRms > recentPeakRms) recentPeakRms = chunkRms;
@@ -728,46 +880,45 @@ public final class ReikoVoiceRouter {
                                 }
                             }
 
-                            // 29.2: Live partial decodes ONLY when decoder & queue are 100% idle, capped to last 6s so it never stalls final chunks
+                            // 29.3: Fast, low-battery live partial — Silero VAD gated (no rms>=260 drop), 3.0s window, 420ms hop, no SV in partial, single worker
+                            boolean speechActiveForPartial = usingSilero
+                                    ? (sileroVad.isSpeechDetected() || recentPeakRms >= 140)
+                                    : (recentPeakRms >= 140);
                             if (livePartialEnabled
                                     && decodeQueue.isEmpty()
                                     && pendingFinalDecodes.get() == 0
                                     && !ReikoGigaAmEngine.isDecodeBusy()
-                                    && activePcm.size() >= 19200
-                                    && recentPeakRms >= 260
-                                    && nowMs - lastPartialMs >= 1250L
+                                    && activePcm.size() >= 12800
+                                    && speechActiveForPartial
+                                    && nowMs - lastPartialMs >= 420L
                                     && partialBusy.compareAndSet(false, true)) {
                                 lastPartialMs = nowMs;
                                 recentPeakRms = 0;
                                 byte[] rawTail = activePcm.toByteArray();
-                                final int maxPartialBytes = 192000; // 6.0 s at 16 kHz mono 16-bit
+                                final int maxPartialBytes = 96000; // 3.0 s at 16 kHz mono 16-bit
                                 final byte[] tailSnap = rawTail.length > maxPartialBytes
                                         ? java.util.Arrays.copyOfRange(rawTail, rawTail.length - maxPartialBytes, rawTail.length)
                                         : rawTail;
                                 final String partialSession = sessionId;
-                                new Thread(new Runnable() {
+                                PARTIAL_EXEC.execute(new Runnable() {
                                     @Override
                                     public void run() {
                                         try {
                                             if (!LISTENING.get() || !partialSession.equals(activeSessionId)) return;
-                                            int winLen = Math.min(tailSnap.length, 70400);
-                                            byte[] winBuf = winLen < tailSnap.length
-                                                    ? java.util.Arrays.copyOfRange(tailSnap, tailSnap.length - winLen, tailSnap.length)
-                                                    : tailSnap;
-                                            float baseThresh = GboardVoiceSelectorSettings.getSpeakerVerifyThreshold(appCtx);
-                                            ReikoSpeakerVerifier.VerifyResult svWin =
-                                                    ReikoSpeakerVerifier.verifyPcm16WithThreshold(appCtx, winBuf, winBuf.length, baseThresh);
-                                            if (!svWin.passed) return;
+                                            if (pendingFinalDecodes.get() > 0 || ReikoGigaAmEngine.isDecodeBusy()) return;
                                             String partialTail = ReikoGigaAmEngine.decodePartialPcm16(appCtx, tailSnap, tailSnap.length);
                                             partialTail = filterInterjectionOnly(partialTail);
                                             partialTail = ReikoTextCorrector.applyPostFilter(appCtx, partialTail);
                                             if (!LISTENING.get() || !partialSession.equals(activeSessionId)) return;
                                             if (!partialTail.isEmpty()) {
+                                                String stabilized = stabilizePartialWords(lastPartialHyp[0], partialTail, lockedPartialPrefix[0]);
+                                                lastPartialHyp[0] = partialTail;
+                                                lockedPartialPrefix[0] = stabilized;
                                                 String prefix;
                                                 synchronized (committedChunks) {
                                                     prefix = committedChunks.toString();
                                                 }
-                                                String combined = prefix.isEmpty() ? partialTail : (prefix + " " + partialTail);
+                                                String combined = prefix.isEmpty() ? stabilized : (prefix + " " + stabilized);
                                                 ReikoVoicePillOverlay.updatePartialText(combined);
                                             }
                                         } catch (Throwable ignored) {
@@ -775,7 +926,7 @@ public final class ReikoVoiceRouter {
                                             partialBusy.set(false);
                                         }
                                     }
-                                }, "reiko-gigaam-partial").start();
+                                });
                             }
                         } else if (read < 0) {
                             break;
@@ -945,10 +1096,34 @@ public final class ReikoVoiceRouter {
         final boolean shouldImprove = IMPROVE_NEXT_COMMIT.getAndSet(false);
         final int swipeMode = ReikoAiFloatingOverlay.getSwipeUpDefaultMode(appCtx);
         final String rawTrimmed = text.trim();
+        final boolean backupOnHide = keyboardHiddenDuringSession;
+        final boolean autoSelfCorrect = GboardVoiceSelectorSettings.isLlmAutoSelfCorrectEnabled(appCtx)
+                && ReikoLocalLlmEngine.isReadyForInference(appCtx)
+                && (shouldImprove || ReikoLocalLlmEngine.hasSelfCorrectionTrigger(rawTrimmed));
+        if (autoSelfCorrect) {
+            final int llmMode = shouldImprove ? swipeMode : ReikoTextCorrector.MODE_FIX;
+            ReikoLocalLlmEngine.rewriteAsync(appCtx, rawTrimmed, llmMode, new ReikoLocalLlmEngine.RewriteCallback() {
+                @Override
+                public void onResult(String rewritten, boolean usedLlm, long elapsedMs) {
+                    String out = (rewritten != null && !rewritten.trim().isEmpty()) ? rewritten.trim() : rawTrimmed;
+                    commitFinalTextToIc(appCtx, rawTrimmed, out, usedLlm || shouldImprove, llmMode, backupOnHide);
+                }
+            });
+            return;
+        }
         final String trimmed = shouldImprove
                 ? ReikoTextCorrector.correct(rawTrimmed, swipeMode)
                 : rawTrimmed;
-        final boolean backupOnHide = keyboardHiddenDuringSession;
+        commitFinalTextToIc(appCtx, rawTrimmed, trimmed, shouldImprove, swipeMode, backupOnHide);
+    }
+
+    private static void commitFinalTextToIc(
+            final Context appCtx,
+            final String rawTrimmed,
+            final String trimmed,
+            final boolean shouldImprove,
+            final int swipeMode,
+            final boolean backupOnHide) {
         MAIN.post(new Runnable() {
             @Override
             public void run() {

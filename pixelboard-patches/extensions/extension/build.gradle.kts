@@ -107,6 +107,9 @@ dependencies {
     } else if (file("libs/sherpa-onnx-2.0.4.aar").exists()) {
         compileOnly(files("libs/sherpa-onnx-2.0.4.aar"))
     }
+    if (file("libs/llama-android-classes.jar").exists()) {
+        compileOnly(files("libs/llama-android-classes.jar"))
+    }
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")
 }

@@ -31,8 +31,9 @@ public final class ReikoGigaAmManager {
     };
 
     public static final String VAD_DIR_NAME = "models/vad";
-    public static final String VAD_FILE_NAME = "silero_vad.onnx";
-    public static final String SILERO_VAD_URL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx";
+    public static final String VAD_FILE_NAME = "silero_vad_v63.onnx";
+    public static final String SILERO_VAD_URL = "https://huggingface.co/strangelab/silero-vad-v6.3-16k-onnx-fp16-storage/resolve/main/silero_vad_v6.3.onnx";
+    public static final String SILERO_VAD_FALLBACK_URL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx";
     public static final String HOTWORDS_FILE_NAME = "hotwords.txt";
 
     private static final AtomicBoolean VAD_DOWNLOADING = new AtomicBoolean(false);
@@ -44,6 +45,47 @@ public final class ReikoGigaAmManager {
     }
 
     private ReikoGigaAmManager() {}
+
+    private static java.util.HashSet<Character> loadTokenAlphabet(File tokensFile) {
+        java.util.HashSet<Character> chars = new java.util.HashSet<Character>();
+        if (tokensFile == null || !tokensFile.exists()) return chars;
+        java.io.BufferedReader br = null;
+        try {
+            br = new java.io.BufferedReader(new java.io.InputStreamReader(new FileInputStream(tokensFile), StandardCharsets.UTF_8));
+            String line;
+            while ((line = br.readLine()) != null) {
+                int sp = line.indexOf(' ');
+                String tok = sp > 0 ? line.substring(0, sp) : line.trim();
+                if (tok.startsWith("<") && tok.endsWith(">")) continue;
+                for (int i = 0; i < tok.length(); i++) {
+                    char c = tok.charAt(i);
+                    if (c == '▁') continue; // SentencePiece space marker
+                    chars.add(Character.toLowerCase(c));
+                }
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            try { if (br != null) br.close(); } catch (Throwable ignored) {}
+        }
+        return chars;
+    }
+
+    private static boolean isHotwordAlphabetValid(String line, java.util.HashSet<Character> allowed) {
+        if (allowed == null || allowed.isEmpty()) return true;
+        // Strip optional ":score" suffix before checking characters
+        String wordPart = line;
+        int colon = line.lastIndexOf(':');
+        if (colon > 0 && colon < line.length() - 1) {
+            wordPart = line.substring(0, colon).trim();
+        }
+        if (wordPart.isEmpty()) return false;
+        for (int i = 0; i < wordPart.length(); i++) {
+            char c = Character.toLowerCase(wordPart.charAt(i));
+            if (Character.isWhitespace(c) || c == '-') continue;
+            if (!allowed.contains(c)) return false;
+        }
+        return true;
+    }
 
     private static File resolveFilesDir(Context context) {
         Context app = context.getApplicationContext();
@@ -122,15 +164,17 @@ public final class ReikoGigaAmManager {
             if (hw.exists()) hw.delete();
             return null;
         }
+        // 29.3: Validate hotwords against tokens.txt alphabet to prevent sherpa-onnx bug #4582 (OOV truncation boost)
+        java.util.HashSet<Character> allowedChars = loadTokenAlphabet(new File(dir, "tokens.txt"));
         StringBuilder sb = new StringBuilder();
         int count = 0;
         String[] lines = rawHotwords.replace("\r", "\n").replace(";", "\n").split("\n");
         for (String line : lines) {
             String t = line.trim();
             if (t.isEmpty() || t.startsWith("#")) continue;
-            // Strip accidental UTF-8 BOM if pasted
             if (t.charAt(0) == '\uFEFF') t = t.substring(1).trim();
             if (t.isEmpty()) continue;
+            if (!isHotwordAlphabetValid(t, allowedChars)) continue;
             sb.append(t).append('\n');
             count++;
         }
@@ -175,7 +219,12 @@ public final class ReikoGigaAmManager {
                     if (!vadDir.exists()) vadDir.mkdirs();
                     File target = getVadFile(app);
                     if (target.exists() && target.length() > 100000L) return;
-                    downloadSingleFile(SILERO_VAD_URL, target, VAD_FILE_NAME, null, null);
+                    try {
+                        downloadSingleFile(SILERO_VAD_URL, target, VAD_FILE_NAME, null, null);
+                    } catch (Throwable primaryErr) {
+                        ReikoVoiceLogger.log(app, "VAD", "v63_fallback_v4: " + primaryErr.getMessage());
+                        downloadSingleFile(SILERO_VAD_FALLBACK_URL, target, VAD_FILE_NAME, null, null);
+                    }
                     ReikoVoiceLogger.log(app, "VAD", "silero_vad_downloaded (" + target.length() + " B)");
                 } catch (Throwable t) {
                     ReikoVoiceLogger.log(app, "VAD", "silero_vad_dl_skip: " + t.getMessage());

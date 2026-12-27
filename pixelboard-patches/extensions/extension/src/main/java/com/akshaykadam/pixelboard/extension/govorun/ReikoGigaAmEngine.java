@@ -116,14 +116,13 @@ public final class ReikoGigaAmEngine {
         Object cfg = cfgCls.getDeclaredConstructor().newInstance();
         invokeSetter(logCtx, cfgCls, cfg, "setFeatConfig", featCls, feat);
         invokeSetter(logCtx, cfgCls, cfg, "setModelConfig", modelCls, model);
+        boolean effectiveMbs = useMbs && hasHotwords;
         invokeSetter(logCtx, cfgCls, cfg, "setDecodingMethod", String.class,
-                useMbs ? "modified_beam_search" : "greedy_search");
-        if (useMbs) {
-            invokeSetter(logCtx, cfgCls, cfg, "setMaxActivePaths", int.class, 4);
-            if (hasHotwords) {
-                invokeSetter(logCtx, cfgCls, cfg, "setHotwordsFile", String.class, hotwordsFile.getAbsolutePath());
-                invokeSetter(logCtx, cfgCls, cfg, "setHotwordsScore", float.class, 1.5f);
-            }
+                effectiveMbs ? "modified_beam_search" : "greedy_search");
+        if (effectiveMbs) {
+            invokeSetter(logCtx, cfgCls, cfg, "setMaxActivePaths", int.class, 2);
+            invokeSetter(logCtx, cfgCls, cfg, "setHotwordsFile", String.class, hotwordsFile.getAbsolutePath());
+            invokeSetter(logCtx, cfgCls, cfg, "setHotwordsScore", float.class, 1.5f);
         }
 
         Class<?> recCls = Class.forName("com.k2fsa.sherpa.onnx.OfflineRecognizer");
@@ -369,7 +368,10 @@ public final class ReikoGigaAmEngine {
             try {
                 Class<?> streamCls = stream.getClass();
                 Method accept = streamCls.getMethod("acceptWaveform", float[].class, int.class);
-                accept.invoke(stream, samples, 16000);
+                // 29.3: 200 ms tail silence padding in ONE single array (prevents clipped final syllables & sherpa v2.0.2 SIGABRT)
+                float[] padded = new float[samples.length + 3200];
+                System.arraycopy(samples, 0, padded, 0, samples.length);
+                accept.invoke(stream, padded, 16000);
 
                 recCls.getMethod("decode", streamCls).invoke(rec, stream);
                 Object result = recCls.getMethod("getResult", streamCls).invoke(rec, stream);

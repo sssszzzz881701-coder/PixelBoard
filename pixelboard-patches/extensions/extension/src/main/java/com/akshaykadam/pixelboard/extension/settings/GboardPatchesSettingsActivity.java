@@ -3555,6 +3555,119 @@ public final class GboardPatchesSettingsActivity extends Activity
                     }, "ReikoBench").start();
                 }));
 
+        // 29.3: 15-second acoustic microphone calibration (noise floor + soft-gain + VAD threshold)
+        String calibSummary = GboardVoiceSelectorSettings.getMicCalibrationSummary(context);
+        draftDiagRows.add(new GboardPatchesSettingsContract.ActionRow(
+                "Калибровка микрофона (15 с)",
+                "Настраивает громкость и порог тишины под твой голос и комнату. Сейчас: " + calibSummary,
+                true,
+                () -> {
+                    final AlertDialog progressDlg = new AlertDialog.Builder(context)
+                            .setTitle("Калибровка микрофона (15 с)")
+                            .setMessage("Подготавливаю микрофон…")
+                            .setCancelable(false)
+                            .show();
+                    com.akshaykadam.pixelboard.extension.govorun.ReikoVoiceRouter.calibrateMicrophone15sAsync(
+                            context,
+                            new com.akshaykadam.pixelboard.extension.govorun.ReikoVoiceRouter.CalibrationCallback() {
+                                @Override
+                                public void onProgress(String status) {
+                                    try { progressDlg.setMessage(status); } catch (Throwable ignored) {}
+                                }
+                                @Override
+                                public void onDone(String report) {
+                                    try { progressDlg.dismiss(); } catch (Throwable ignored) {}
+                                    new AlertDialog.Builder(context)
+                                            .setTitle("Калибровка микрофона")
+                                            .setMessage(report)
+                                            .setPositiveButton("Готово", null)
+                                            .show();
+                                    renderCurrentScreenSafely();
+                                }
+                            });
+                }));
+
+        // 29.3: On-demand Local LLM (Qwen3-1.7B / Qwen3.5-2B) for И✦ button & dictation self-corrections
+        boolean llmOn = GboardVoiceSelectorSettings.isLocalLlmEnabled(context);
+        String llmStatus = com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.getStatusSummary(context);
+        engineVoiceRows.add(new GboardPatchesSettingsContract.ToggleRow(
+                "Локальная LLM (кнопка И✦ и оговорки)",
+                "Автовыгрузка из RAM через 2.5 мин простоя. Статус: " + llmStatus,
+                true,
+                llmOn,
+                value -> {
+                    GboardVoiceSelectorSettings.setLocalLlmEnabled(context, value);
+                    if (!value) {
+                        com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.unloadAsync("toggle_off");
+                    }
+                    renderCurrentScreenSafely();
+                }));
+        engineVoiceRows.add(new GboardPatchesSettingsContract.ToggleRow(
+                "Авто-исправление оговорок в диктовке",
+                "Если сказал «завтра… ой, нет, послезавтра», LLM оставит «послезавтра». На обычных фразах — 0 мс.",
+                llmOn,
+                GboardVoiceSelectorSettings.isLlmAutoSelfCorrectEnabled(context),
+                value -> {
+                    GboardVoiceSelectorSettings.setLlmAutoSelfCorrectEnabled(context, value);
+                    renderCurrentScreenSafely();
+                }));
+        String curLlmModel = GboardVoiceSelectorSettings.getLocalLlmModel(context);
+        engineVoiceRows.add(new GboardPatchesSettingsContract.ActionRow(
+                "Модель LLM: " + com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.describeModel(curLlmModel),
+                "Разовая докачка GGUF Q4_0 с HuggingFace (работает полностью офлайн).",
+                true,
+                () -> showChoiceDialog(
+                        "Модель локальной LLM (GGUF)",
+                        new String[] {
+                                "Qwen3-1.7B Q4_0 (~1.06 ГБ, баланс)",
+                                "Qwen3.5-2B Q4_0 (~1.21 ГБ, сильнее RU)",
+                                "Gemma 3 1B Q4 (~806 МБ, лёгкая)"
+                        },
+                        new String[] {
+                                com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.MODEL_QWEN3_1_7B,
+                                com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.MODEL_QWEN35_2B,
+                                com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.MODEL_GEMMA3_1B
+                        },
+                        curLlmModel,
+                        null,
+                        null,
+                        selected -> {
+                            GboardVoiceSelectorSettings.setLocalLlmModel(context, selected);
+                            renderCurrentScreenSafely();
+                        })));
+        boolean llmDownloaded = com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.isModelDownloaded(context);
+        engineVoiceRows.add(new GboardPatchesSettingsContract.ActionRow(
+                llmDownloaded ? "Удалить скачанную модель LLM" : "Скачать модель LLM (разово)",
+                llmDownloaded
+                        ? "Модель на диске. Нажми, чтобы освободить место."
+                        : "Скачает выбранную модель в память приложения.",
+                true,
+                () -> {
+                    if (llmDownloaded) {
+                        com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.deleteActiveModel(context);
+                        Toast.makeText(context, "Модель LLM удалена", Toast.LENGTH_SHORT).show();
+                        renderCurrentScreenSafely();
+                    } else {
+                        Toast.makeText(context, "Начинаю загрузку модели LLM…", Toast.LENGTH_SHORT).show();
+                        com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.downloadActiveModelAsync(
+                                context,
+                                new com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.DownloadListener() {
+                                    @Override public void onProgress(int pct, long doneMb, long totalMb) {
+                                        if (pct % 25 == 0) {
+                                            Toast.makeText(context, "LLM: " + pct + "% (" + doneMb + "/" + totalMb + " МБ)", Toast.LENGTH_SHORT).show();
+                                        }
+                                    }
+                                    @Override public void onComplete(java.io.File modelFile) {
+                                        Toast.makeText(context, "Модель LLM готова!", Toast.LENGTH_LONG).show();
+                                        renderCurrentScreenSafely();
+                                    }
+                                    @Override public void onError(String message) {
+                                        Toast.makeText(context, message, Toast.LENGTH_LONG).show();
+                                    }
+                                });
+                    }
+                }));
+
         // 0925-20: Offline multi-profile Speaker Verification ("только я")
         boolean svOn = GboardVoiceSelectorSettings.isSpeakerVerifyEnabled(context);
         String svStatus = com.akshaykadam.pixelboard.extension.govorun.ReikoSpeakerVerifier.getStatusSummary(context);

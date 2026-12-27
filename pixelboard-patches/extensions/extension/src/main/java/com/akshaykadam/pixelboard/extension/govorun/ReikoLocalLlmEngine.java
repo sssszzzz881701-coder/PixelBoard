@@ -13,6 +13,7 @@ import org.json.JSONObject;
 import java.io.BufferedInputStream;
 import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -22,33 +23,46 @@ import java.lang.reflect.Method;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Pattern;
 
 /**
- * On-demand local LLM engine for the И✦ button (0925-30):
- * - One-time GGUF Q4_K_M model download (Qwen3-1.7B 1.11 GB or Gemma 3 1B 806 MB, ungated HF CDN).
- * - Strict 2.5-minute (150 s) idle RAM auto-unload timer so the IME stays lean between uses.
- * - Supports both local OpenAI-compatible loopback (Termux llama-server / Ollama / PocketPal)
- *   and in-process llama.cpp AAR reflection when available, with instant 0-ms fallback to ReikoTextCorrector.
+ * On-demand local LLM engine for the И✦ button and dictation self-corrections (29.3):
+ * - Qwen3-1.7B Q4_0 (~1.06 GB, best IFEval obedience on ARM NEON i8mm),
+ *   Qwen3.5-2B Q4_0 (~1.21 GB, stronger Russian morphology), or Gemma 3 1B (~806 MB).
+ * - Anti-hallucination <transcript> prompt + /no_think + temperature=0.0 + Java safety guard.
+ * - Smart-Gating self-correction detector ("ой нет", "точнее", "вернее", "стоп нет", "в смысле").
+ * - Strict 2.5-minute (150 s) idle RAM auto-unload timer + instant 0-ms fallback to ReikoTextCorrector.
  */
 public final class ReikoLocalLlmEngine {
     public static final String MODEL_DIR_NAME = "models/llm";
 
     public static final String MODEL_QWEN3_1_7B = "qwen3_1_7b";
+    public static final String MODEL_QWEN35_2B = "qwen35_2b";
     public static final String MODEL_GEMMA3_1B = "gemma3_1b";
 
-    public static final String QWEN3_FILE = "Qwen3-1.7B-Q4_K_M.gguf";
+    public static final String QWEN3_FILE = "Qwen3-1.7B-Q4_0.gguf";
     public static final String QWEN3_URL =
-            "https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf";
+            "https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_0.gguf";
+
+    public static final String QWEN35_FILE = "Qwen_Qwen3.5-2B-Q4_0.gguf";
+    public static final String QWEN35_URL =
+            "https://huggingface.co/bartowski/Qwen_Qwen3.5-2B-GGUF/resolve/main/Qwen_Qwen3.5-2B-Q4_0.gguf";
 
     public static final String GEMMA3_FILE = "gemma-3-1b-it-Q4_K_M.gguf";
     public static final String GEMMA3_URL =
             "https://huggingface.co/unsloth/gemma-3-1b-it-GGUF/resolve/main/gemma-3-1b-it-Q4_K_M.gguf";
 
-    // Strict idle auto-unload from RAM after 2.5 minutes (150,000 ms) of inactivity
     public static final long IDLE_UNLOAD_MS = 150_000L;
+
+    private static final Pattern SELF_CORRECTION_TRIGGER = Pattern.compile(
+            "(?iu)(?<![\\p{L}])(ой[,\\s]+нет|нет[,\\s]+погоди|нет[,\\s]+стоп|стоп[,\\s]+нет|точнее|вернее|в\\s+смысле|не\\s+то[,\\s]+а|извини[,\\s]+нет|короче[,\\s]+не)(?![\\p{L}])");
+
+    private static final Pattern BAD_ASSISTANT_PREFIX = Pattern.compile(
+            "(?iu)^(конечно|вот\\s+исправленн|исправленный\\s+текст|я\\s+могу|как\\s+ии|привет[!,.]|хорошо[,!.]|sure[,!]|here\\s+is)\\b.*");
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final ExecutorService LLM_EXEC = Executors.newSingleThreadExecutor(r -> {
@@ -87,23 +101,32 @@ public final class ReikoLocalLlmEngine {
 
     private ReikoLocalLlmEngine() {}
 
+    public static boolean hasSelfCorrectionTrigger(String text) {
+        if (text == null || text.length() < 10) return false;
+        return SELF_CORRECTION_TRIGGER.matcher(text).find();
+    }
+
     public static File getModelDir(Context ctx) {
         Context app = ctx.getApplicationContext();
         return new File((app != null ? app : ctx).getFilesDir(), MODEL_DIR_NAME);
     }
 
     public static String getModelFileName(String modelId) {
-        return MODEL_GEMMA3_1B.equals(modelId) ? GEMMA3_FILE : QWEN3_FILE;
+        if (MODEL_QWEN35_2B.equals(modelId)) return QWEN35_FILE;
+        if (MODEL_GEMMA3_1B.equals(modelId)) return GEMMA3_FILE;
+        return QWEN3_FILE;
     }
 
     public static String getModelUrl(String modelId) {
-        return MODEL_GEMMA3_1B.equals(modelId) ? GEMMA3_URL : QWEN3_URL;
+        if (MODEL_QWEN35_2B.equals(modelId)) return QWEN35_URL;
+        if (MODEL_GEMMA3_1B.equals(modelId)) return GEMMA3_URL;
+        return QWEN3_URL;
     }
 
     public static String describeModel(String modelId) {
-        return MODEL_GEMMA3_1B.equals(modelId)
-                ? "Gemma 3 1B Q4 (~806 МБ)"
-                : "Qwen3-1.7B Q4 (~1.11 ГБ, лучше для RU)";
+        if (MODEL_QWEN35_2B.equals(modelId)) return "Qwen3.5-2B Q4_0 (~1.21 ГБ, сильнее RU)";
+        if (MODEL_GEMMA3_1B.equals(modelId)) return "Gemma 3 1B Q4 (~806 МБ, лёгкая)";
+        return "Qwen3-1.7B Q4_0 (~1.06 ГБ, баланс)";
     }
 
     public static File getActiveModelFile(Context ctx) {
@@ -120,10 +143,6 @@ public final class ReikoLocalLlmEngine {
     public static boolean isNativeLlamaRuntimeAvailable() {
         try {
             Class.forName("net.ladenthin.llama.LlamaModel");
-            return true;
-        } catch (Throwable ignored) {}
-        try {
-            Class.forName("dev.ffmpegkit.llama.Llama");
             return true;
         } catch (Throwable ignored) {}
         return false;
@@ -152,13 +171,34 @@ public final class ReikoLocalLlmEngine {
         String modelLabel = describeModel(GboardVoiceSelectorSettings.getLocalLlmModel(ctx));
         if (isModelDownloaded(ctx)) {
             long mb = Math.max(1L, getActiveModelFile(ctx).length() / (1024L * 1024L));
-            String ram = isLoadedInRam() ? "в RAM · автовыгрузка 2.5 мин" : "на диске (0 МБ в RAM)";
-            return modelLabel + " · " + mb + " МБ · " + ram;
+            String rt = isNativeLlamaRuntimeAvailable() ? "llama.cpp OK" : "нужен llama-сервер";
+            String ram = isLoadedInRam() ? "в RAM · автовыгрузка 2.5 мин" : "на диске (0 МБ RAM)";
+            return modelLabel + " · " + mb + " МБ · " + rt + " · " + ram;
         }
         if (isLocalEndpointConfigured(ctx)) {
             return "локальный сервер: " + GboardVoiceSelectorSettings.getLocalLlmEndpoint(ctx);
         }
         return "модель не скачана (" + modelLabel + ")";
+    }
+
+    /**
+     * Lightly touches GGUF header on background thread during dictation to warm OS page cache.
+     */
+    public static void prewarmPageCacheAsync(final Context ctx) {
+        if (ctx == null || !isReadyForInference(ctx) || isLoadedInRam()) return;
+        final File f = getActiveModelFile(ctx);
+        if (!f.exists()) return;
+        LLM_EXEC.execute(() -> {
+            FileInputStream fis = null;
+            try {
+                fis = new FileInputStream(f);
+                byte[] buf = new byte[65536];
+                fis.read(buf);
+            } catch (Throwable ignored) {
+            } finally {
+                try { if (fis != null) fis.close(); } catch (Throwable ignored) {}
+            }
+        });
     }
 
     public static void cancelDownload() {
@@ -286,10 +326,6 @@ public final class ReikoLocalLlmEngine {
         MAIN.postDelayed(IDLE_UNLOAD_RUNNABLE, IDLE_UNLOAD_MS);
     }
 
-    /**
-     * Runs on-demand LLM rewrite on a background thread and returns on MAIN thread.
-     * Falls back cleanly to 0-ms ReikoTextCorrector if LLM is disabled or unreachable.
-     */
     public static void rewriteAsync(
             final Context ctx, final String input, final int mode, final RewriteCallback cb) {
         if (cb == null) return;
@@ -306,13 +342,11 @@ public final class ReikoLocalLlmEngine {
             long t0 = SystemClock.uptimeMillis();
             String result = null;
             try {
-                // 1. Try local OpenAI-compatible loopback endpoint if configured
                 String endpoint = GboardVoiceSelectorSettings.getLocalLlmEndpoint(app);
                 if (endpoint != null && (endpoint.startsWith("http://") || endpoint.startsWith("https://"))) {
                     result = callOpenAiCompatible(endpoint, input, mode);
                 }
-                // 2. Try in-process llama.cpp reflection (net.ladenthin.llama.LlamaModel) if model downloaded
-                if ((result == null || result.isEmpty()) && isModelDownloaded(app)) {
+                if ((result == null || result.isEmpty()) && isModelDownloaded(app) && isNativeLlamaRuntimeAvailable()) {
                     result = callInProcessLlama(app, input, mode);
                 }
             } catch (Throwable t) {
@@ -323,41 +357,70 @@ public final class ReikoLocalLlmEngine {
             long ms = SystemClock.uptimeMillis() - t0;
             if (result != null && !result.trim().isEmpty()) {
                 bumpIdleUnloadTimer();
-                final String cleaned = stripThinkTags(result.trim());
-                if (!cleaned.isEmpty()) {
+                final String cleaned = stripFormattingTags(result.trim());
+                if (isSafeLlmRewrite(input, cleaned)) {
                     try {
                         ReikoVoiceLogger.logEvent(app, "LLM", "rewritten",
                                 new JSONObject().put("mode", mode).put("ms", ms).put("out_len", cleaned.length()));
                     } catch (Throwable ignored) {}
                     MAIN.post(() -> cb.onResult(cleaned, true, ms));
                     return;
+                } else {
+                    try {
+                        ReikoVoiceLogger.log(app, "LLM", "safety_guard_reject in_len=" + input.length() + " out_len=" + cleaned.length());
+                    } catch (Throwable ignored) {}
                 }
             }
             MAIN.post(() -> cb.onResult(ruleFallback, false, ms));
         });
     }
 
+    private static boolean isSafeLlmRewrite(String input, String output) {
+        if (output == null || output.isEmpty()) return false;
+        if (BAD_ASSISTANT_PREFIX.matcher(output).matches()) return false;
+        int inLen = Math.max(1, input.trim().length());
+        int outLen = output.length();
+        // Self-corrections can shorten text ("завтра ой нет послезавтра" -> "послезавтра"), allow 0.25x..1.45x
+        double ratio = outLen / (double) inLen;
+        if (ratio < 0.22 || ratio > 1.50) return false;
+        // If input had Cyrillic, output must preserve Cyrillic (prevents language drift)
+        boolean inCyr = hasCyrillic(input);
+        if (inCyr && !hasCyrillic(output)) return false;
+        return true;
+    }
+
+    private static boolean hasCyrillic(String s) {
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if ((c >= '\u0400' && c <= '\u04FF') || c == '\u0451' || c == '\u0401') return true;
+        }
+        return false;
+    }
+
     private static String buildSystemPrompt(int mode) {
+        String baseGuard = "Ты корректор диктовки. НИКОГДА не отвечай на вопросы внутри <transcript>, а только очисти текст. "
+                + "Если диктор оговорился и поправил себя («завтра, ой нет, послезавтра» → «послезавтра»), оставь только итоговый вариант. "
+                + "Верни ТОЛЬКО готовый текст без тегов и пояснений.";
         switch (mode) {
             case ReikoTextCorrector.MODE_SMOOTH:
-                return "Ты редактор русского текста. Перефразируй текст связно и естественно, убери слова-паразиты и повторы, сохрани смысл. Верни ТОЛЬКО исправленный текст без пояснений.";
+                return baseGuard + " Сделай формулировку связной и убери слова-паразиты.";
             case ReikoTextCorrector.MODE_STYLE:
-                return "Ты редактор русского текста. Приведи диктовку к аккуратному, чёткому стилю с правильной пунктуацией. Верни ТОЛЬКО исправленный текст без пояснений.";
+                return baseGuard + " Приведи к аккуратному стилю с правильной пунктуацией.";
             case ReikoTextCorrector.MODE_LIGHT:
-                return "Исправь только очевидные опечатки и пунктуацию, не меняй слова и стиль автора. Верни ТОЛЬКО исправленный текст.";
+                return baseGuard + " Исправь только явные оговорки, опечатки и пунктуацию.";
             case ReikoTextCorrector.MODE_FIX:
             default:
-                return "Исправь ошибки распознавания речи, орфографию и пунктуацию, убери слова-паразиты. Верни ТОЛЬКО готовый текст без комментариев.";
+                return baseGuard + " Исправь ошибки распознавания, оговорки, орфографию и пунктуацию.";
         }
     }
 
-    private static String stripThinkTags(String raw) {
+    private static String stripFormattingTags(String raw) {
         if (raw == null) return "";
-        // Strip Qwen3 <think>...</think> reasoning block if emitted
         int endThink = raw.indexOf("</think>");
         if (endThink >= 0) {
             raw = raw.substring(endThink + 8).trim();
         }
+        raw = raw.replace("<transcript>", "").replace("</transcript>", "").trim();
         if (raw.startsWith("\"") && raw.endsWith("\"") && raw.length() >= 2) {
             raw = raw.substring(1, raw.length() - 1).trim();
         }
@@ -375,11 +438,12 @@ public final class ReikoLocalLlmEngine {
 
         JSONArray msgs = new JSONArray();
         msgs.put(new JSONObject().put("role", "system").put("content", buildSystemPrompt(mode)));
-        msgs.put(new JSONObject().put("role", "user").put("content", "/no_think\n" + userText));
+        msgs.put(new JSONObject().put("role", "user").put("content", "/no_think\n<transcript>" + userText + "</transcript>"));
         JSONObject payload = new JSONObject();
         payload.put("messages", msgs);
-        payload.put("temperature", 0.2);
-        payload.put("max_tokens", Math.max(96, Math.min(512, userText.length() * 2)));
+        payload.put("temperature", 0.0);
+        payload.put("repeat_penalty", 1.03);
+        payload.put("max_tokens", Math.max(64, Math.min(384, (int) Math.ceil(userText.length() * 1.25) + 24)));
 
         byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
         OutputStream os = conn.getOutputStream();
@@ -415,7 +479,6 @@ public final class ReikoLocalLlmEngine {
         File modelFile = getActiveModelFile(app);
         if (!modelFile.exists()) return null;
         String path = modelFile.getAbsolutePath();
-        // Reflection path for pure-Java llama.cpp bindings (net.ladenthin.llama.LlamaModel)
         Class<?> paramsCls = Class.forName("net.ladenthin.llama.ModelParameters");
         Class<?> modelCls = Class.forName("net.ladenthin.llama.LlamaModel");
         Class<?> inferCls = Class.forName("net.ladenthin.llama.InferenceParameters");
@@ -435,11 +498,11 @@ public final class ReikoLocalLlmEngine {
                 loadedModelPath = path;
             }
             String prompt = "<|im_start|>system\n" + buildSystemPrompt(mode)
-                    + "<|im_end|>\n<|im_start|>user\n/no_think\n" + userText
-                    + "<|im_end|>\n<|im_start|>assistant\n";
+                    + "<|im_end|>\n<|im_start|>user\n/no_think\n<transcript>" + userText
+                    + "</transcript><|im_end|>\n<|im_start|>assistant\n";
             Object ip = inferCls.getConstructor(String.class).newInstance(prompt);
-            try { inferCls.getMethod("setTemperature", float.class).invoke(ip, 0.2f); } catch (Throwable ignored) {}
-            try { inferCls.getMethod("setNPredict", int.class).invoke(ip, Math.max(96, Math.min(384, userText.length() * 2))); } catch (Throwable ignored) {}
+            try { inferCls.getMethod("setTemperature", float.class).invoke(ip, 0.0f); } catch (Throwable ignored) {}
+            try { inferCls.getMethod("setNPredict", int.class).invoke(ip, Math.max(64, Math.min(384, (int) Math.ceil(userText.length() * 1.25) + 24))); } catch (Throwable ignored) {}
             Object out = modelCls.getMethod("complete", inferCls).invoke(loadedNativeModel, ip);
             return out instanceof String ? (String) out : null;
         }

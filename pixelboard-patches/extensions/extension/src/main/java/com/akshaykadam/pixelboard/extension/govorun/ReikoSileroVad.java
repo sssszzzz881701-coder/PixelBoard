@@ -32,6 +32,13 @@ public final class ReikoSileroVad {
 
     private final float[] frameBuf = new float[WINDOW_SIZE];
     private int framePos = 0;
+    // 29.3: 300 ms (4800 samples at 16 kHz) pre-roll ring buffer so initial consonants are never clipped
+    private static final int PRE_ROLL_SAMPLES = 4800;
+    private final float[] preRollRing = new float[PRE_ROLL_SAMPLES];
+    private int preRollPos = 0;
+    private int preRollFilled = 0;
+    private boolean prevSpeechState = false;
+    private float[] pendingPreRoll = null;
     private boolean released = false;
 
     private ReikoSileroVad(Object vadObj) throws Exception {
@@ -57,12 +64,16 @@ public final class ReikoSileroVad {
             Class<?> sileroCls = Class.forName("com.k2fsa.sherpa.onnx.SileroVadModelConfig");
             Object sileroCfg = sileroCls.getDeclaredConstructor().newInstance();
             setProp(sileroCls, sileroCfg, "setModel", String.class, vadFile.getAbsolutePath());
-            // 29.2: Gentle speech threshold & 0.9s silence pause so quiet/calm Russian speech is never chopped into 1s scraps
-            setProp(sileroCls, sileroCfg, "setThreshold", float.class, 0.32f);
-            setProp(sileroCls, sileroCfg, "setMinSilenceDuration", float.class, 0.9f);
-            setProp(sileroCls, sileroCfg, "setMinSpeechDuration", float.class, 0.25f);
+            // 29.3: Calibrated threshold + negThreshold hysteresis + 0.65s minSilence (no 13s stalls!)
+            float thresh = com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings.getVadThreshold(ctx);
+            float negThresh = Math.max(0.10f, thresh - 0.15f);
+            float minSilence = com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings.getVadMinSilenceSec(ctx);
+            setProp(sileroCls, sileroCfg, "setThreshold", float.class, thresh);
+            trySetProp(sileroCls, sileroCfg, "setNegThreshold", float.class, negThresh);
+            setProp(sileroCls, sileroCfg, "setMinSilenceDuration", float.class, minSilence);
+            setProp(sileroCls, sileroCfg, "setMinSpeechDuration", float.class, 0.22f);
             setProp(sileroCls, sileroCfg, "setWindowSize", int.class, WINDOW_SIZE);
-            setProp(sileroCls, sileroCfg, "setMaxSpeechDuration", float.class, 18.0f);
+            setProp(sileroCls, sileroCfg, "setMaxSpeechDuration", float.class, 14.0f);
 
             Class<?> vadCfgCls = Class.forName("com.k2fsa.sherpa.onnx.VadModelConfig");
             Object vadCfg = vadCfgCls.getDeclaredConstructor().newInstance();
@@ -140,7 +151,29 @@ public final class ReikoSileroVad {
 
     private void feedFrame(float[] frame) {
         try {
+            boolean wasSpeech = prevSpeechState;
+            if (!wasSpeech) {
+                for (int i = 0; i < frame.length; i++) {
+                    preRollRing[preRollPos] = frame[i];
+                    preRollPos = (preRollPos + 1) % PRE_ROLL_SAMPLES;
+                    if (preRollFilled < PRE_ROLL_SAMPLES) preRollFilled++;
+                }
+            }
             mAcceptWaveform.invoke(vadObj, (Object) frame);
+            boolean nowSpeech = Boolean.TRUE.equals(mIsSpeechDetected.invoke(vadObj));
+            if (!wasSpeech && nowSpeech && preRollFilled > 0) {
+                float[] snap = new float[preRollFilled];
+                int start = (preRollPos - preRollFilled + PRE_ROLL_SAMPLES) % PRE_ROLL_SAMPLES;
+                int firstPart = Math.min(preRollFilled, PRE_ROLL_SAMPLES - start);
+                System.arraycopy(preRollRing, start, snap, 0, firstPart);
+                if (firstPart < preRollFilled) {
+                    System.arraycopy(preRollRing, 0, snap, firstPart, preRollFilled - firstPart);
+                }
+                pendingPreRoll = snap;
+                preRollFilled = 0;
+                preRollPos = 0;
+            }
+            prevSpeechState = nowSpeech;
         } catch (Throwable ignored) {}
     }
 
@@ -166,7 +199,15 @@ public final class ReikoSileroVad {
                     if (samplesObj instanceof float[]) {
                         float[] arr = (float[]) samplesObj;
                         if (arr.length >= 1600) { // >= 100 ms
-                            out.add(arr);
+                            if (pendingPreRoll != null && pendingPreRoll.length > 0) {
+                                float[] merged = new float[pendingPreRoll.length + arr.length];
+                                System.arraycopy(pendingPreRoll, 0, merged, 0, pendingPreRoll.length);
+                                System.arraycopy(arr, 0, merged, pendingPreRoll.length, arr.length);
+                                pendingPreRoll = null;
+                                out.add(merged);
+                            } else {
+                                out.add(arr);
+                            }
                         }
                     }
                 }

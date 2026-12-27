@@ -305,6 +305,7 @@ public final class GboardTrackpadRuntime {
         ReikoVoiceLogger.incWinHook();
         try {
             ReikoVoiceLogger.logEvent(service, "WIN_HOOK", "attached", new JSONObject().put("ime", service.getClass().getSimpleName()));
+            ReikoGigaAmEngine.prewarmAsync(service);
         } catch (Throwable ignored) {}
         return true;
     }

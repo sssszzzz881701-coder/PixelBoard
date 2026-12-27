@@ -146,6 +146,26 @@ public final class ReikoTextCorrector {
         return s;
     }
 
+    /**
+     * 29.3: Persists a learned user correction ("рейка = Рэйко") into the personal replacement dictionary.
+     */
+    public static void learnCorrection(Context ctx, String wrongWord, String rightWord) {
+        if (ctx == null || wrongWord == null || rightWord == null) return;
+        String w = wrongWord.trim();
+        String r = rightWord.trim();
+        if (w.length() < 2 || r.length() < 2 || w.equalsIgnoreCase(r)) return;
+        String cur = GboardVoiceSelectorSettings.getCustomDict(ctx);
+        if (cur == null) cur = DEFAULT_CUSTOM_DICT;
+        String needle = w.toLowerCase(RU) + " =";
+        for (String line : cur.split("\n")) {
+            if (line.trim().toLowerCase(RU).startsWith(needle)) return;
+        }
+        String updated = cur.trim() + "\n" + w + " = " + r;
+        GboardVoiceSelectorSettings.setCustomDict(ctx, updated);
+        cachedDictRaw = null;
+        cachedDictMap = null;
+    }
+
     private static LinkedHashMap<Pattern, String> getOrCompileDict(String raw) {
         String key = raw == null ? "" : raw;
         LinkedHashMap<Pattern, String> cur = cachedDictMap;
