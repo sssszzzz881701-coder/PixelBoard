@@ -436,7 +436,7 @@ public final class ReikoVoicePillOverlay {
                     // Re-sync × popup after fixed-width layout settles on first recognized word
                     syncCancelPopupPosition(true);
                 }
-                // 29.10: Enable bounded 2-line wrapping + feed word-boundary dissolve typewriter
+                // 29.11: Enable bounded 2-line wrapping + feed word-boundary dissolve typewriter
                 if (currentMarqueeViewport instanceof AlphaFadeViewport) {
                     AlphaFadeViewport afv = (AlphaFadeViewport) currentMarqueeViewport;
                     afv.setAllowWrap(true);
@@ -502,20 +502,24 @@ public final class ReikoVoicePillOverlay {
 
     private static void appendNewWordsOnly(String candidate) {
         if (candidate == null || candidate.isEmpty()) return;
-        String[] candWords = candidate.split("\\s+");
-        if (candWords.length == 0) return;
-        String[] committedWords = twCommitted.trim().isEmpty()
-                ? new String[0]
-                : twCommitted.trim().split("\\s+");
-        if (candWords.length <= committedWords.length) return;
-        StringBuilder sb = new StringBuilder(twCommitted.trim());
-        for (int i = committedWords.length; i < candWords.length; i++) {
-            String w = candWords[i];
-            if (w.isEmpty()) continue;
-            if (sb.length() > 0) sb.append(' ');
-            sb.append(w);
+        String trimmed = candidate.trim();
+        if (trimmed.isEmpty()) return;
+        // 29.11: Update committed preview cleanly even when punctuation/word count adjusts
+        if (trimmed.equals(twCommitted.trim())) return;
+        int prevLen = twCommitted.length();
+        twCommitted = trimmed + " ";
+        // Clamp displayed cursor safely if punctuation cleanup shortened text slightly
+        if (twDisplayedLen > twCommitted.length()) {
+            twDisplayedLen = twCommitted.length();
         }
-        twCommitted = sb.toString() + " ";
+        if (twPageStart > twDisplayedLen) {
+            twPageStart = 0;
+        }
+        // On brand-new first text, keep cursor near start so typing feels crisp and immediate
+        if (prevLen == 0) {
+            twPageStart = 0;
+            twDisplayedLen = Math.min(twDisplayedLen, twCommitted.length());
+        }
     }
 
     private static void feedDissolveTypewriter(String raw) {
@@ -540,28 +544,9 @@ public final class ReikoVoicePillOverlay {
             }
         }
 
-        if (twDissolving) {
-            twDissolveSec += dtSec;
-            float p = Math.min(1f, twDissolveSec / TW_DISSOLVE_DURATION_SEC);
-            // Smooth decelerate dissolve + subtle upward drift (-6dp)
-            float eased = 1f - (1f - p) * (1f - p);
-            currentOrbLabel.setAlpha(Math.max(0f, 1f - eased));
-            currentOrbLabel.setTranslationY(-6f * d * eased);
-            if (p >= 1f) {
-                twDissolving = false;
-                twDissolveSec = 0f;
-                twPageStart = twDisplayedLen;
-                // Skip leading spaces on the fresh 2-line page
-                while (twPageStart < twCommitted.length() && twCommitted.charAt(twPageStart) == ' ') {
-                    twPageStart++;
-                    if (twDisplayedLen < twPageStart) twDisplayedLen = twPageStart;
-                }
-                currentOrbLabel.setText("");
-                currentOrbLabel.setTranslationY(0f);
-                currentOrbLabel.setAlpha(1f);
-            }
-            return;
-        }
+        // 29.11: Zero blackout wipes! Keep a continuous rolling 2-line window on word boundaries.
+        twDissolving = false;
+        twDissolveSec = 0f;
 
         int qLen = twCommitted.length() - twDisplayedLen;
         if (qLen <= 0) {
@@ -569,30 +554,31 @@ public final class ReikoVoicePillOverlay {
             return;
         }
 
-        // Adaptive character pacing: calm 34ms, normal 22ms, smooth catch-up 14ms
-        float intervalSec = qLen <= 6 ? 0.034f : (qLen <= 20 ? 0.022f : 0.014f);
+        // Adaptive character pacing: smooth, responsive catch-up with no stalls
+        float intervalSec = qLen <= 8 ? 0.024f : (qLen <= 24 ? 0.014f : 0.008f);
         twCharAccumSec += dtSec;
         boolean changed = false;
         int emitted = 0;
-        while (twCharAccumSec >= intervalSec && twDisplayedLen < twCommitted.length() && emitted < 2) {
-            char ch = twCommitted.charAt(twDisplayedLen);
-            int pageLen = twDisplayedLen - twPageStart;
-            boolean lineOverflow = currentOrbLabel.getLineCount() >= 2 && pageLen >= TW_PAGE_SOFT_LIMIT - 8;
-            if (ch == ' ' && (pageLen >= TW_PAGE_SOFT_LIMIT || lineOverflow)) {
-                twDisplayedLen++;
-                twDissolving = true;
-                twDissolveSec = 0f;
-                twCharAccumSec = 0f;
-                return;
-            }
+        while (twCharAccumSec >= intervalSec && twDisplayedLen < twCommitted.length() && emitted < 4) {
             twDisplayedLen++;
             twCharAccumSec -= intervalSec;
             changed = true;
             emitted++;
         }
 
-        if (changed && twDisplayedLen >= twPageStart) {
-            String pageText = twCommitted.substring(twPageStart, twDisplayedLen);
+        if (changed) {
+            int maxWindow = Math.max(44, TW_PAGE_SOFT_LIMIT);
+            if (twDisplayedLen - twPageStart > maxWindow) {
+                int targetStart = twDisplayedLen - maxWindow;
+                int nextSpace = twCommitted.indexOf(' ', targetStart);
+                if (nextSpace >= 0 && nextSpace + 1 < twDisplayedLen) {
+                    twPageStart = nextSpace + 1;
+                } else {
+                    twPageStart = targetStart;
+                }
+            }
+            if (twPageStart > twDisplayedLen) twPageStart = 0;
+            String pageText = twCommitted.substring(twPageStart, twDisplayedLen).trim();
             currentOrbLabel.setAlpha(1f);
             currentOrbLabel.setTranslationY(0f);
             currentOrbLabel.setText(formatLiquidInkText(pageText));
@@ -918,7 +904,7 @@ public final class ReikoVoicePillOverlay {
         pulse.setLayoutParams(pulseLp);
         content.addView(pulse);
 
-        // 29.10: Bounded 2-line viewport aligned vertically to oscillogram bounds
+        // 29.11: Bounded 2-line viewport aligned vertically to oscillogram bounds
         AlphaFadeViewport viewport = new AlphaFadeViewport(ctx, Math.round(28f * d));
         LinearLayout.LayoutParams vpLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, pulsePx);

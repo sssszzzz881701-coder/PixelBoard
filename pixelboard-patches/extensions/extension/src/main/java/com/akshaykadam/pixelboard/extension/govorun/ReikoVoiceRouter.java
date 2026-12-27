@@ -158,36 +158,42 @@ public final class ReikoVoiceRouter {
     /**
      * 29.3: LocalAgreement-2 stabilizer — locks common word prefix between two consecutive partial hypotheses.
      */
+    private static String normalizeAgreementWord(String w) {
+        if (w == null || w.isEmpty()) return "";
+        return w.toLowerCase().replaceAll("^[^\\p{L}\\p{N}]+|[^\\p{L}\\p{N}]+$", "");
+    }
+
     private static String stabilizePartialWords(String prevHypothesis, String currentHypothesis, String lockedPrefix) {
         if (currentHypothesis == null || currentHypothesis.trim().isEmpty()) {
             return lockedPrefix == null ? "" : lockedPrefix;
         }
         String curClean = currentHypothesis.trim().replaceAll("\\s+", " ");
+        // 29.11: Show first hypothesis immediately so the cloud never stays blank for ~1s on start
         if (prevHypothesis == null || prevHypothesis.trim().isEmpty()) {
-            return lockedPrefix == null ? "" : lockedPrefix;
+            return curClean;
         }
         String prevClean = prevHypothesis.trim().replaceAll("\\s+", " ");
         String[] prevW = prevClean.split("\\s+");
         String[] curW = curClean.split("\\s+");
         int common = 0;
         int lim = Math.min(prevW.length, curW.length);
-        while (common < lim && prevW[common].equalsIgnoreCase(curW[common])) {
-            common++;
+        while (common < lim) {
+            String pn = normalizeAgreementWord(prevW[common]);
+            String cn = normalizeAgreementWord(curW[common]);
+            if (!cn.isEmpty() && pn.equals(cn)) {
+                common++;
+            } else {
+                break;
+            }
         }
-        if (common <= 0) {
-            return lockedPrefix == null ? "" : lockedPrefix;
-        }
-        // Build agreed prefix from the words that matched across 2 consecutive partials (LocalAgreement-2)
+        // 29.11: Never deadlock on comma/period jitter; always keep agreed prefix + 1 live tail word
+        int showCount = Math.min(curW.length, Math.max(common, 1) + (common < curW.length ? 1 : 0));
         StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < common; i++) {
+        for (int i = 0; i < showCount; i++) {
             if (i > 0) sb.append(' ');
             sb.append(curW[i]);
         }
-        String agreed = sb.toString();
-        if (lockedPrefix != null && !lockedPrefix.isEmpty() && agreed.length() < lockedPrefix.length()) {
-            return lockedPrefix;
-        }
-        return agreed;
+        return sb.toString();
     }
     private static final AtomicBoolean LISTENING = new AtomicBoolean(false);
     private static final AtomicBoolean CANCELLED = new AtomicBoolean(false);
