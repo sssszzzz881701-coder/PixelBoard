@@ -22,6 +22,7 @@ import com.akshaykadam.pixelboard.extension.govorun.GboardGovorunSettings;
 import com.akshaykadam.pixelboard.extension.govorun.GboardTrackpadRuntime;
 import com.akshaykadam.pixelboard.extension.govorun.ReikoGigaAmManager;
 import com.akshaykadam.pixelboard.extension.govorun.ReikoVoiceRouter;
+import com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine;
 import com.akshaykadam.pixelboard.extension.keyboard.GboardExpressiveLookRuntime;
 import android.content.Intent;
 import android.content.SharedPreferences;
