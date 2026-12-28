@@ -108,13 +108,7 @@ jobs:
           else
             echo "::warning::llama-android AAR could not be downloaded; local LLM will use loopback endpoint or 0ms fallback."
           fi
-          # 29.18: Pull transitive Java API JARs (net.ladenthin:llama:6.0.0 + slf4j-api) so LlamaModel resolves in-process
-          if curl --retry 3 -fsSL -o "pixelboard-patches/extensions/extension/libs/llama-java-api.jar" "https://repo1.maven.org/maven2/net/ladenthin/llama/6.0.0/llama-6.0.0.jar"; then
-            echo "Downloaded llama-6.0.0.jar ($(du -h pixelboard-patches/extensions/extension/libs/llama-java-api.jar | cut -f1))"
-          else
-            rm -f "pixelboard-patches/extensions/extension/libs/llama-java-api.jar"
-            echo "::warning::net.ladenthin:llama:6.0.0 JAR could not be downloaded."
-          fi
+          # 29.18-fix1: llama-android-classes.jar already bundles net.ladenthin.llama.*; pull only slf4j-api
           if curl --retry 3 -fsSL -o "pixelboard-patches/extensions/extension/libs/slf4j-api.jar" "https://repo1.maven.org/maven2/org/slf4j/slf4j-api/2.0.16/slf4j-api-2.0.16.jar"; then
             echo "Downloaded slf4j-api-2.0.16.jar ($(du -h pixelboard-patches/extensions/extension/libs/slf4j-api.jar | cut -f1))"
           else

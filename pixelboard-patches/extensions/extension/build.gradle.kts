@@ -110,9 +110,6 @@ dependencies {
     if (file("libs/llama-android-classes.jar").exists()) {
         implementation(files("libs/llama-android-classes.jar"))
     }
-    if (file("libs/llama-java-api.jar").exists()) {
-        implementation(files("libs/llama-java-api.jar"))
-    }
     if (file("libs/slf4j-api.jar").exists()) {
         implementation(files("libs/slf4j-api.jar"))
     }
