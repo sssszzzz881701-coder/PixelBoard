@@ -26,14 +26,12 @@ public final class ReikoTextCorrector {
     public static final String DEFAULT_CUSTOM_DICT =
             "чё = что\n"
             + "Эпикей = APK\n"
-            + "я ПК = APK\n"
-            + "АПК = APK\n"
-            + "локи = логи\n"
             + "стар фордж = StarForge\n"
             + "старфордж = StarForge\n"
             + "рейко = Рэйко\n"
             + "фичер реквест = фичер-реквест\n"
-            + "гига ам = GigaAM";
+            + "гига ам = GigaAM\n"
+            + "говорум = Говорун";
 
     private static final Locale RU = new Locale("ru", "RU");
 
@@ -78,7 +76,7 @@ public final class ReikoTextCorrector {
     private static final Pattern LEADING_PUNCT = Pattern.compile("^[,.;:\\s]+");
     private static final Pattern SENTENCE_START = Pattern.compile("([.!?]\\s+)([\\p{L}])");
     private static final Pattern CLAUSE_CONJ = Pattern.compile(
-            "(?iu)([^,.;:!?\\n])\\s+(но|однако|потому\\s+что|чтобы|который|которая|которое|которые)\\b");
+            "(?iu)([^,.;:!?\\n])\\s+(но|однако|потому\\s+что|чтобы|который|которая|которое|которые)(?![\\p{L}\\p{N}])");
     private static final Pattern PHANTOM_ONLY = Pattern.compile(
             "(?iu)^[\\s.,!?;:\"'\\-—]*(oh+|ooh+|okay|ok|mm[\\s-]*hmm+|mmm+|uh+|um+|yeah|yup|yep|hm+|hmm+|ага|угу|эм+|ээ+|хм+)[\\s.,!?;:\"'\\-—]*$");
 

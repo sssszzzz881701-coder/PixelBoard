@@ -49,6 +49,10 @@ private fun applyManifestPackageOverride() = with(context) {
                     manifestDocument = manifestDocument,
                     settingsDocuments = listOf(settingsDocument, legacySettingsDocument),
                 )
+                applyGboardApplicationDisplayName(
+                    manifestDocument = manifestDocument,
+                    displayName = "Рэйко 29.22 Чистая",
+                )
             }
         }
     }

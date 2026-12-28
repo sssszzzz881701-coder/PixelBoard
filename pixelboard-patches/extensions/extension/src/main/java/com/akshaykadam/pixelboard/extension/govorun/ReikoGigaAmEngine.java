@@ -229,11 +229,15 @@ public final class ReikoGigaAmEngine {
                 }
             }
 
+            boolean actuallyUsedMbs = GboardVoiceSelectorSettings.DECODE_MODIFIED_BEAM.equals(actualMethod)
+                    && hwFile != null && hwFile.exists() && hwFile.length() > 0;
             Object oldRec = cachedRecognizer;
             cachedRecognizer = rec;
             cachedConfigKey = desiredKey;
             cachedThreads = desiredThreads;
-            cachedActiveDecodeMethod = actualMethod;
+            cachedActiveDecodeMethod = actuallyUsedMbs
+                    ? GboardVoiceSelectorSettings.DECODE_MODIFIED_BEAM
+                    : GboardVoiceSelectorSettings.DECODE_GREEDY;
             if (oldRec != null && oldRec != rec) {
                 // Release previous native recognizer safely outside decode lock or after swapping
                 DECODE_LOCK.lock();
@@ -406,8 +410,11 @@ public final class ReikoGigaAmEngine {
         }
         try {
             long lockWaitMs = SystemClock.uptimeMillis() - tLockWait0;
-            // Re-read cachedRecognizer inside DECODE_LOCK so config-change releaseQuietly(oldRec) can never cause UAF
-            Object rec = cachedRecognizer != null ? cachedRecognizer : preRec;
+            // 29.22: Re-initialize safely if GIGAAM_IDLE_UNLOAD released cachedRecognizer before DECODE_LOCK was acquired
+            Object rec = cachedRecognizer;
+            if (rec == null) {
+                rec = getOrInitRecognizer(ctx);
+            }
             Class<?> recCls = rec.getClass();
             int snapThreads = cachedThreads;
             String snapMethod = cachedActiveDecodeMethod;

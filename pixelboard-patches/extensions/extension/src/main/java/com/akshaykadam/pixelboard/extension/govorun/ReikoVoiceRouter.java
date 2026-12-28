@@ -789,8 +789,8 @@ public final class ReikoVoiceRouter {
         if ("ohh".equals(norm) || "oh".equals(norm) || "uh".equals(norm) || "um".equals(norm)
                 || "hmm".equals(norm) || "mmhmm".equals(norm) || "mhm".equals(norm)
                 || "okay".equals(norm) || "ok".equals(norm) || "yes".equals(norm)
-                || "угу".equals(norm) || "ага".equals(norm) || "да".equals(norm)
-                || "спасибо".equals(norm) || "аа".equals(norm) || "ээ".equals(norm) || "мм".equals(norm)) {
+                || "угу".equals(norm) || "ага".equals(norm)
+                || "аа".equals(norm) || "ээ".equals(norm) || "мм".equals(norm)) {
             return "";
         }
         return t;
@@ -1083,11 +1083,11 @@ public final class ReikoVoiceRouter {
                                             ReikoFluidCloudController.updateLiveStats(
                                                     appCtx, countWords(snapshot), resolveFluidModelLabel(appCtx, isHoldSmart, usingSilero));
                                         }
-                                        stitcher.onFinalChunkCommitted();
                                     } else {
                                         rejectedBySv.set(true);
                                         toast(appCtx, "Чужой голос отклонён (" + String.format(java.util.Locale.US, "%.2f", svRes.score) + ")");
                                     }
+                                    stitcher.onFinalChunkCommitted();
                                     long decMs = SystemClock.uptimeMillis() - tDec0;
                                     try {
                                         ReikoVoiceLogger.logEvent(appCtx, "GIGAAM", "ASYNC_CHUNK_DEC",
@@ -1196,7 +1196,11 @@ public final class ReikoVoiceRouter {
                                 rawSumSq += (double) sRaw * (double) sRaw;
                             }
                             int rawRms = rawN > 0 ? (int) Math.sqrt(rawSumSq / rawN) : 0;
-                            float effectiveGain = (micGainLinear > 1.05f && rawRms >= 45) ? micGainLinear : 1.0f;
+                            float effectiveGain = 1.0f;
+                            if (micGainLinear > 1.05f && rawRms > 45) {
+                                float gainAlpha = Math.min(1.0f, (rawRms - 45) / 135.0f);
+                                effectiveGain = 1.0f + (micGainLinear - 1.0f) * gainAlpha;
+                            }
 
                             double chunkSumSq = 0.0;
                             int chunkSamples = 0;
@@ -1325,13 +1329,13 @@ public final class ReikoVoiceRouter {
                                     && activePcm.size() >= 12800
                                     && speechActiveForPartial
                                     && !silenceGateBlocked
-                                    && nowMs - lastPartialMs >= 480L
+                                    && nowMs - lastPartialMs >= 620L
                                     && partialBusy.compareAndSet(false, true)) {
                                 lastPartialMs = nowMs;
                                 recentPeakRms = 0;
                                 byte[] rawTail = activePcm.toByteArray();
                                 final boolean longRun = (nowMs - startMs) >= 35000L;
-                                final int maxPartialBytes = (!speechActiveForPartial || longRun) ? 96000 : 128000;
+                                final int maxPartialBytes = longRun ? 96000 : 128000;
                                 final byte[] tailSnap = rawTail.length > maxPartialBytes
                                         ? java.util.Arrays.copyOfRange(rawTail, rawTail.length - maxPartialBytes, rawTail.length)
                                         : rawTail;
@@ -1450,9 +1454,19 @@ public final class ReikoVoiceRouter {
                                     decodeQueue.offer(new AudioSegment(segSamples, null, false, "silero_flush"));
                                 }
                             } else if (tailRaw.length >= 6400) {
-                                // 29.20: Rescue trailing PCM (>=0.2s) when Silero VAD flush drops the final words on stop.
-                                pendingFinalDecodes.incrementAndGet();
-                                decodeQueue.offer(new AudioSegment(null, tailRaw, false, "vad_tail_rescue"));
+                                // 29.21: Fast RMS check skips pure-silence tails in 0ms instead of a 2s idle decode.
+                                long tSumSq = 0L;
+                                int tSamples = tailRaw.length / 2;
+                                for (int bi = 0; bi + 1 < tailRaw.length; bi += 2) {
+                                    short sv = (short) ((tailRaw[bi] & 0xFF) | (tailRaw[bi + 1] << 8));
+                                    tSumSq += (long) sv * (long) sv;
+                                }
+                                int tRms = tSamples > 0 ? (int) Math.sqrt((double) tSumSq / tSamples) : 0;
+                                int tailRmsGate = Math.max(260, (int) (140f * micGainLinear));
+                                if (tRms >= tailRmsGate) {
+                                    pendingFinalDecodes.incrementAndGet();
+                                    decodeQueue.offer(new AudioSegment(null, tailRaw, false, "vad_tail_rescue"));
+                                }
                             }
                         } else if (tailRaw.length >= 3200) {
                             pendingFinalDecodes.incrementAndGet(); decodeQueue.offer(new AudioSegment(null, tailRaw, false, "rms_tail"));
@@ -1495,6 +1509,9 @@ public final class ReikoVoiceRouter {
                             ReikoAudioDebugStore.saveSample(appCtx, dbgRaw, dbgRaw.length, durMs, rms, finalText, CANCELLED.get());
                         }
                         if (CANCELLED.get() || sessionCancelled.get() || !sessionId.equals(activeSessionId)) {
+                            if (!CANCELLED.get() && !sessionCancelled.get() && !finalText.isEmpty()) {
+                                ReikoVoiceDraftStore.addDraft(appCtx, finalText);
+                            }
                             ReikoVoiceLogger.log(appCtx, "GIGAAM", "cancelled_skip_commit");
                         } else if (!finalText.isEmpty()) {
                             ReikoVoiceLogger.incFinalResult();
@@ -1663,7 +1680,21 @@ public final class ReikoVoiceRouter {
                     String finalOut = trimmed;
                     String markMode = GboardVoiceSelectorSettings.getVoiceTextMarkMode(appCtx);
                     if (GboardVoiceSelectorSettings.VOICE_MARK_SHORT.equals(markMode)) {
-                        finalOut = "🎙 " + trimmed;
+                        // 29.22: Prepend 🎙 strictly once at the start of a genuinely empty field (fail-closed on null IPC).
+                        boolean needMicMark = false;
+                        try {
+                            CharSequence prevCtx = ic.getTextBeforeCursor(200, 0);
+                            CharSequence nextCtx = ic.getTextAfterCursor(32, 0);
+                            if (prevCtx != null && prevCtx.toString().trim().isEmpty()) {
+                                boolean afterEmpty = (nextCtx == null || nextCtx.toString().trim().isEmpty());
+                                if (afterEmpty) {
+                                    needMicMark = true;
+                                }
+                            }
+                        } catch (Throwable ignored) {}
+                        if (needMicMark) {
+                            finalOut = "🎙 " + trimmed;
+                        }
                     } else if (GboardVoiceSelectorSettings.VOICE_MARK_DETAILED.equals(markMode)) {
                         finalOut = trimmed + "\n[🎙 Рэйко • GigaAM]";
                     }
@@ -2065,6 +2096,7 @@ public final class ReikoVoiceRouter {
         activeSessionId = null;
         activeConnection = null;
         activeOneShotMode = false;
+        activeInAppGigaAm = false;
         if (immediateCancel && svc != null && sid != null && ctx != null) {
             try { svc.cancel(ctx.getPackageName(), sid); } catch (RemoteException ignored) {}
         }
@@ -2257,6 +2289,7 @@ public final class ReikoVoiceRouter {
     }
 
     private static void toast(final Context ctx, final String msg) {
+        if (ctx == null || msg == null) return;
         MAIN.post(new Runnable() {
             @Override public void run() {
                 Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show();

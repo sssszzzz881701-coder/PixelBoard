@@ -86,7 +86,8 @@ public final class GboardVoiceSelectorSettings {
     public static final String PREF_VAD_THRESHOLD = "pref_reiko_vad_threshold";
     public static final float VAD_THRESHOLD_DEFAULT = 0.18f;
     public static final String PREF_VAD_MIN_SILENCE_S = "pref_reiko_vad_min_silence_s";
-    public static final float VAD_MIN_SILENCE_DEFAULT = 0.70f;
+    public static final float VAD_MIN_SILENCE_DEFAULT = 0.85f;
+    private static final String PREF_VAD_V21_CTX_MIGRATED = "pref_reiko_vad_v22_ctx_migrated";
     public static final String PREF_LOCAL_LLM_ENABLED = "pref_reiko_local_llm_enabled";
     public static final String PREF_LOCAL_LLM_MODEL = "pref_reiko_local_llm_model";
     public static final String PREF_LOCAL_LLM_ENDPOINT = "pref_reiko_local_llm_endpoint";
@@ -827,8 +828,17 @@ public final class GboardVoiceSelectorSettings {
     public static float getVadMinSilenceSec(Context context) {
         if (context == null) return VAD_MIN_SILENCE_DEFAULT;
         SharedPreferences p = prefs(context);
+        if (p != null && !p.getBoolean(PREF_VAD_V21_CTX_MIGRATED, false)) {
+            // 29.22: Auto-upgrade legacy aggressive pause cutoffs (< 0.75s) to 0.85s for fuller GigaAM-v4 context.
+            float cur = p.getFloat(PREF_VAD_MIN_SILENCE_S, VAD_MIN_SILENCE_DEFAULT);
+            if (cur < 0.75f) {
+                p.edit().putFloat(PREF_VAD_MIN_SILENCE_S, VAD_MIN_SILENCE_DEFAULT)
+                        .putBoolean(PREF_VAD_V21_CTX_MIGRATED, true).commit();
+                return VAD_MIN_SILENCE_DEFAULT;
+            }
+            p.edit().putBoolean(PREF_VAD_V21_CTX_MIGRATED, true).commit();
+        }
         float v = p == null ? VAD_MIN_SILENCE_DEFAULT : p.getFloat(PREF_VAD_MIN_SILENCE_S, VAD_MIN_SILENCE_DEFAULT);
-        // 29.15: Preserve user-calibrated values; new default is 0.70 s.
         return Math.max(0.35f, Math.min(2.00f, v));
     }
 
@@ -836,7 +846,7 @@ public final class GboardVoiceSelectorSettings {
         if (context == null) return;
         float safe = Math.max(0.35f, Math.min(2.00f, sec));
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putFloat(PREF_VAD_MIN_SILENCE_S, safe).commit();
+        if (p != null) p.edit().putFloat(PREF_VAD_MIN_SILENCE_S, safe).putBoolean(PREF_VAD_V21_CTX_MIGRATED, true).commit();
     }
 
     public static boolean isLocalLlmEnabled(Context context) {
@@ -942,9 +952,9 @@ public final class GboardVoiceSelectorSettings {
     }
 
     public static int getModelIdleUnloadMin(Context context) {
-        if (context == null) return 5;
+        if (context == null) return 25;
         SharedPreferences p = prefs(context);
-        int v = p == null ? 5 : p.getInt(PREF_MODEL_IDLE_UNLOAD_MIN, 5);
+        int v = p == null ? 25 : p.getInt(PREF_MODEL_IDLE_UNLOAD_MIN, 25);
         if (v < 0) return 0;
         if (v > 60) return 60;
         return v;
