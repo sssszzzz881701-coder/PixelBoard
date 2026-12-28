@@ -145,7 +145,7 @@ public final class ReikoTextCorrector {
         if (ctx == null || !GboardVoiceSelectorSettings.isNoPeriodsPunctMode(ctx)) {
             return input;
         }
-        String s = input.replaceAll("(?<!\d)\.(?!\d)", "");
+        String s = input.replaceAll("(?<!\\d)\\.(?!\\d)", "");
         s = s.replace("…", "");
         s = MULTI_SPACE.matcher(s).replaceAll(" ").trim();
         return s;

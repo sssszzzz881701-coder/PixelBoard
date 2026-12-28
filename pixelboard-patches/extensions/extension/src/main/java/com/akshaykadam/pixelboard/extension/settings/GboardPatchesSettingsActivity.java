@@ -3608,14 +3608,7 @@ public final class GboardPatchesSettingsActivity extends Activity
 
             String curDict = GboardVoiceSelectorSettings.getCustomDict(context);
             if (curDict == null || curDict.trim().isEmpty()) {
-                curDict = "# Термины
-Рэйко
-СтарФордж
-
-# Имена
-
-# Сорняки / Замены
-"
+                curDict = "# Термины\nРэйко\nСтарФордж\n\n# Имена\n\n# Сорняки / Замены\n"
                         + com.akshaykadam.pixelboard.extension.govorun.ReikoTextCorrector.DEFAULT_CUSTOM_DICT;
             }
             final android.widget.EditText rulesEt = new android.widget.EditText(context);
@@ -3630,8 +3623,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                 String entry = quickEt.getText() == null ? "" : quickEt.getText().toString().trim();
                 if (!entry.isEmpty()) {
                     String cur = rulesEt.getText() == null ? "" : rulesEt.getText().toString();
-                    rulesEt.setText((cur.trim().isEmpty() ? "" : cur.trim() + "
-") + entry);
+                    rulesEt.setText((cur.trim().isEmpty() ? "" : cur.trim() + "\n") + entry);
                     quickEt.setText("");
                 }
             });
