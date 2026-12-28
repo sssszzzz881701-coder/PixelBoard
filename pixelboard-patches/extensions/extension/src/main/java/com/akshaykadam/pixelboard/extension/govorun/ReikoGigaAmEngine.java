@@ -38,7 +38,7 @@ public final class ReikoGigaAmEngine {
     private static volatile String cachedConfigKey;
     private static volatile int cachedThreads = 4;
     private static volatile String cachedActiveDecodeMethod = "greedy_search";
-    // 29.14: Removed permanent second OfflineRecognizer cache to avoid doubling native_heap (~740MB -> ~1.48GB).
+    // 29.15: Removed permanent second OfflineRecognizer cache to avoid doubling native_heap (~740MB -> ~1.48GB).
 
     private ReikoGigaAmEngine() {}
 

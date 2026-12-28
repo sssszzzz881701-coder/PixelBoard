@@ -2566,7 +2566,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                 updateToolbarInsets(resolveTopInset(insets));
                 int bottomInset = resolveBottomInset(insets);
                 if (contentScrollView != null) {
-                    // 29.14: footerVersionView below contentScrollView already absorbs bottomInset
+                    // 29.15: footerVersionView below contentScrollView already absorbs bottomInset
                     int bottomPadding = keyboardPreviewController == null
                             ? 0
                             : keyboardPreviewController.contentBottomPadding(0);
@@ -3948,13 +3948,36 @@ public final class GboardPatchesSettingsActivity extends Activity
         String curStyleName = GboardVoiceSelectorSettings.describeCloudStyle(curStyle);
         boolean isTwoLine = GboardVoiceSelectorSettings.isCloudTwoLineMode(context);
         cloudGroupRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Строка облачка: " + (isTwoLine ? "2 строки" : "1 строка (бегущая)"),
+                "Строка облачка: " + (isTwoLine ? "2 строки (конвейер)" : "1 строка (бегущая)"),
                 isTwoLine
-                        ? "Двухстрочное облачко с плавной подрезкой по словам (без жёстких сбросов)"
-                        : "Плавный 1-строчный GPU-телепромптер из 27/28 (рекомендуется)",
+                        ? "Плавный 2-строчный конвейер с пословным появлением и плотным фоном (рекомендуется)"
+                        : "Классический 1-строчный GPU-телепромптер из 27/28",
                 true,
                 () -> {
                     GboardVoiceSelectorSettings.setCloudTwoLineMode(context, !isTwoLine);
+                    renderCurrentScreenSafely();
+                }));
+        String curFluidPill = GboardVoiceSelectorSettings.getFluidPillMode(context);
+        boolean isWordsPill = GboardVoiceSelectorSettings.FLUID_PILL_WORDS_MODEL.equals(curFluidPill);
+        cloudGroupRows.add(new GboardPatchesSettingsContract.ActionRow(
+                "Fluid Cloud (капсула): " + GboardVoiceSelectorSettings.describeFluidPillMode(curFluidPill),
+                isWordsPill
+                        ? "В свёрнутой капсуле показываются слова и модель (в развёрнутой карточке — таймер, слова и модель)"
+                        : "В свёрнутой капсуле идёт таймер записи (в развёрнутой карточке — таймер, слова и модель)",
+                true,
+                () -> {
+                    GboardVoiceSelectorSettings.setFluidPillMode(context,
+                            isWordsPill ? GboardVoiceSelectorSettings.FLUID_PILL_TIMER : GboardVoiceSelectorSettings.FLUID_PILL_WORDS_MODEL);
+                    renderCurrentScreenSafely();
+                }));
+        boolean holdVibOn = GboardVoiceSelectorSettings.isHoldSmartVibrateWarnEnabled(context);
+        cloudGroupRows.add(new GboardPatchesSettingsContract.ToggleRow(
+                "Вибро-предупреждение (удержание И✨)",
+                "3 лёгкие вибрации за 3-2-1 сек до лимита 60 сек с микро-мьютом микрофона 35 мс (красный таймер и мерцание работают всегда).",
+                true,
+                holdVibOn,
+                value -> {
+                    GboardVoiceSelectorSettings.setHoldSmartVibrateWarnEnabled(context, value);
                     renderCurrentScreenSafely();
                 }));
         cloudGroupRows.add(new GboardPatchesSettingsContract.ActionRow(
@@ -4419,10 +4442,10 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> aboutRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Версия сборки: (261223-0925-29.14) Рэйко",
+                "Версия сборки: (261223-0925-29.15) Рэйко",
                 "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
                 true,
-                () -> Toast.makeText(context, "Рэйко 261223-0925-29.14 • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+                () -> Toast.makeText(context, "Рэйко 261223-0925-29.15 • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
 
         // 0925-20: Clean thematic grouping + live 3-variant menu switcher (Табы / Хаб 2×2 / Аккордеон)
         String curLayout = GboardVoiceSelectorSettings.getSettingsLayout(context);

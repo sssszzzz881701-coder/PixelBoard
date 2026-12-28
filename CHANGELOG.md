@@ -1,3 +1,20 @@
+## 1.4.2-voice-step4-eva14-0925-29.15 (2026-12-28)
+- **Fix double repeats & partial rollbacks (`ReikoVoiceRouter.SlidingWindowTextStitcher`):**
+  - Added missing `liveTail.clear()` in `hold_interior` (eliminates exact tail doubling).
+  - Replaced blind `fallback_append` with fuzzy bag-of-words tail replacement (`fuzzy_tail_replace`) + digit normalization (`2↔два`, `ё↔е`) + `segmentEpoch` guard against stale pre-cut partials.
+- **Faster Stop finalization (`ReikoVoiceRouter`):**
+  - Added `STOP_REQUESTED` atomic flag so queued/in-flight `PARTIAL_DEC` aborts immediately on Stop instead of blocking final chunk decode on `DECODE_LOCK`.
+- **2-Line Smooth Conveyor Cloud & Denser Backdrop (`ReikoVoicePillOverlay`):**
+  - Set 2-line smooth conveyor as default (`isCloudTwoLineMode` default `true`, toggleable back to 1-line classic).
+  - Added adaptive word pacing queue (`260→185→115→65 ms/word`), smooth per-word 180 ms fade-in, 2-line anchor retention, and smooth 240 ms top-line scroll/fade eviction (min 830 ms hold).
+  - Added soft near-black OLED core (`#0B0B10`) directly behind letters for crisp readability on white backgrounds.
+- **Informative Fluid Cloud (`ReikoFluidCloudController`):**
+  - Expanded card displays elapsed time, live word count, and active model (`GigaAM-v4 · VAD` / `И✨`).
+  - Settings option for collapsed pill: Timer vs Words & Model (`setShortCriticalText`).
+- **Hold-to-Talk Smart Dictation (`И✨`):**
+  - Holding the mic button (450 ms) while idle starts hold-to-talk smart dictation (waveform-only cloud, Fluid Cloud `И✨` icon + 60s countdown).
+  - Releasing finger immediately stops & runs AI improvement (`И✨`); auto-stops at 60s with 5s red Fluid Cloud + cloud flicker + 3 light warning vibrations (3s/2s/1s) with 35 ms PCM micro-mute (+ settings toggle).
+
 ## 261223-0925-29.14 (2026-12-28)
 - Fix compile errors from 29.13: `CloudGlowBgView` visibility changed to `public static final class`, `cachedShaderW/H` changed from `int` to `float`.
 - Added auto-copy of missed/hidden dictation text to system `ClipboardManager` (1-tap toolbar chip) in `ReikoVoiceRouter.commitFinalTextToIc` (`!committed`, `ic == null`, `backupOnHide`).

@@ -58,6 +58,10 @@ public final class GboardVoiceSelectorSettings {
     public static final String CLOUD_LINE_ONE = "1line";
     public static final String CLOUD_LINE_TWO = "2line";
     public static final String PREF_AUTO_COPY_MISSED_TO_CLIPBOARD = "pref_reiko_auto_copy_missed_to_clipboard";
+    private static final String PREF_FLUID_PILL_MODE = "reiko_fluid_pill_mode";
+    public static final String FLUID_PILL_TIMER = "timer";
+    public static final String FLUID_PILL_WORDS_MODEL = "words_model";
+    private static final String PREF_HOLD_SMART_VIBRATE_WARN = "reiko_hold_smart_vibrate_warn";
     public static final String PREF_CLOUD_STYLE = "pref_reiko_cloud_style";
     public static final String CLOUD_STYLE_GLASS_PILL = "glass_pill";
     public static final String CLOUD_STYLE_FROSTED_BAR = "frosted_bar";
@@ -561,9 +565,9 @@ public final class GboardVoiceSelectorSettings {
     }
 
     public static boolean isCloudTwoLineMode(Context context) {
-        if (context == null) return false;
+        if (context == null) return true;
         SharedPreferences p = prefs(context);
-        String v = p == null ? CLOUD_LINE_ONE : p.getString(PREF_CLOUD_LINE_MODE, CLOUD_LINE_ONE);
+        String v = p == null ? CLOUD_LINE_TWO : p.getString(PREF_CLOUD_LINE_MODE, CLOUD_LINE_TWO);
         return CLOUD_LINE_TWO.equals(v);
     }
 
@@ -583,6 +587,36 @@ public final class GboardVoiceSelectorSettings {
         if (context == null) return;
         SharedPreferences p = prefs(context);
         if (p != null) p.edit().putBoolean(PREF_AUTO_COPY_MISSED_TO_CLIPBOARD, enabled).commit();
+    }
+
+    public static String getFluidPillMode(Context context) {
+        if (context == null) return FLUID_PILL_TIMER;
+        SharedPreferences p = prefs(context);
+        String v = p == null ? FLUID_PILL_TIMER : p.getString(PREF_FLUID_PILL_MODE, FLUID_PILL_TIMER);
+        return FLUID_PILL_WORDS_MODEL.equals(v) ? FLUID_PILL_WORDS_MODEL : FLUID_PILL_TIMER;
+    }
+
+    public static void setFluidPillMode(Context context, String mode) {
+        if (context == null) return;
+        String safe = FLUID_PILL_WORDS_MODEL.equals(mode) ? FLUID_PILL_WORDS_MODEL : FLUID_PILL_TIMER;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putString(PREF_FLUID_PILL_MODE, safe).commit();
+    }
+
+    public static String describeFluidPillMode(String mode) {
+        return FLUID_PILL_WORDS_MODEL.equals(mode) ? "Слова и модель" : "Таймер записи";
+    }
+
+    public static boolean isHoldSmartVibrateWarnEnabled(Context context) {
+        if (context == null) return true;
+        SharedPreferences p = prefs(context);
+        return p == null || p.getBoolean(PREF_HOLD_SMART_VIBRATE_WARN, true);
+    }
+
+    public static void setHoldSmartVibrateWarnEnabled(Context context, boolean enabled) {
+        if (context == null) return;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putBoolean(PREF_HOLD_SMART_VIBRATE_WARN, enabled).commit();
     }
 
     public static void setCloudAnimMode(Context context, String mode) {
@@ -794,7 +828,7 @@ public final class GboardVoiceSelectorSettings {
         if (context == null) return VAD_MIN_SILENCE_DEFAULT;
         SharedPreferences p = prefs(context);
         float v = p == null ? VAD_MIN_SILENCE_DEFAULT : p.getFloat(PREF_VAD_MIN_SILENCE_S, VAD_MIN_SILENCE_DEFAULT);
-        // 29.14: Preserve user-calibrated values; new default is 0.70 s.
+        // 29.15: Preserve user-calibrated values; new default is 0.70 s.
         return Math.max(0.35f, Math.min(2.00f, v));
     }
 

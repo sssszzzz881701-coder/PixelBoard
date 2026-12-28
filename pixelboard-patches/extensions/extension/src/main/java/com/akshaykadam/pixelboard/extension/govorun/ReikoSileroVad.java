@@ -66,7 +66,7 @@ public final class ReikoSileroVad {
             setProp(sileroCls, sileroCfg, "setMinSilenceDuration", float.class, minSilence);
             setProp(sileroCls, sileroCfg, "setMinSpeechDuration", float.class, 0.22f);
             setProp(sileroCls, sileroCfg, "setWindowSize", int.class, WINDOW_SIZE);
-            setProp(sileroCls, sileroCfg, "setMaxSpeechDuration", float.class, 8.0f); // 29.14: Halve final-chunk pause (~0.95s vs ~2.5s)
+            setProp(sileroCls, sileroCfg, "setMaxSpeechDuration", float.class, 8.0f); // 29.15: Halve final-chunk pause (~0.95s vs ~2.5s)
 
             Class<?> vadCfgCls = Class.forName("com.k2fsa.sherpa.onnx.VadModelConfig");
             Object vadCfg = vadCfgCls.getDeclaredConstructor().newInstance();

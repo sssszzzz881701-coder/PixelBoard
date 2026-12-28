@@ -166,7 +166,7 @@ public final class ReikoVoiceRouter {
     }
 
     /**
-     * 29.14: Sliding-window text stitcher for offline GigaAM-v4 simulated streaming.
+     * 29.15: Sliding-window text stitcher for offline GigaAM-v4 simulated streaming.
      * Aligns each new 3.0-4.0s window against the FULL visible text (rolling prefix + live tail)
      * using suffix-prefix overlap (with maxSkip=2 for clipped left syllables and explicit punct ranks),
      * plus frozenBridgeTail to mask silero_vad final-decode pauses with zero text rollback or freeze.
@@ -176,6 +176,7 @@ public final class ReikoVoiceRouter {
         private java.util.List<String> liveTail = new java.util.ArrayList<String>();
         private String frozenBridgeTail = "";
         private volatile String lastStitchMode = "first";
+        private int segmentEpoch = 0;
         private final int maxAnchorScan = 28;
 
         synchronized void reset() {
@@ -183,6 +184,7 @@ public final class ReikoVoiceRouter {
             liveTail.clear();
             frozenBridgeTail = "";
             lastStitchMode = "first";
+            segmentEpoch = 0;
         }
 
         synchronized String getLastStitchMode() {
@@ -193,14 +195,20 @@ public final class ReikoVoiceRouter {
             return !frozenBridgeTail.isEmpty();
         }
 
-        synchronized void onSegmentCut() {
+        synchronized int getSegmentEpoch() {
+            return segmentEpoch;
+        }
+
+        synchronized int onSegmentCut() {
             String segText = renderWords(rollingPrefix, liveTail);
             if (!segText.isEmpty()) {
                 frozenBridgeTail = frozenBridgeTail.isEmpty() ? segText : (frozenBridgeTail + " " + segText);
             }
             rollingPrefix.clear();
             liveTail.clear();
+            segmentEpoch++;
             lastStitchMode = "bridge_hold";
+            return segmentEpoch;
         }
 
         synchronized void onFinalChunkCommitted() {
@@ -208,10 +216,14 @@ public final class ReikoVoiceRouter {
             lastStitchMode = "bridge_clear";
         }
 
-        synchronized String updatePartial(String rawWindowText) {
+        synchronized String updatePartial(String rawWindowText, int expectedEpoch) {
+            if (expectedEpoch != segmentEpoch) {
+                lastStitchMode = "stale_epoch";
+                return renderFull(renderWords(rollingPrefix, liveTail));
+            }
             java.util.List<String> curr = tokenize(rawWindowText);
             if (curr.isEmpty()) {
-                return renderFull("");
+                return renderFull(renderWords(rollingPrefix, liveTail));
             }
             if (rollingPrefix.isEmpty() && liveTail.isEmpty()) {
                 liveTail = new java.util.ArrayList<String>(curr);
@@ -234,7 +246,7 @@ public final class ReikoVoiceRouter {
                 for (int a = anchorFrom; a < anchored.size(); a++) {
                     int len = 0;
                     while (a + len < anchored.size() && skip + len < curr.size()) {
-                        if (normWord(anchored.get(a + len)).equals(normWord(curr.get(skip + len)))) {
+                        if (wordsMatchFuzzy(anchored.get(a + len), curr.get(skip + len))) {
                             len++;
                         } else {
                             break;
@@ -254,28 +266,23 @@ public final class ReikoVoiceRouter {
 
             if (bestLen > 0) {
                 int matchEndAnchor = bestAnchorStart + bestLen;
-                // Preserve stronger punctuation across matched overlap
                 for (int k = 0; k < bestLen; k++) {
                     String merged = mergeWordPunct(anchored.get(bestAnchorStart + k), curr.get(bestSkip + k));
                     anchored.set(bestAnchorStart + k, merged);
                 }
-                // Check for ASR repetition-collapse divergence inside anchored
                 int tailStartInCurr = bestSkip + bestLen;
-                int newPrefixEnd;
                 if (matchEndAnchor < anchored.size()) {
-                    // Words after match in anchored stay if curr ended too early; otherwise append genuinely new suffix
-                    newPrefixEnd = Math.max(0, anchored.size());
                     if (tailStartInCurr < curr.size()) {
-                        // Only accept new words beyond matchEndAnchor when overlap reaches near the end
                         if (anchored.size() - matchEndAnchor <= 2) {
                             rollingPrefix.clear();
                             rollingPrefix.addAll(anchored.subList(0, matchEndAnchor));
                             liveTail = new java.util.ArrayList<String>(curr.subList(bestSkip + bestLen, curr.size()));
                             lastStitchMode = bestSkip > 0 ? "skip_overlap" : "overlap";
                         } else {
-                            // Keep anchored intact so repeated words are never lost
+                            // 29.15 FIX: Clear liveTail when holding interior so tail is NEVER doubled!
                             rollingPrefix.clear();
-                            rollingPrefix.addAll(anchored.subList(0, Math.min(newPrefixEnd, anchored.size())));
+                            rollingPrefix.addAll(anchored);
+                            liveTail.clear();
                             lastStitchMode = "hold_interior";
                         }
                     } else {
@@ -291,15 +298,57 @@ public final class ReikoVoiceRouter {
                     lastStitchMode = bestSkip > 0 ? "skip_overlap" : "overlap";
                 }
             } else {
-                // Fallback when speech jumped past the window: never drop already-displayed text
-                rollingPrefix.clear();
-                rollingPrefix.addAll(anchored);
-                liveTail = new java.util.ArrayList<String>(curr);
-                lastStitchMode = "fallback_append";
+                // 29.15 FIX: Never blindly append a re-decoded 4s window on punctuation/digit jitter!
+                // Measure bag-of-words similarity with the trailing window of anchored.
+                int tailCheckStart = Math.max(0, anchored.size() - Math.max(curr.size() + 2, 10));
+                java.util.HashSet<String> tailSet = new java.util.HashSet<String>();
+                for (int i = tailCheckStart; i < anchored.size(); i++) {
+                    String nw = normWord(anchored.get(i));
+                    if (nw.length() >= 2) tailSet.add(nw);
+                }
+                int shared = 0;
+                int eligible = 0;
+                for (String cw : curr) {
+                    String nw = normWord(cw);
+                    if (nw.length() >= 2) {
+                        eligible++;
+                        if (tailSet.contains(nw)) shared++;
+                    }
+                }
+                float sim = eligible > 0 ? ((float) shared / (float) eligible) : 0f;
+                if (sim >= 0.35f) {
+                    // Same window re-decoded with slight variation -> replace tail only (zero doubling!)
+                    int keepCount = Math.max(0, anchored.size() - Math.min(anchored.size(), curr.size()));
+                    rollingPrefix.clear();
+                    rollingPrefix.addAll(anchored.subList(0, keepCount));
+                    liveTail = new java.util.ArrayList<String>(curr);
+                    lastStitchMode = "fuzzy_tail_replace";
+                } else {
+                    rollingPrefix.clear();
+                    rollingPrefix.addAll(anchored);
+                    liveTail = new java.util.ArrayList<String>(curr);
+                    lastStitchMode = "fallback_append";
+                }
             }
 
-            // Keep rollingPrefix bounded (safe RAM) while displaying full current segment
             return renderFull(renderWords(rollingPrefix, liveTail));
+        }
+
+        private static boolean wordsMatchFuzzy(String a, String b) {
+            String na = normWord(a);
+            String nb = normWord(b);
+            if (na.isEmpty() || nb.isEmpty()) return false;
+            if (na.equals(nb)) return true;
+            if (na.length() >= 4 && nb.length() >= 4) {
+                int minL = Math.min(na.length(), nb.length());
+                int maxL = Math.max(na.length(), nb.length());
+                if (maxL - minL <= 2 && na.substring(0, Math.min(4, minL)).equals(nb.substring(0, Math.min(4, minL)))) {
+                    int commonPref = 0;
+                    while (commonPref < minL && na.charAt(commonPref) == nb.charAt(commonPref)) commonPref++;
+                    if (commonPref >= maxL - 2) return true;
+                }
+            }
+            return false;
         }
 
         private String renderFull(String segText) {
@@ -324,7 +373,18 @@ public final class ReikoVoiceRouter {
             int st = 0, en = word.length();
             while (st < en && isEdgePunct(word.charAt(st))) st++;
             while (en > st && isEdgePunct(word.charAt(en - 1))) en--;
-            return word.substring(st, en).toLowerCase(java.util.Locale.ROOT).replace('ё', 'е').replace("-", "");
+            String s = word.substring(st, en).toLowerCase(java.util.Locale.ROOT).replace('ё', 'е').replace("-", "");
+            if ("1".equals(s)) return "один";
+            if ("2".equals(s)) return "два";
+            if ("3".equals(s)) return "три";
+            if ("4".equals(s)) return "четыре";
+            if ("5".equals(s)) return "пять";
+            if ("6".equals(s)) return "шесть";
+            if ("7".equals(s)) return "семь";
+            if ("8".equals(s)) return "восемь";
+            if ("9".equals(s)) return "девять";
+            if ("10".equals(s)) return "десять";
+            return s;
         }
 
         private static boolean isEdgePunct(char c) {
@@ -375,6 +435,9 @@ public final class ReikoVoiceRouter {
     private static volatile boolean activeCommDeviceSet;
     private static volatile boolean keyboardHiddenDuringSession;
     private static final AtomicBoolean IMPROVE_NEXT_COMMIT = new AtomicBoolean(false);
+    private static final AtomicBoolean STOP_REQUESTED = new AtomicBoolean(false);
+    private static final AtomicBoolean HOLD_SMART_MODE = new AtomicBoolean(false);
+    private static volatile long vibMuteUntilUptimeMs = 0L;
     private static final AtomicBoolean DOWNLOADING_MODEL = new AtomicBoolean(false);
     private static volatile long lastPermRequestUptimeMs = 0L;
     private static final AudioManager.OnAudioFocusChangeListener AUDIO_FOCUS_LISTENER =
@@ -459,7 +522,7 @@ public final class ReikoVoiceRouter {
                 requestRecordAudioPermissionFromMic(context);
                 return;
             }
-            startInAppGigaAmDictation(context);
+            startInAppGigaAmDictation(context, false);
             return;
         }
         if (!govInstalled) {
@@ -755,7 +818,71 @@ public final class ReikoVoiceRouter {
         return out;
     }
 
-    private static void startInAppGigaAmDictation(final Context context) {
+    public static boolean isHoldSmartActive() {
+        return LISTENING.get() && HOLD_SMART_MODE.get();
+    }
+
+    public static void startHoldToTalkSmartDictation(final Context context) {
+        if (context == null) return;
+        if (LISTENING.get()) return;
+        final Context appCtx = context.getApplicationContext();
+        boolean recAudioOk = Build.VERSION.SDK_INT < 23
+                || context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+        if (!recAudioOk) {
+            requestRecordAudioPermissionFromMic(context);
+            return;
+        }
+        IMPROVE_NEXT_COMMIT.set(true);
+        HOLD_SMART_MODE.set(true);
+        ReikoVoiceLogger.log(appCtx, "TOGGLE", "hold_smart_start");
+        startInAppGigaAmDictation(context, true);
+    }
+
+    public static void stopHoldToTalkSmartDictation() {
+        if (!LISTENING.get() || !HOLD_SMART_MODE.get()) return;
+        Context ctx = activeAppContext;
+        if (ctx != null) {
+            ReikoVoiceLogger.log(ctx, "TOGGLE", "hold_smart_release_improve");
+        }
+        stopGovorunDictationAndImprove();
+    }
+
+    private static int countWords(String text) {
+        if (text == null) return 0;
+        String t = text.trim();
+        if (t.isEmpty()) return 0;
+        return t.split("\s+").length;
+    }
+
+    private static String resolveFluidModelLabel(Context ctx, boolean isHoldSmart, boolean usingSilero) {
+        String base = usingSilero ? "GigaAM-v4 · VAD" : "GigaAM-v4";
+        if (isHoldSmart) return base + " + И✨";
+        return base;
+    }
+
+    private static void fireLightWarningTick(Context ctx) {
+        if (ctx == null) return;
+        try {
+            // 35ms PCM micro-mute window so the mic ignores the haptic motor click
+            vibMuteUntilUptimeMs = SystemClock.uptimeMillis() + 35L;
+            android.os.Vibrator v = null;
+            if (Build.VERSION.SDK_INT >= 31) {
+                android.os.VibratorManager vm = (android.os.VibratorManager) ctx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+                if (vm != null) v = vm.getDefaultVibrator();
+            } else {
+                v = (android.os.Vibrator) ctx.getSystemService(Context.VIBRATOR_SERVICE);
+            }
+            if (v != null && v.hasVibrator()) {
+                if (Build.VERSION.SDK_INT >= 26) {
+                    v.vibrate(android.os.VibrationEffect.createOneShot(18L, 85));
+                } else {
+                    v.vibrate(18L);
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private static void startInAppGigaAmDictation(final Context context, final boolean isHoldSmart) {
         final Context appCtx = context.getApplicationContext();
         activeAppContext = appCtx;
         if (!ReikoGigaAmManager.isModelReady(appCtx)) {
@@ -776,9 +903,16 @@ public final class ReikoVoiceRouter {
         activeOneShotMode = false;
         keyboardHiddenDuringSession = false;
         CANCELLED.set(false);
+        STOP_REQUESTED.set(false);
+        HOLD_SMART_MODE.set(isHoldSmart);
+        vibMuteUntilUptimeMs = 0L;
         LISTENING.set(true);
         playCueBeep(appCtx, true);
-        ReikoVoicePillOverlay.showListening(appCtx);
+        if (isHoldSmart) {
+            ReikoVoicePillOverlay.showHoldSmartListening(appCtx, 60000L, resolveFluidModelLabel(appCtx, true, true));
+        } else {
+            ReikoVoicePillOverlay.showListening(appCtx);
+        }
 
         Thread t = new Thread(new Runnable() {
             @Override
@@ -900,9 +1034,13 @@ public final class ReikoVoiceRouter {
                                         cutText = ReikoTextCorrector.applyPostFilter(appCtx, cutText);
                                         postMs = SystemClock.uptimeMillis() - tPost0;
                                         if (!cutText.isEmpty()) {
+                                            String snapshot;
                                             synchronized (committedChunks) {
                                                 appendWithSpace(committedChunks, cutText);
+                                                snapshot = committedChunks.toString();
                                             }
+                                            ReikoFluidCloudController.updateLiveStats(
+                                                    appCtx, countWords(snapshot), resolveFluidModelLabel(appCtx, isHoldSmart, usingSilero));
                                         }
                                         stitcher.onFinalChunkCommitted();
                                     } else {
@@ -972,10 +1110,42 @@ public final class ReikoVoiceRouter {
                     boolean sileroCutEmitted = false;
                     final AtomicBoolean partialBusy = new AtomicBoolean(false);
                     long sileroSilenceStartMs = 0L;
+                    int holdWarnStage = 0; // 0=none, 1=5s red/flicker, 2=3s vib, 3=2s vib, 4=1s vib
+                    final boolean holdVibWarnOn = isHoldSmart && GboardVoiceSelectorSettings.isHoldSmartVibrateWarnEnabled(appCtx);
+                    final String fluidModelLabel = resolveFluidModelLabel(appCtx, isHoldSmart, usingSilero);
 
                     while (LISTENING.get() && sessionId.equals(activeSessionId)) {
                         int read = rec.read(chunk, 0, chunk.length);
                         if (read > 0) {
+                            long loopNowMs = SystemClock.uptimeMillis();
+                            if (isHoldSmart) {
+                                long elapsedMs = loopNowMs - startMs;
+                                long remainMs = 60000L - elapsedMs;
+                                if (remainMs <= 5000L && holdWarnStage < 1) {
+                                    holdWarnStage = 1;
+                                    ReikoVoicePillOverlay.setWarningFlicker(true);
+                                    ReikoFluidCloudController.setWarningRed(appCtx, true);
+                                }
+                                if (holdVibWarnOn && remainMs <= 3000L && holdWarnStage < 2) {
+                                    holdWarnStage = 2;
+                                    fireLightWarningTick(appCtx);
+                                } else if (holdVibWarnOn && remainMs <= 2000L && holdWarnStage < 3) {
+                                    holdWarnStage = 3;
+                                    fireLightWarningTick(appCtx);
+                                } else if (holdVibWarnOn && remainMs <= 1000L && holdWarnStage < 4) {
+                                    holdWarnStage = 4;
+                                    fireLightWarningTick(appCtx);
+                                }
+                                if (elapsedMs >= 60000L) {
+                                    ReikoVoiceLogger.log(appCtx, "HOLD_SMART", "auto_stop_60s");
+                                    stopGovorunDictationAndImprove();
+                                    break;
+                                }
+                            }
+                            // 29.15: 35ms PCM micro-mute during warning vibration so mic ignores motor buzz
+                            if (loopNowMs < vibMuteUntilUptimeMs) {
+                                java.util.Arrays.fill(chunk, 0, read, (byte) 0);
+                            }
                             // 29.3: 80 Hz HPF + soft-gain with -1 dBFS limiter (applied when signal exceeds noise floor)
                             double rawSumSq = 0.0;
                             int rawN = read / 2;
@@ -1092,7 +1262,7 @@ public final class ReikoVoiceRouter {
                                 }
                             }
 
-                            // 29.14: Sliding-window stitched partial + silence-gate (350 ms) to eliminate DECODE_LOCK starvation
+                            // 29.15: Sliding-window stitched partial + silence-gate (350 ms) to eliminate DECODE_LOCK starvation
                             boolean speechActiveForPartial = usingSilero
                                     ? (sileroVad.isSpeechDetected() || recentPeakRms >= 140)
                                     : (recentPeakRms >= 140);
@@ -1101,6 +1271,8 @@ public final class ReikoVoiceRouter {
                                     : (silenceStartMs > 0L ? (nowMs - silenceStartMs) : 0L);
                             boolean silenceGateBlocked = curSilMs >= 350L;
                             if (livePartialEnabled
+                                    && !isHoldSmart
+                                    && !STOP_REQUESTED.get()
                                     && decodeQueue.isEmpty()
                                     && pendingFinalDecodes.get() == 0
                                     && !ReikoGigaAmEngine.isDecodeBusy()
@@ -1113,18 +1285,19 @@ public final class ReikoVoiceRouter {
                                 recentPeakRms = 0;
                                 byte[] rawTail = activePcm.toByteArray();
                                 final boolean longRun = (nowMs - startMs) >= 35000L;
-                                final int maxPartialBytes = (!speechActiveForPartial || longRun) ? 96000 : 128000; // 29.14: 4.0s (3.0s on long/quiet)
+                                final int maxPartialBytes = (!speechActiveForPartial || longRun) ? 96000 : 128000;
                                 final byte[] tailSnap = rawTail.length > maxPartialBytes
                                         ? java.util.Arrays.copyOfRange(rawTail, rawTail.length - maxPartialBytes, rawTail.length)
                                         : rawTail;
                                 final String partialSession = sessionId;
+                                final int capturedEpoch = stitcher.getSegmentEpoch();
                                 PARTIAL_EXEC.execute(new Runnable() {
                                     @Override
                                     public void run() {
                                         String droppedReason = null;
                                         try {
-                                            if (!LISTENING.get() || !partialSession.equals(activeSessionId)) {
-                                                droppedReason = "session_changed";
+                                            if (STOP_REQUESTED.get() || !LISTENING.get() || !partialSession.equals(activeSessionId)) {
+                                                droppedReason = "stop_or_session_changed";
                                                 return;
                                             }
                                             if (pendingFinalDecodes.get() > 0) {
@@ -1138,18 +1311,23 @@ public final class ReikoVoiceRouter {
                                             String partialTail = ReikoGigaAmEngine.decodePartialPcm16(appCtx, tailSnap, tailSnap.length);
                                             partialTail = filterInterjectionOnly(partialTail);
                                             partialTail = ReikoTextCorrector.applyPostFilter(appCtx, partialTail);
-                                            if (!LISTENING.get() || !partialSession.equals(activeSessionId)) {
-                                                droppedReason = "session_changed";
+                                            if (STOP_REQUESTED.get() || !LISTENING.get() || !partialSession.equals(activeSessionId)) {
+                                                droppedReason = "stop_or_session_changed";
                                                 return;
                                             }
                                             if (!partialTail.isEmpty()) {
-                                                String stitched = stitcher.updatePartial(partialTail);
+                                                String stitched = stitcher.updatePartial(partialTail, capturedEpoch);
+                                                if ("stale_epoch".equals(stitcher.getLastStitchMode())) {
+                                                    droppedReason = "stale_epoch";
+                                                    return;
+                                                }
                                                 String prefix;
                                                 synchronized (committedChunks) {
                                                     prefix = committedChunks.toString();
                                                 }
                                                 String combined = prefix.isEmpty() ? stitched : (prefix + " " + stitched);
                                                 ReikoVoicePillOverlay.updatePartialText(combined);
+                                                ReikoFluidCloudController.updateLiveStats(appCtx, countWords(combined), fluidModelLabel);
                                                 try {
                                                     ReikoVoiceLogger.logEvent(appCtx, "GIGAAM", "PARTIAL_UI",
                                                             new JSONObject()
@@ -1741,6 +1919,8 @@ public final class ReikoVoiceRouter {
     }
 
     public static void cancelActiveDictation() {
+        STOP_REQUESTED.set(true);
+        HOLD_SMART_MODE.set(false);
         IMPROVE_NEXT_COMMIT.set(false);
         CANCELLED.set(true);
         boolean wasListening = LISTENING.getAndSet(false);
@@ -1754,6 +1934,8 @@ public final class ReikoVoiceRouter {
     }
 
     public static void stopGovorunDictation(final String statusMsg, final boolean immediateCancel) {
+        STOP_REQUESTED.set(true);
+        HOLD_SMART_MODE.set(false);
         boolean wasListening = LISTENING.getAndSet(false);
         final Context ctx = activeAppContext;
         if (wasListening && ctx != null && !CANCELLED.get()) {

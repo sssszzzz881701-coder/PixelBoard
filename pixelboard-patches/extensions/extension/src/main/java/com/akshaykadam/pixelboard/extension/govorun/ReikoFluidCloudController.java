@@ -12,22 +12,28 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.RadialGradient;
 import android.graphics.RectF;
 import android.graphics.Shader;
+import android.graphics.Typeface;
 import android.graphics.drawable.Icon;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
+
+import com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 
 /**
- * ColorOS 17 Fluid Cloud / Android 16-17 Live Updates controller for Reiko voice recording (0925-20).
- * - Vivid purple-violet glowing badge & promoted ongoing chip.
- * - Starts directly in compact non-intrusive mode so an expanded card does not pop over screen recording.
+ * ColorOS 17 Fluid Cloud / Android 16-17 Live Updates controller for Reiko voice recording (29.15).
+ * - Expanded card: elapsed time, recognized word count, active ASR/AI model.
+ * - Collapsed pill: configurable Timer (Chronometer) vs Words/Model (setShortCriticalText).
+ * - Hold-to-talk smart dictation: custom monochrome И✨ icon + 60s countdown chronometer + red warning state in final 5s.
  */
 public final class ReikoFluidCloudController {
     private static final String CHANNEL_ID = "reiko_voice_fluid_silent_v3";
@@ -40,6 +46,7 @@ public final class ReikoFluidCloudController {
     private static final int COLOR_GLOW = Color.parseColor("#7C3AED");
     private static final int COLOR_STOP_BG = Color.parseColor("#9333EA");
     private static final int COLOR_DECODING = Color.parseColor("#E879F9");
+    private static final int COLOR_WARNING_RED = Color.parseColor("#EF4444");
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
@@ -48,6 +55,12 @@ public final class ReikoFluidCloudController {
     private static boolean active;
     private static boolean decodingActive;
     private static long startWallMs;
+    private static volatile int currentWordCount = 0;
+    private static volatile String currentModelLabel = "GigaAM-v4";
+    private static volatile boolean holdSmartMode = false;
+    private static volatile long holdDeadlineWallMs = 0L;
+    private static volatile boolean warningRedMode = false;
+    private static volatile long lastUpdatePostedMs = 0L;
 
     private static final BroadcastReceiver ACTION_RECEIVER = new BroadcastReceiver() {
         @Override
@@ -67,18 +80,30 @@ public final class ReikoFluidCloudController {
     private ReikoFluidCloudController() {}
 
     public static boolean showListeningSync(Context ctx) {
+        return showListeningSync(ctx, false, 0L, "GigaAM-v4");
+    }
+
+    public static boolean showListeningSync(Context ctx, boolean isHoldSmart, long countdownMs, String modelLabel) {
         if (ctx == null) return false;
         final Context appCtx = ctx.getApplicationContext();
         try {
             ensureChannel(appCtx);
             ensureReceiver(appCtx);
             startWallMs = System.currentTimeMillis();
+            holdSmartMode = isHoldSmart;
+            holdDeadlineWallMs = (isHoldSmart && countdownMs > 0L) ? (startWallMs + countdownMs) : 0L;
+            warningRedMode = false;
+            currentWordCount = 0;
+            currentModelLabel = (modelLabel != null && !modelLabel.trim().isEmpty()) ? modelLabel.trim() : "GigaAM-v4";
+            lastUpdatePostedMs = SystemClock.uptimeMillis();
             boolean promotedAllowed = canPostPromoted(appCtx);
-            // 0925-20: keep compactPhase=true so no expanded card jumps over active recording UI
             boolean ok = postNotification(appCtx, false, true);
             active = ok;
             decodingActive = false;
-            ReikoVoiceLogger.log(appCtx, "FLUID", "show_listening posted=" + ok + " promoted_allowed=" + promotedAllowed + " compact=true");
+            ReikoVoiceLogger.log(appCtx, "FLUID", "show_listening posted=" + ok
+                    + " promoted_allowed=" + promotedAllowed
+                    + " hold_smart=" + isHoldSmart
+                    + " model=" + currentModelLabel);
             return ok && promotedAllowed;
         } catch (Throwable t) {
             active = false;
@@ -98,6 +123,45 @@ public final class ReikoFluidCloudController {
         });
     }
 
+    public static void updateLiveStats(final Context ctx, final int wordCount, final String modelLabel) {
+        if (ctx == null) return;
+        final int safeWords = Math.max(0, wordCount);
+        final String safeModel = (modelLabel != null && !modelLabel.trim().isEmpty()) ? modelLabel.trim() : currentModelLabel;
+        long now = SystemClock.uptimeMillis();
+        if (safeWords == currentWordCount && safeModel.equals(currentModelLabel)) return;
+        if (now - lastUpdatePostedMs < 420L) return;
+        lastUpdatePostedMs = now;
+        currentWordCount = safeWords;
+        currentModelLabel = safeModel;
+        final Context appCtx = ctx.getApplicationContext();
+        MAIN.post(new Runnable() {
+            @Override
+            public void run() {
+                if (!active || decodingActive) return;
+                try {
+                    postNotification(appCtx, false, true);
+                } catch (Throwable ignored) {}
+            }
+        });
+    }
+
+    public static void setWarningRed(final Context ctx, final boolean red) {
+        if (ctx == null) return;
+        if (warningRedMode == red) return;
+        warningRedMode = red;
+        final Context appCtx = ctx.getApplicationContext();
+        MAIN.post(new Runnable() {
+            @Override
+            public void run() {
+                if (!active || decodingActive) return;
+                try {
+                    postNotification(appCtx, false, true);
+                    ReikoVoiceLogger.log(appCtx, "FLUID", "warning_red=" + red);
+                } catch (Throwable ignored) {}
+            }
+        });
+    }
+
     public static void showDecoding(Context ctx) {
         if (ctx == null) return;
         final Context appCtx = ctx.getApplicationContext();
@@ -106,6 +170,7 @@ public final class ReikoFluidCloudController {
             public void run() {
                 if (!active || decodingActive) return;
                 decodingActive = true;
+                warningRedMode = false;
                 try {
                     postNotification(appCtx, true, true);
                     ReikoVoiceLogger.log(appCtx, "FLUID", "show_decoding");
@@ -123,6 +188,10 @@ public final class ReikoFluidCloudController {
             public void run() {
                 active = false;
                 decodingActive = false;
+                holdSmartMode = false;
+                warningRedMode = false;
+                holdDeadlineWallMs = 0L;
+                currentWordCount = 0;
                 if (target != null) {
                     try {
                         NotificationManager nm = (NotificationManager) target.getSystemService(Context.NOTIFICATION_SERVICE);
@@ -199,8 +268,8 @@ public final class ReikoFluidCloudController {
         PendingIntent stopPi = PendingIntent.getBroadcast(ctx, 11, stopIntent, flags);
         PendingIntent cancelPi = PendingIntent.getBroadcast(ctx, 12, cancelIntent, flags);
 
-        Icon smallIcon = buildPurpleWaveIcon(decoding);
-        Icon largeIcon = buildPurpleBadgeIcon(decoding);
+        Icon smallIcon = holdSmartMode ? buildAiSparkleSmallIcon() : buildPurpleWaveIcon(decoding);
+        Icon largeIcon = holdSmartMode ? buildAiSparkleBadgeIcon(decoding, warningRedMode) : buildPurpleBadgeIcon(decoding);
 
         Notification.Builder b;
         if (Build.VERSION.SDK_INT >= 26) {
@@ -209,26 +278,83 @@ public final class ReikoFluidCloudController {
             b = new Notification.Builder(ctx);
         }
 
-        String title = decoding ? "Распознаю речь…" : "Рэйко слушает";
-        String text = decoding ? "Перевожу речь в текст…" : "Запись с клавиатуры";
-        String chipText = decoding ? "Распозн." : "Запись";
+        String modelInfo = (currentModelLabel != null && !currentModelLabel.isEmpty()) ? currentModelLabel : "GigaAM-v4";
+        int wc = currentWordCount;
+        String wordsPart = wc > 0 ? (wc + " сл.") : "ожидание речи";
+
+        String title;
+        String text;
+        String chipText = null;
+        boolean useChrono;
+        boolean countDown = false;
+        long whenMs = startWallMs > 0L ? startWallMs : System.currentTimeMillis();
+        int accentColor;
+
+        if (holdSmartMode) {
+            if (decoding) {
+                title = "И✨ Улучшаю текст…";
+                text = "Корректор · " + modelInfo;
+                chipText = "И✨…";
+                useChrono = false;
+                accentColor = COLOR_DECODING;
+            } else if (warningRedMode) {
+                title = "И✨ Скоро автостоп!";
+                text = "Осталось ≤ 5 сек · отпустите для вставки";
+                useChrono = true;
+                countDown = true;
+                whenMs = holdDeadlineWallMs > 0L ? holdDeadlineWallMs : (System.currentTimeMillis() + 5000L);
+                accentColor = COLOR_WARNING_RED;
+            } else {
+                title = "И✨ Умная диктовка" + (wc > 0 ? (" · " + wc + " сл.") : "");
+                text = "Удерживайте · " + modelInfo;
+                useChrono = true;
+                countDown = true;
+                whenMs = holdDeadlineWallMs > 0L ? holdDeadlineWallMs : (System.currentTimeMillis() + 60000L);
+                accentColor = COLOR_ACCENT;
+            }
+        } else {
+            String pillMode = GboardVoiceSelectorSettings.getFluidPillMode(ctx);
+            boolean wordsPill = GboardVoiceSelectorSettings.FLUID_PILL_WORDS_MODEL.equals(pillMode);
+            if (decoding) {
+                title = "Распознаю речь…";
+                text = "Финализация · " + modelInfo;
+                chipText = "Расп.";
+                useChrono = false;
+                accentColor = COLOR_DECODING;
+            } else {
+                title = "Рэйко · " + wordsPart;
+                text = "Модель: " + modelInfo;
+                accentColor = COLOR_ACCENT;
+                if (wordsPill) {
+                    useChrono = false;
+                    chipText = wc > 0 ? (wc + " сл") : "GA-v4";
+                } else {
+                    useChrono = true;
+                    chipText = null;
+                }
+            }
+        }
 
         b.setSmallIcon(smallIcon)
                 .setLargeIcon(largeIcon)
-                .setColor(decoding ? COLOR_DECODING : COLOR_ACCENT)
+                .setColor(accentColor)
                 .setContentTitle(title)
                 .setContentText(text)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setShowWhen(true)
-                .setWhen(startWallMs > 0L ? startWallMs : System.currentTimeMillis())
-                .setUsesChronometer(!decoding)
+                .setWhen(whenMs)
+                .setUsesChronometer(useChrono)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setCategory(Notification.CATEGORY_PROGRESS)
                 .setPriority(Notification.PRIORITY_HIGH);
 
+        if (Build.VERSION.SDK_INT >= 24 && useChrono) {
+            b.setChronometerCountDown(countDown);
+        }
+
         if (Build.VERSION.SDK_INT >= 26) {
-            b.setColorized(false);
+            b.setColorized(warningRedMode);
         }
 
         Bundle extras = new Bundle();
@@ -241,10 +367,12 @@ public final class ReikoFluidCloudController {
             setPromoted.invoke(b, true);
         } catch (Throwable ignored) {}
 
-        try {
-            Method setShort = Notification.Builder.class.getMethod("setShortCriticalText", CharSequence.class);
-            setShort.invoke(b, chipText);
-        } catch (Throwable ignored) {}
+        if (chipText != null) {
+            try {
+                Method setShort = Notification.Builder.class.getMethod("setShortCriticalText", CharSequence.class);
+                setShort.invoke(b, chipText);
+            } catch (Throwable ignored) {}
+        }
 
         if (!decoding) {
             Notification.Action stopAct = new Notification.Action.Builder(null, "Стоп", stopPi).build();
@@ -261,7 +389,7 @@ public final class ReikoFluidCloudController {
                 Constructor<?> segCtor = segCls.getConstructor(int.class);
                 Method setSegColor = segCls.getMethod("setColor", int.class);
                 Object seg1 = segCtor.newInstance(100);
-                setSegColor.invoke(seg1, decoding ? COLOR_DECODING : COLOR_ACCENT);
+                setSegColor.invoke(seg1, accentColor);
                 java.util.List<Object> segs = java.util.Collections.singletonList(seg1);
                 styleCls.getMethod("setProgressSegments", java.util.List.class).invoke(styleObj, segs);
                 styleCls.getMethod("setProgress", int.class).invoke(styleObj, decoding ? 90 : 35);
@@ -273,6 +401,62 @@ public final class ReikoFluidCloudController {
 
         nm.notify(NOTIF_ID, b.build());
         return true;
+    }
+
+    private static Icon buildAiSparkleSmallIcon() {
+        int s = 64;
+        Bitmap bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(bmp);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setColor(Color.WHITE);
+        p.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
+        p.setTextSize(s * 0.64f);
+        p.setTextAlign(Paint.Align.LEFT);
+        c.drawText("И", s * 0.08f, s * 0.76f, p);
+
+        // Crisp 4-point sparkle on top-right
+        drawSparkle(c, p, s * 0.76f, s * 0.30f, s * 0.20f);
+        drawSparkle(c, p, s * 0.84f, s * 0.64f, s * 0.10f);
+        return Icon.createWithBitmap(bmp);
+    }
+
+    private static void drawSparkle(Canvas c, Paint p, float cx, float cy, float r) {
+        Path path = new Path();
+        float in = r * 0.28f;
+        path.moveTo(cx, cy - r);
+        path.quadTo(cx + in * 0.35f, cy - in * 0.35f, cx + r, cy);
+        path.quadTo(cx + in * 0.35f, cy + in * 0.35f, cx, cy + r);
+        path.quadTo(cx - in * 0.35f, cy + in * 0.35f, cx - r, cy);
+        path.quadTo(cx - in * 0.35f, cy - in * 0.35f, cx, cy - r);
+        path.close();
+        c.drawPath(path, p);
+    }
+
+    private static Icon buildAiSparkleBadgeIcon(boolean decoding, boolean warningRed) {
+        int s = 96;
+        Bitmap bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(bmp);
+        int bgCol = warningRed ? COLOR_WARNING_RED : (decoding ? COLOR_DECODING : COLOR_STOP_BG);
+        int haloCol = warningRed ? Color.parseColor("#88EF4444")
+                : (decoding ? Color.parseColor("#88E879F9") : Color.parseColor("#88A855F7"));
+
+        Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
+        glow.setShader(new RadialGradient(s / 2f, s / 2f, s * 0.49f, haloCol, Color.TRANSPARENT, Shader.TileMode.CLAMP));
+        c.drawCircle(s / 2f, s / 2f, s * 0.49f, glow);
+
+        Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG);
+        bg.setColor(bgCol);
+        bg.setStyle(Paint.Style.FILL);
+        c.drawCircle(s / 2f, s / 2f, s * 0.40f, bg);
+
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setColor(Color.WHITE);
+        p.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
+        p.setTextSize(s * 0.44f);
+        p.setTextAlign(Paint.Align.LEFT);
+        c.drawText("И", s * 0.24f, s * 0.66f, p);
+        drawSparkle(c, p, s * 0.66f, s * 0.36f, s * 0.14f);
+        return Icon.createWithBitmap(bmp);
     }
 
     private static Icon buildPurpleWaveIcon(boolean decoding) {
@@ -299,7 +483,6 @@ public final class ReikoFluidCloudController {
         int s = 96;
         Bitmap bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(bmp);
-        // Subtle radial glow halo for Fluid Cloud capsule
         Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
         glow.setShader(new RadialGradient(
                 s / 2f, s / 2f, s * 0.49f,

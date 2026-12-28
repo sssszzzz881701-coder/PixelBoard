@@ -358,7 +358,13 @@ public final class GboardTrackpadRuntime {
         private final Runnable micLongPressRunnable = new Runnable() {
             @Override
             public void run() {
-                // Engine cycling on long-press disabled per user feedback (24548.mp4); engine is chosen in Settings.
+                // 29.15: Hold-to-talk smart dictation (И✨): hold mic while speaking, release to stop & AI-improve.
+                InputMethodService ime = serviceRef.get();
+                if (ime == null || !interceptingMic || micListeningAtDown) return;
+                if (ReikoVoiceRouter.isGovorunListening()) return;
+                micLongPressFired = true;
+                ReikoVoiceRouter.startHoldToTalkSmartDictation(ime);
+                refreshGovorunBadge(lastMicView.get(), ime);
             }
         };
 
@@ -762,6 +768,9 @@ public final class GboardTrackpadRuntime {
                     } else if (gMode == 2 && gArmed) {
                         ReikoVoiceRouter.stopGovorunDictationAndImprove();
                         refreshGovorunBadge(lastMicView.get(), ime);
+                    } else if (wasLong && ReikoVoiceRouter.isHoldSmartActive()) {
+                        ReikoVoiceRouter.stopHoldToTalkSmartDictation();
+                        refreshGovorunBadge(lastMicView.get(), ime);
                     } else if (gMode == 0 && !wasLong) {
                         float distDp = (float) Math.hypot(event.getX() - micDownX, event.getY() - micDownY)
                                 / Math.max(1f, density);
@@ -777,12 +786,17 @@ public final class GboardTrackpadRuntime {
                 }
                 if (action == MotionEvent.ACTION_CANCEL) {
                     micHandler.removeCallbacks(micLongPressRunnable);
+                    boolean wasLong = micLongPressFired;
                     interceptingMic = false;
                     micLongPressFired = false;
                     micGestureMode = 0;
                     micGestureArmed = false;
                     micListeningAtDown = false;
                     ReikoAiFloatingOverlay.hideGestureOverlays();
+                    if (wasLong && ReikoVoiceRouter.isHoldSmartActive()) {
+                        ReikoVoiceRouter.stopHoldToTalkSmartDictation();
+                        refreshGovorunBadge(lastMicView.get(), ime);
+                    }
                     return true;
                 }
                 return true;

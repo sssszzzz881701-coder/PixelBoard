@@ -113,9 +113,26 @@ public final class ReikoVoicePillOverlay {
 
     private static boolean showing;
     private static boolean decodingMode;
+    private static boolean holdSmartNoTextMode;
+    private static boolean warningFlickerMode;
     private static long recordingStartMs;
     private static volatile int latestRms;
     private static float smoothedEnergy = 0f;
+
+    // 29.15: 2-line smooth conveyor queue (adaptive word cadence, per-word fade-in, smooth line-1 eviction)
+    private static final java.util.ArrayList<String> convWords = new java.util.ArrayList<String>();
+    private static final java.util.ArrayList<Float> convWordAlphas = new java.util.ArrayList<Float>();
+    private static final java.util.ArrayDeque<String> convQueue = new java.util.ArrayDeque<String>();
+    private static final java.util.ArrayList<String> convTargetList = new java.util.ArrayList<String>();
+    private static float convPaceAccumSec = 0f;
+    private static boolean convEvictingTop = false;
+    private static float convEvictProgress = 0f;
+    private static int convEvictCount = 0;
+    private static long convLastEvictMs = 0L;
+    private static boolean convDirtyRender = false;
+    private static final float CONV_WORD_FADE_SEC = 0.18f;
+    private static final float CONV_EVICT_SEC = 0.24f;
+    private static final long CONV_MIN_HOLD_MS = 830L;
 
     private static final Choreographer.FrameCallback FRAME_CALLBACK = new Choreographer.FrameCallback() {
         @Override
@@ -149,14 +166,25 @@ public final class ReikoVoicePillOverlay {
                 }
                 if (currentCloudBg != null) {
                     // Scale ONLY the background cloud layer on GPU — text stays crisp and steady!
-                    float idleBreath = 0.018f * (float) Math.sin(SystemClock.uptimeMillis() / 420.0);
-                    float scale = 1.0f + idleBreath + smoothedEnergy * BREATH_AMP;
-                    currentCloudBg.setScaleX(scale);
-                    currentCloudBg.setScaleY(scale * (1.0f + smoothedEnergy * 0.025f));
-                    currentCloudBg.setAlpha(Math.min(1.0f, 0.92f + smoothedEnergy * 0.08f));
+                    long upMs = SystemClock.uptimeMillis();
+                    if (warningFlickerMode && !decodingMode) {
+                        float flash = 0.5f + 0.5f * (float) Math.sin(upMs * 0.016);
+                        float scale = 1.02f + flash * 0.09f + smoothedEnergy * BREATH_AMP;
+                        currentCloudBg.setScaleX(scale);
+                        currentCloudBg.setScaleY(scale * (1.0f + flash * 0.04f));
+                        currentCloudBg.setAlpha(0.70f + flash * 0.30f);
+                        currentCloudBg.setWarningRed(true);
+                    } else {
+                        float idleBreath = 0.018f * (float) Math.sin(upMs / 420.0);
+                        float scale = 1.0f + idleBreath + smoothedEnergy * BREATH_AMP;
+                        currentCloudBg.setScaleX(scale);
+                        currentCloudBg.setScaleY(scale * (1.0f + smoothedEnergy * 0.025f));
+                        currentCloudBg.setAlpha(Math.min(1.0f, 0.92f + smoothedEnergy * 0.08f));
+                        currentCloudBg.setWarningRed(false);
+                    }
                     currentCloudBg.setDecoding(decodingMode);
                 }
-                // 29.14: 120 Hz GPU teleprompter (default 1-line from 27/28) or optional 2-line smooth view
+                // 29.15: 120 Hz GPU teleprompter (default 1-line from 27/28) or optional 2-line smooth view
                 if (hasPartialText && currentOrbLabel != null) {
                     if (!twoLineMode && currentMarqueeViewport != null) {
                         int vpW = currentMarqueeViewport.getWidth();
@@ -232,7 +260,7 @@ public final class ReikoVoicePillOverlay {
         }
         if (root != null) {
             try {
-                // 29.14: API 35+ View.setRequestedFrameRate(float) (View.setFrameRate does not exist!)
+                // 29.15: API 35+ View.setRequestedFrameRate(float) (View.setFrameRate does not exist!)
                 if (cachedSetFrameRateMethod == null) {
                     cachedSetFrameRateMethod = View.class.getMethod("setRequestedFrameRate", float.class);
                 }
@@ -396,7 +424,7 @@ public final class ReikoVoicePillOverlay {
         MAIN.post(new Runnable() {
             @Override
             public void run() {
-                if (!showing || decodingMode || currentOrbLabel == null) return;
+                if (!showing || decodingMode || holdSmartNoTextMode || currentOrbLabel == null) return;
                 final float d = currentOrbLabel.getContext().getResources().getDisplayMetrics().density;
                 if (!hasPartialText) {
                     hasPartialText = true;
@@ -459,7 +487,7 @@ public final class ReikoVoicePillOverlay {
                     // Re-sync × popup after fixed-width layout settles on first recognized word
                     syncCancelPopupPosition(true);
                 }
-                // 29.14: Respect user-selected 1-line GPU teleprompter vs optional 2-line mode
+                // 29.15: Respect user-selected 1-line GPU teleprompter vs optional 2-line mode
                 try {
                     twoLineMode = GboardVoiceSelectorSettings.isCloudTwoLineMode(currentOrbLabel.getContext());
                 } catch (Throwable ignored) {}
@@ -554,6 +582,16 @@ public final class ReikoVoicePillOverlay {
         twCharAccumSec = 0f;
         twDissolving = false;
         twDissolveSec = 0f;
+        convWords.clear();
+        convWordAlphas.clear();
+        convQueue.clear();
+        convTargetList.clear();
+        convPaceAccumSec = 0f;
+        convEvictingTop = false;
+        convEvictProgress = 0f;
+        convEvictCount = 0;
+        convLastEvictMs = 0L;
+        convDirtyRender = false;
         if (currentOrbLabel != null) {
             currentOrbLabel.setTranslationX(0f);
             currentOrbLabel.setTranslationY(0f);
@@ -592,52 +630,234 @@ public final class ReikoVoicePillOverlay {
         }
     }
 
+    private static String normConvWord(String w) {
+        if (w == null) return "";
+        return w.toLowerCase(java.util.Locale.ROOT)
+                .replace('ё', 'е')
+                .replaceAll("^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$", "");
+    }
+
     private static void feedDissolveTypewriter(String raw) {
         if (raw == null) return;
         String clean = sanitizePreviewPunctuation(raw);
         if (clean.isEmpty()) return;
         twLastRaw = clean;
         twLastUpdateMs = SystemClock.uptimeMillis();
-        // Append only stabilized whole words (never splice by raw char index)
-        appendNewWordsOnly(clean);
+        String[] parts = clean.split("\s+");
+        java.util.ArrayList<String> incoming = new java.util.ArrayList<String>(parts.length);
+        for (String p : parts) {
+            if (!p.isEmpty()) incoming.add(p);
+        }
+        if (incoming.isEmpty()) return;
+
+        // Diff against convTargetList so already displayed/queued words are NEVER duplicated
+        int common = 0;
+        int minSz = Math.min(convTargetList.size(), incoming.size());
+        while (common < minSz && normConvWord(convTargetList.get(common)).equals(normConvWord(incoming.get(common)))) {
+            // Update punctuation on already-visible last word gently if improved
+            if (common == convTargetList.size() - 1 && !convWords.isEmpty() && convQueue.isEmpty()) {
+                convWords.set(convWords.size() - 1, incoming.get(common));
+                convDirtyRender = true;
+            }
+            common++;
+        }
+
+        // If incoming is strictly shorter than already-accepted target, ignore brief ASR shrinkage
+        if (incoming.size() <= convTargetList.size() && common == incoming.size()) {
+            return;
+        }
+
+        // Only replace un-emitted tail in convQueue if the very last 1-2 words changed before emission
+        int prevTailUnemitted = convTargetList.size() - common;
+        if (prevTailUnemitted > 0 && prevTailUnemitted <= convQueue.size()) {
+            for (int r = 0; r < prevTailUnemitted; r++) {
+                convQueue.pollLast();
+            }
+            while (convTargetList.size() > common) {
+                convTargetList.remove(convTargetList.size() - 1);
+            }
+        } else if (prevTailUnemitted > 0 && convQueue.isEmpty() && prevTailUnemitted == 1 && !convWords.isEmpty()) {
+            // Smooth in-place correction of the single most recent word (no flicker)
+            convWords.set(convWords.size() - 1, incoming.get(common));
+            convTargetList.set(common, incoming.get(common));
+            convDirtyRender = true;
+            common++;
+        } else if (prevTailUnemitted > 0) {
+            // Divergence deeper in history: never re-queue old words; only accept genuinely newer tail beyond target size
+            common = convTargetList.size();
+        }
+
+        for (int i = common; i < incoming.size(); i++) {
+            String w = incoming.get(i);
+            convQueue.offerLast(w);
+            convTargetList.add(w);
+        }
+        // Cap queue safety to prevent unbounded backlog on very long monologues
+        while (convQueue.size() > 24) {
+            convQueue.pollFirst();
+        }
+    }
+
+    private static int measureFirstLineWordCount(android.text.TextPaint paint, float maxWidthPx, java.util.ArrayList<String> words) {
+        if (words.isEmpty() || maxWidthPx <= 10f) return 0;
+        float spaceW = paint.measureText(" ");
+        float lineW = 0f;
+        int count = 0;
+        for (int i = 0; i < words.size(); i++) {
+            float ww = paint.measureText(words.get(i));
+            if (count == 0) {
+                lineW = ww;
+                count = 1;
+            } else if (lineW + spaceW + ww <= maxWidthPx) {
+                lineW += spaceW + ww;
+                count++;
+            } else {
+                break;
+            }
+        }
+        return count;
+    }
+
+    private static int countWrappedLines(android.text.TextPaint paint, float maxWidthPx, java.util.ArrayList<String> words) {
+        if (words.isEmpty() || maxWidthPx <= 10f) return 0;
+        float spaceW = paint.measureText(" ");
+        int lines = 1;
+        float lineW = 0f;
+        for (int i = 0; i < words.size(); i++) {
+            float ww = paint.measureText(words.get(i));
+            if (lineW == 0f) {
+                lineW = ww;
+            } else if (lineW + spaceW + ww <= maxWidthPx) {
+                lineW += spaceW + ww;
+            } else {
+                lines++;
+                lineW = ww;
+            }
+        }
+        return lines;
     }
 
     private static void stepDissolveTypewriter(float dtSec) {
         if (currentOrbLabel == null) return;
-        final float d = currentOrbLabel.getResources().getDisplayMetrics().density;
+        float availW = 0f;
+        if (currentMarqueeViewport != null && currentMarqueeViewport.getWidth() > 0) {
+            availW = currentMarqueeViewport.getWidth() - currentOrbLabel.getPaddingLeft() - currentOrbLabel.getPaddingRight() - 4f;
+        } else if (currentOrbLabel.getWidth() > 0) {
+            availW = currentOrbLabel.getWidth() - currentOrbLabel.getPaddingLeft() - currentOrbLabel.getPaddingRight() - 4f;
+        }
 
-        // Release trailing word only during final decoding or after a full pause (900 ms > 420 ms hop)
-        if (!twLastRaw.isEmpty()) {
-            long idleMs = SystemClock.uptimeMillis() - twLastUpdateMs;
-            if (decodingMode || idleMs >= 900L) {
-                appendNewWordsOnly(twLastRaw);
+        // 1. Handle smooth top-line eviction when 3rd line is needed
+        if (convEvictingTop) {
+            convEvictProgress += dtSec / CONV_EVICT_SEC;
+            convDirtyRender = true;
+            float lineH = currentOrbLabel.getLineHeight() > 0 ? (float) currentOrbLabel.getLineHeight() : 28f;
+            if (convEvictProgress >= 1f) {
+                int toRemove = Math.min(convEvictCount, convWords.size());
+                for (int r = 0; r < toRemove; r++) {
+                    convWords.remove(0);
+                    convWordAlphas.remove(0);
+                }
+                convEvictingTop = false;
+                convEvictProgress = 0f;
+                convEvictCount = 0;
+                convLastEvictMs = SystemClock.uptimeMillis();
+                currentOrbLabel.setTranslationY(0f);
+            } else {
+                float ease = 1f - (1f - convEvictProgress) * (1f - convEvictProgress);
+                currentOrbLabel.setTranslationY(-ease * lineH * 0.45f);
             }
         }
 
-        // 29.12: Zero per-char layout thrashing — commit whole updated hypothesis ONCE per arrival.
-        twDissolving = false;
-        twDissolveSec = 0f;
-        twCharAccumSec = 0f;
+        // 2. Adaptive conveyor pacing from queue -> visible words
+        int qSize = convQueue.size();
+        if (qSize > 0 && !convEvictingTop) {
+            float cadenceSec;
+            if (decodingMode || qSize >= 7) {
+                cadenceSec = 0.065f;
+            } else if (qSize >= 4) {
+                cadenceSec = 0.115f;
+            } else if (qSize >= 2) {
+                cadenceSec = 0.185f;
+            } else {
+                // Single trailing word waits gently (~260ms) so pace feels steady like a conveyor
+                cadenceSec = convWords.isEmpty() ? 0.04f : 0.26f;
+            }
+            convPaceAccumSec += dtSec;
+            if (convPaceAccumSec >= cadenceSec) {
+                convPaceAccumSec = 0f;
+                String nextW = convQueue.pollFirst();
+                if (nextW != null) {
+                    // Check if adding this word overflows 2 lines; if so, smoothly evict top line first
+                    if (availW > 20f && !convWords.isEmpty()) {
+                        convWords.add(nextW);
+                        int lines = countWrappedLines(currentOrbLabel.getPaint(), availW, convWords);
+                        convWords.remove(convWords.size() - 1);
+                        if (lines > 2) {
+                            long nowMs = SystemClock.uptimeMillis();
+                            if (nowMs - convLastEvictMs >= CONV_MIN_HOLD_MS || qSize >= 5) {
+                                int line1Words = measureFirstLineWordCount(currentOrbLabel.getPaint(), availW, convWords);
+                                if (line1Words > 0 && line1Words < convWords.size()) {
+                                    convQueue.offerFirst(nextW);
+                                    convEvictingTop = true;
+                                    convEvictCount = line1Words;
+                                    convEvictProgress = 0f;
+                                    convDirtyRender = true;
+                                } else {
+                                    convWords.add(nextW);
+                                    convWordAlphas.add(0.06f);
+                                    convDirtyRender = true;
+                                }
+                            } else {
+                                // Hold briefly until min-hold window passes
+                                convQueue.offerFirst(nextW);
+                            }
+                        } else {
+                            convWords.add(nextW);
+                            convWordAlphas.add(0.06f);
+                            convDirtyRender = true;
+                        }
+                    } else {
+                        convWords.add(nextW);
+                        convWordAlphas.add(0.06f);
+                        convDirtyRender = true;
+                    }
+                }
+            }
+        }
 
-        if (twDisplayedLen == twCommitted.length()) {
+        // 3. Advance per-word smooth fade-in (180ms, zero flicker)
+        for (int i = 0; i < convWordAlphas.size(); i++) {
+            float a = convWordAlphas.get(i);
+            if (a < 1f) {
+                a = Math.min(1f, a + dtSec / CONV_WORD_FADE_SEC);
+                convWordAlphas.set(i, a);
+                convDirtyRender = true;
+            }
+        }
+
+        if (!convDirtyRender) return;
+        convDirtyRender = false;
+
+        if (convWords.isEmpty()) {
+            currentOrbLabel.setText("");
             return;
         }
-        twDisplayedLen = twCommitted.length();
-        int maxWindow = 110; // 29.14: Smooth 2-line tail cap (no harsh 48-char page wipes!)
-        if (twDisplayedLen - twPageStart > maxWindow) {
-            int targetStart = twDisplayedLen - maxWindow;
-            int nextSpace = twCommitted.indexOf(' ', targetStart);
-            if (nextSpace >= 0 && nextSpace + 1 < twDisplayedLen) {
-                twPageStart = nextSpace + 1;
-            } else {
-                twPageStart = targetStart;
+        SpannableStringBuilder ssb = new SpannableStringBuilder();
+        for (int i = 0; i < convWords.size(); i++) {
+            if (i > 0) ssb.append(' ');
+            int start = ssb.length();
+            ssb.append(convWords.get(i));
+            int end = ssb.length();
+            float a = convWordAlphas.get(i);
+            if (convEvictingTop && i < convEvictCount) {
+                a *= Math.max(0f, 1f - convEvictProgress);
             }
+            int alphaByte = Math.max(8, Math.min(255, Math.round(a * 255f)));
+            ssb.setSpan(new ForegroundColorSpan(Color.argb(alphaByte, 248, 250, 252)),
+                    start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
-        if (twPageStart > twDisplayedLen) twPageStart = 0;
-        String pageText = twCommitted.substring(twPageStart, twDisplayedLen).trim();
         currentOrbLabel.setAlpha(1f);
-        currentOrbLabel.setTranslationY(0f);
-        currentOrbLabel.setText(formatLastWordSoftAlpha(pageText), TextView.BufferType.SPANNABLE);
+        currentOrbLabel.setText(ssb, TextView.BufferType.SPANNABLE);
     }
 
     private static CharSequence formatLiquidInkText(String text) {
@@ -670,6 +890,8 @@ public final class ReikoVoicePillOverlay {
                 haptic(fallbackCtx, HAPTIC_START);
                 recordingStartMs = SystemClock.uptimeMillis();
                 decodingMode = false;
+                holdSmartNoTextMode = false;
+                warningFlickerMode = false;
                 orbCollapsed = false;
                 speechStarted = false;
                 hasPartialText = false;
@@ -677,7 +899,7 @@ public final class ReikoVoicePillOverlay {
                 latestRms = 0;
                 smoothedEnergy = 0f;
                 showing = true;
-                boolean fluidPosted = ReikoFluidCloudController.showListeningSync(fallbackCtx);
+                boolean fluidPosted = ReikoFluidCloudController.showListeningSync(fallbackCtx, false, 0L, "GigaAM-v4");
                 if (fluidPosted) {
                     orbMode = true;
                     attachOrb(fallbackCtx);
@@ -699,6 +921,53 @@ public final class ReikoVoicePillOverlay {
         });
     }
 
+    public static void showHoldSmartListening(final Context fallbackCtx, final long countdownMs, final String modelLabel) {
+        MAIN.post(new Runnable() {
+            @Override
+            public void run() {
+                ReikoAiFloatingOverlay.hideAll();
+                haptic(fallbackCtx, HAPTIC_START);
+                recordingStartMs = SystemClock.uptimeMillis();
+                decodingMode = false;
+                holdSmartNoTextMode = true;
+                warningFlickerMode = false;
+                orbCollapsed = false;
+                speechStarted = true;
+                hasPartialText = false;
+                liveTextMode = false;
+                latestRms = 0;
+                smoothedEnergy = 0.18f;
+                showing = true;
+                boolean fluidPosted = ReikoFluidCloudController.showListeningSync(fallbackCtx, true, countdownMs, modelLabel);
+                if (fluidPosted) {
+                    orbMode = true;
+                    attachOrb(fallbackCtx);
+                    collapsePillToCompactWaveform();
+                    startFrameLoop();
+                    return;
+                }
+                orbMode = false;
+                attachAndStyle(fallbackCtx);
+                if (currentTimerView != null) {
+                    currentTimerView.setText("И✨");
+                }
+                startFrameLoop();
+            }
+        });
+    }
+
+    public static void setWarningFlicker(final boolean active) {
+        MAIN.post(new Runnable() {
+            @Override
+            public void run() {
+                warningFlickerMode = active;
+                if (currentCloudBg != null) {
+                    currentCloudBg.setWarningRed(active);
+                }
+            }
+        });
+    }
+
     public static void showDecoding(final Context fallbackCtx) {
         MAIN.post(new Runnable() {
             @Override
@@ -711,6 +980,7 @@ public final class ReikoVoicePillOverlay {
                     return;
                 }
                 decodingMode = true;
+                warningFlickerMode = false;
                 latestRms = 0;
                 if (orbMode) {
                     expandOrbToDecoding();
@@ -791,6 +1061,8 @@ public final class ReikoVoicePillOverlay {
             public void run() {
                 showing = false;
                 decodingMode = false;
+                holdSmartNoTextMode = false;
+                warningFlickerMode = false;
                 orbMode = false;
                 orbCollapsed = false;
                 speechStarted = false;
@@ -1303,10 +1575,14 @@ public final class ReikoVoicePillOverlay {
      */
     public static final class CloudGlowBgView extends View {
         private RadialGradient[] cachedLobeShaders;
+        private RadialGradient cachedTextCoreShader;
         private float cachedShaderW = -1f;
         private float cachedShaderH = -1f;
         private float cachedShaderOpacity = -1f;
         private float cachedShaderViolet = -1f;
+        private boolean cachedShaderDecoding = false;
+        private boolean cachedShaderWarn = false;
+        private boolean warningRed = false;
         private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF bodyRect = new RectF();
         private final RectF glowRect = new RectF();
@@ -1364,6 +1640,14 @@ public final class ReikoVoicePillOverlay {
             }
         }
 
+        void setWarningRed(boolean warn) {
+            if (this.warningRed != warn) {
+                this.warningRed = warn;
+                this.dirty = true;
+                invalidate();
+            }
+        }
+
         @Override
         protected void onDraw(Canvas canvas) {
             float w = getWidth();
@@ -1411,7 +1695,14 @@ public final class ReikoVoicePillOverlay {
             int mistR = Math.round(38 + (108 - 38) * effViolet);
             int mistG = Math.round(42 + (58 - 42) * effViolet);
             int mistB = Math.round(64 + (198 - 64) * effViolet);
-            if (decoding) {
+            if (warningRed) {
+                coreR = 165;
+                coreG = 28;
+                coreB = 42;
+                mistR = 239;
+                mistG = 68;
+                mistB = 68;
+            } else if (decoding) {
                 coreR = Math.min(255, coreR + 20);
                 coreB = Math.min(255, coreB + 26);
             }
@@ -1450,12 +1741,16 @@ public final class ReikoVoicePillOverlay {
                 int c3 = Color.argb(0, mistR, mistG, mistB);
                 if (cachedLobeShaders == null || cachedLobeShaders.length != lobes.length
                         || cachedShaderW != w || cachedShaderH != h
-                        || cachedShaderOpacity != opacityRatio || cachedShaderViolet != violetRatio) {
+                        || cachedShaderOpacity != opacityRatio || cachedShaderViolet != violetRatio
+                        || cachedShaderDecoding != decoding || cachedShaderWarn != warningRed) {
                     cachedLobeShaders = new RadialGradient[lobes.length];
+                    cachedTextCoreShader = null;
                     cachedShaderW = w;
                     cachedShaderH = h;
                     cachedShaderOpacity = opacityRatio;
                     cachedShaderViolet = violetRatio;
+                    cachedShaderDecoding = decoding;
+                    cachedShaderWarn = warningRed;
                 }
                 if (cachedLobeShaders[li] == null) {
                     cachedLobeShaders[li] = new RadialGradient(
@@ -1469,6 +1764,33 @@ public final class ReikoVoicePillOverlay {
                 canvas.translate(cx, cy);
                 canvas.scale(1.0f, Math.max(0.25f, ry / rx));
                 canvas.drawCircle(0f, 0f, rx, glowPaint);
+                canvas.restore();
+            }
+
+            // 29.15: Denser soft OLED dark core directly behind letters for crisp contrast on bright/white backgrounds
+            if (!isCompactOrb) {
+                float coreRx = Math.max(1f, w * 0.44f);
+                float coreRy = Math.max(1f, h * 0.36f);
+                if (cachedTextCoreShader == null) {
+                    int baseA = Math.max(150, Math.min(228, Math.round(212f * Math.max(0.78f, opacityRatio))));
+                    int darkR = warningRed ? 58 : 11;
+                    int darkG = warningRed ? 11 : 11;
+                    int darkB = warningRed ? 18 : 16;
+                    cachedTextCoreShader = new RadialGradient(
+                            0f, 0f, coreRx,
+                            new int[] {
+                                    Color.argb(baseA, darkR, darkG, darkB),
+                                    Color.argb(Math.round(baseA * 0.72f), darkR, darkG, darkB),
+                                    Color.argb(0, darkR, darkG, darkB)
+                            },
+                            new float[] { 0.0f, 0.58f, 1.0f },
+                            Shader.TileMode.CLAMP);
+                }
+                glowPaint.setShader(cachedTextCoreShader);
+                canvas.save();
+                canvas.translate(w * 0.50f, h * 0.50f);
+                canvas.scale(1.0f, Math.max(0.22f, coreRy / coreRx));
+                canvas.drawCircle(0f, 0f, coreRx, glowPaint);
                 canvas.restore();
             }
         }
