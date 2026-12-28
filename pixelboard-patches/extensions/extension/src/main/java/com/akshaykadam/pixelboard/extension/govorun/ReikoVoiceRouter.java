@@ -163,37 +163,200 @@ public final class ReikoVoiceRouter {
         return w.toLowerCase().replaceAll("^[^\\p{L}\\p{N}]+|[^\\p{L}\\p{N}]+$", "");
     }
 
-    private static String stabilizePartialWords(String prevHypothesis, String currentHypothesis, String lockedPrefix) {
-        if (currentHypothesis == null || currentHypothesis.trim().isEmpty()) {
-            return lockedPrefix == null ? "" : lockedPrefix;
+    /**
+     * 29.13: Sliding-window text stitcher for offline GigaAM-v4 simulated streaming.
+     * Aligns each new 3.0-4.0s window against the FULL visible text (rolling prefix + live tail)
+     * using suffix-prefix overlap (with maxSkip=2 for clipped left syllables and explicit punct ranks),
+     * plus frozenBridgeTail to mask silero_vad final-decode pauses with zero text rollback or freeze.
+     */
+    private static final class SlidingWindowTextStitcher {
+        private final java.util.List<String> rollingPrefix = new java.util.ArrayList<String>();
+        private java.util.List<String> liveTail = new java.util.ArrayList<String>();
+        private String frozenBridgeTail = "";
+        private volatile String lastStitchMode = "first";
+        private final int maxAnchorScan = 28;
+
+        synchronized void reset() {
+            rollingPrefix.clear();
+            liveTail.clear();
+            frozenBridgeTail = "";
+            lastStitchMode = "first";
         }
-        String curClean = currentHypothesis.trim().replaceAll("\\s+", " ");
-        // 29.11: Show first hypothesis immediately so the cloud never stays blank for ~1s on start
-        if (prevHypothesis == null || prevHypothesis.trim().isEmpty()) {
-            return curClean;
+
+        synchronized String getLastStitchMode() {
+            return lastStitchMode;
         }
-        String prevClean = prevHypothesis.trim().replaceAll("\\s+", " ");
-        String[] prevW = prevClean.split("\\s+");
-        String[] curW = curClean.split("\\s+");
-        int common = 0;
-        int lim = Math.min(prevW.length, curW.length);
-        while (common < lim) {
-            String pn = normalizeAgreementWord(prevW[common]);
-            String cn = normalizeAgreementWord(curW[common]);
-            if (!cn.isEmpty() && pn.equals(cn)) {
-                common++;
-            } else {
-                break;
+
+        synchronized boolean isBridgeActive() {
+            return !frozenBridgeTail.isEmpty();
+        }
+
+        synchronized void onSegmentCut() {
+            String segText = renderWords(rollingPrefix, liveTail);
+            if (!segText.isEmpty()) {
+                frozenBridgeTail = frozenBridgeTail.isEmpty() ? segText : (frozenBridgeTail + " " + segText);
             }
+            rollingPrefix.clear();
+            liveTail.clear();
+            lastStitchMode = "bridge_hold";
         }
-        // 29.11: Never deadlock on comma/period jitter; always keep agreed prefix + 1 live tail word
-        int showCount = Math.min(curW.length, Math.max(common, 1) + (common < curW.length ? 1 : 0));
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < showCount; i++) {
-            if (i > 0) sb.append(' ');
-            sb.append(curW[i]);
+
+        synchronized void onFinalChunkCommitted() {
+            frozenBridgeTail = "";
+            lastStitchMode = "bridge_clear";
         }
-        return sb.toString();
+
+        synchronized String updatePartial(String rawWindowText) {
+            java.util.List<String> curr = tokenize(rawWindowText);
+            if (curr.isEmpty()) {
+                return renderFull("");
+            }
+            if (rollingPrefix.isEmpty() && liveTail.isEmpty()) {
+                liveTail = new java.util.ArrayList<String>(curr);
+                lastStitchMode = "first";
+                return renderFull(renderWords(rollingPrefix, liveTail));
+            }
+            java.util.List<String> anchored = new java.util.ArrayList<String>(rollingPrefix.size() + liveTail.size());
+            anchored.addAll(rollingPrefix);
+            anchored.addAll(liveTail);
+
+            int anchorFrom = Math.max(0, anchored.size() - maxAnchorScan);
+            int bestLen = 0;
+            int bestAnchorStart = -1;
+            int bestSkip = 0;
+            int maxSkip = Math.min(2, Math.max(0, curr.size() - 1));
+
+            // Prefer exact skip=0 matches first, then allow skip=1..2 for clipped left-edge syllables.
+            for (int skip = 0; skip <= maxSkip; skip++) {
+                if (skip > 0 && bestLen >= 2) break;
+                for (int a = anchorFrom; a < anchored.size(); a++) {
+                    int len = 0;
+                    while (a + len < anchored.size() && skip + len < curr.size()) {
+                        if (normWord(anchored.get(a + len)).equals(normWord(curr.get(skip + len)))) {
+                            len++;
+                        } else {
+                            break;
+                        }
+                    }
+                    if (len == 0) continue;
+                    boolean acceptable = (len >= 2)
+                            || (skip == 0 && a == anchored.size() - 1)
+                            || (skip == 0 && a >= anchored.size() - 2 && normWord(curr.get(0)).length() >= 4);
+                    if (acceptable && (len > bestLen || (len == bestLen && a > bestAnchorStart))) {
+                        bestLen = len;
+                        bestAnchorStart = a;
+                        bestSkip = skip;
+                    }
+                }
+            }
+
+            if (bestLen > 0) {
+                int matchEndAnchor = bestAnchorStart + bestLen;
+                // Preserve stronger punctuation across matched overlap
+                for (int k = 0; k < bestLen; k++) {
+                    String merged = mergeWordPunct(anchored.get(bestAnchorStart + k), curr.get(bestSkip + k));
+                    anchored.set(bestAnchorStart + k, merged);
+                }
+                // Check for ASR repetition-collapse divergence inside anchored
+                int tailStartInCurr = bestSkip + bestLen;
+                int newPrefixEnd;
+                if (matchEndAnchor < anchored.size()) {
+                    // Words after match in anchored stay if curr ended too early; otherwise append genuinely new suffix
+                    newPrefixEnd = Math.max(0, anchored.size());
+                    if (tailStartInCurr < curr.size()) {
+                        // Only accept new words beyond matchEndAnchor when overlap reaches near the end
+                        if (anchored.size() - matchEndAnchor <= 2) {
+                            rollingPrefix.clear();
+                            rollingPrefix.addAll(anchored.subList(0, matchEndAnchor));
+                            liveTail = new java.util.ArrayList<String>(curr.subList(bestSkip + bestLen, curr.size()));
+                            lastStitchMode = bestSkip > 0 ? "skip_overlap" : "overlap";
+                        } else {
+                            // Keep anchored intact so repeated words are never lost
+                            rollingPrefix.clear();
+                            rollingPrefix.addAll(anchored.subList(0, Math.min(newPrefixEnd, anchored.size())));
+                            lastStitchMode = "hold_interior";
+                        }
+                    } else {
+                        rollingPrefix.clear();
+                        rollingPrefix.addAll(anchored);
+                        liveTail.clear();
+                        lastStitchMode = "hold_short";
+                    }
+                } else {
+                    rollingPrefix.clear();
+                    rollingPrefix.addAll(anchored.subList(0, bestAnchorStart));
+                    liveTail = new java.util.ArrayList<String>(curr.subList(bestSkip, curr.size()));
+                    lastStitchMode = bestSkip > 0 ? "skip_overlap" : "overlap";
+                }
+            } else {
+                // Fallback when speech jumped past the window: never drop already-displayed text
+                rollingPrefix.clear();
+                rollingPrefix.addAll(anchored);
+                liveTail = new java.util.ArrayList<String>(curr);
+                lastStitchMode = "fallback_append";
+            }
+
+            // Keep rollingPrefix bounded (safe RAM) while displaying full current segment
+            return renderFull(renderWords(rollingPrefix, liveTail));
+        }
+
+        private String renderFull(String segText) {
+            if (frozenBridgeTail.isEmpty()) return segText;
+            if (segText == null || segText.isEmpty()) return frozenBridgeTail;
+            return frozenBridgeTail + " " + segText;
+        }
+
+        private static java.util.List<String> tokenize(String text) {
+            java.util.List<String> out = new java.util.ArrayList<String>();
+            if (text == null) return out;
+            String trimmed = text.trim();
+            if (trimmed.isEmpty()) return out;
+            String[] parts = trimmed.split("\\s+");
+            for (String p : parts) {
+                if (!p.isEmpty()) out.add(p);
+            }
+            return out;
+        }
+
+        private static String normWord(String word) {
+            int st = 0, en = word.length();
+            while (st < en && isEdgePunct(word.charAt(st))) st++;
+            while (en > st && isEdgePunct(word.charAt(en - 1))) en--;
+            return word.substring(st, en).toLowerCase(java.util.Locale.ROOT).replace('ё', 'е').replace("-", "");
+        }
+
+        private static boolean isEdgePunct(char c) {
+            return ".,!?:;—–-\"'«»()[]{}".indexOf(c) >= 0;
+        }
+
+        private static int punctRank(String w) {
+            if (w == null || w.isEmpty()) return 0;
+            char last = w.charAt(w.length() - 1);
+            if (last == '?' || last == '!') return 5;
+            if (last == '.') return 4;
+            if (last == ':') return 3;
+            if (last == ';') return 2;
+            if (last == ',') return 1;
+            return 0;
+        }
+
+        private static String mergeWordPunct(String oldW, String newW) {
+            return punctRank(newW) > punctRank(oldW) ? newW : oldW;
+        }
+
+        private static String renderWords(java.util.List<String> a, java.util.List<String> b) {
+            if (a.isEmpty() && b.isEmpty()) return "";
+            StringBuilder sb = new StringBuilder();
+            for (String w : a) {
+                if (sb.length() > 0) sb.append(' ');
+                sb.append(w);
+            }
+            for (String w : b) {
+                if (sb.length() > 0) sb.append(' ');
+                sb.append(w);
+            }
+            return sb.toString();
+        }
     }
     private static final AtomicBoolean LISTENING = new AtomicBoolean(false);
     private static final AtomicBoolean CANCELLED = new AtomicBoolean(false);
@@ -624,6 +787,7 @@ public final class ReikoVoiceRouter {
                 ByteArrayOutputStream activePcm = new ByteArrayOutputStream(64 * 1024);
                 ByteArrayOutputStream fullDebugPcm = new ByteArrayOutputStream(64 * 1024);
                 final StringBuilder committedChunks = new StringBuilder();
+                final SlidingWindowTextStitcher stitcher = new SlidingWindowTextStitcher();
                 final AtomicBoolean rejectedBySv = new AtomicBoolean(false);
                 final LinkedBlockingQueue<AudioSegment> decodeQueue = new LinkedBlockingQueue<AudioSegment>();
                 final java.util.concurrent.atomic.AtomicInteger pendingFinalDecodes = new java.util.concurrent.atomic.AtomicInteger(0);
@@ -738,6 +902,7 @@ public final class ReikoVoiceRouter {
                                                 appendWithSpace(committedChunks, cutText);
                                             }
                                         }
+                                        stitcher.onFinalChunkCommitted();
                                     } else {
                                         rejectedBySv.set(true);
                                         toast(appCtx, "Чужой голос отклонён (" + String.format(java.util.Locale.US, "%.2f", svRes.score) + ")");
@@ -804,9 +969,7 @@ public final class ReikoVoiceRouter {
                     int recentPeakRms = 0;
                     boolean sileroCutEmitted = false;
                     final AtomicBoolean partialBusy = new AtomicBoolean(false);
-                    final String[] lastPartialHyp = new String[] { "" };
-                    final String[] lockedPartialPrefix = new String[] { "" };
-                    final int[] lastRenderedCloudLen = new int[] { 0 };
+                    long sileroSilenceStartMs = 0L;
 
                     while (LISTENING.get() && sessionId.equals(activeSessionId)) {
                         int read = rec.read(chunk, 0, chunk.length);
@@ -895,6 +1058,13 @@ public final class ReikoVoiceRouter {
                                     }
                                     activePcm.reset();
                                     chunkStartMs = nowMs;
+                                    sileroSilenceStartMs = 0L;
+                                    stitcher.onSegmentCut();
+                                }
+                                if (!sileroVad.isSpeechDetected() && chunkRms < 140) {
+                                    if (sileroSilenceStartMs == 0L) sileroSilenceStartMs = nowMs;
+                                } else {
+                                    sileroSilenceStartMs = 0L;
                                 }
                             } else {
                                 // Async RMS fallback (no hard 25s blind cut; splits on natural >= 400 ms pauses after 4s, safety cap 22s)
@@ -911,6 +1081,7 @@ public final class ReikoVoiceRouter {
                                     activePcm.reset();
                                     chunkStartMs = nowMs;
                                     silenceStartMs = 0L;
+                                    stitcher.onSegmentCut();
                                     pendingFinalDecodes.incrementAndGet(); decodeQueue.offer(new AudioSegment(null, cutBytes, false, "rms_pause"));
                                     try {
                                         ReikoVoiceLogger.logEvent(appCtx, "GIGAAM", "VAD_CUT",
@@ -919,22 +1090,28 @@ public final class ReikoVoiceRouter {
                                 }
                             }
 
-                            // 29.3: Fast, low-battery live partial — Silero VAD gated (no rms>=260 drop), 3.0s window, 420ms hop, no SV in partial, single worker
+                            // 29.13: Sliding-window stitched partial + silence-gate (350 ms) to eliminate DECODE_LOCK starvation
                             boolean speechActiveForPartial = usingSilero
                                     ? (sileroVad.isSpeechDetected() || recentPeakRms >= 140)
                                     : (recentPeakRms >= 140);
+                            long curSilMs = usingSilero
+                                    ? (sileroSilenceStartMs > 0L ? (nowMs - sileroSilenceStartMs) : 0L)
+                                    : (silenceStartMs > 0L ? (nowMs - silenceStartMs) : 0L);
+                            boolean silenceGateBlocked = curSilMs >= 350L;
                             if (livePartialEnabled
                                     && decodeQueue.isEmpty()
                                     && pendingFinalDecodes.get() == 0
                                     && !ReikoGigaAmEngine.isDecodeBusy()
                                     && activePcm.size() >= 12800
                                     && speechActiveForPartial
+                                    && !silenceGateBlocked
                                     && nowMs - lastPartialMs >= 480L
                                     && partialBusy.compareAndSet(false, true)) {
                                 lastPartialMs = nowMs;
                                 recentPeakRms = 0;
                                 byte[] rawTail = activePcm.toByteArray();
-                                final int maxPartialBytes = 112000; // 29.12: 3.5 s window so partial decode stays fast and never starves DECODE_LOCK
+                                final boolean longRun = (nowMs - startMs) >= 35000L;
+                                final int maxPartialBytes = (!speechActiveForPartial || longRun) ? 96000 : 128000; // 29.13: 4.0s (3.0s on long/quiet)
                                 final byte[] tailSnap = rawTail.length > maxPartialBytes
                                         ? java.util.Arrays.copyOfRange(rawTail, rawTail.length - maxPartialBytes, rawTail.length)
                                         : rawTail;
@@ -942,31 +1119,52 @@ public final class ReikoVoiceRouter {
                                 PARTIAL_EXEC.execute(new Runnable() {
                                     @Override
                                     public void run() {
+                                        String droppedReason = null;
                                         try {
-                                            if (!LISTENING.get() || !partialSession.equals(activeSessionId)) return;
-                                            if (pendingFinalDecodes.get() > 0 || ReikoGigaAmEngine.isDecodeBusy()) return;
+                                            if (!LISTENING.get() || !partialSession.equals(activeSessionId)) {
+                                                droppedReason = "session_changed";
+                                                return;
+                                            }
+                                            if (pendingFinalDecodes.get() > 0) {
+                                                droppedReason = "pending_final";
+                                                return;
+                                            }
+                                            if (ReikoGigaAmEngine.isDecodeBusy()) {
+                                                droppedReason = "decode_busy";
+                                                return;
+                                            }
                                             String partialTail = ReikoGigaAmEngine.decodePartialPcm16(appCtx, tailSnap, tailSnap.length);
                                             partialTail = filterInterjectionOnly(partialTail);
                                             partialTail = ReikoTextCorrector.applyPostFilter(appCtx, partialTail);
-                                            if (!LISTENING.get() || !partialSession.equals(activeSessionId)) return;
+                                            if (!LISTENING.get() || !partialSession.equals(activeSessionId)) {
+                                                droppedReason = "session_changed";
+                                                return;
+                                            }
                                             if (!partialTail.isEmpty()) {
-                                                String stabilized = stabilizePartialWords(lastPartialHyp[0], partialTail, lockedPartialPrefix[0]);
-                                                lastPartialHyp[0] = partialTail;
-                                                lockedPartialPrefix[0] = stabilized;
+                                                String stitched = stitcher.updatePartial(partialTail);
                                                 String prefix;
                                                 synchronized (committedChunks) {
                                                     prefix = committedChunks.toString();
                                                 }
-                                                String combined = prefix.isEmpty() ? stabilized : (prefix + " " + stabilized);
-                                                if (combined.length() >= lastRenderedCloudLen[0] - 6) {
-                                                    if (combined.length() > lastRenderedCloudLen[0]) {
-                                                        lastRenderedCloudLen[0] = combined.length();
-                                                    }
-                                                    ReikoVoicePillOverlay.updatePartialText(combined);
-                                                }
+                                                String combined = prefix.isEmpty() ? stitched : (prefix + " " + stitched);
+                                                ReikoVoicePillOverlay.updatePartialText(combined);
+                                                try {
+                                                    ReikoVoiceLogger.logEvent(appCtx, "GIGAAM", "PARTIAL_UI",
+                                                            new JSONObject()
+                                                                    .put("stitch_mode", stitcher.getLastStitchMode())
+                                                                    .put("bridge_active", stitcher.isBridgeActive())
+                                                                    .put("rendered_len", combined.length())
+                                                                    .put("window_bytes", tailSnap.length));
+                                                } catch (Throwable ignored) {}
                                             }
                                         } catch (Throwable ignored) {
                                         } finally {
+                                            if (droppedReason != null) {
+                                                try {
+                                                    ReikoVoiceLogger.logEvent(appCtx, "GIGAAM", "PARTIAL_SKIP",
+                                                            new JSONObject().put("dropped_reason", droppedReason));
+                                                } catch (Throwable ignored) {}
+                                            }
                                             partialBusy.set(false);
                                         }
                                     }

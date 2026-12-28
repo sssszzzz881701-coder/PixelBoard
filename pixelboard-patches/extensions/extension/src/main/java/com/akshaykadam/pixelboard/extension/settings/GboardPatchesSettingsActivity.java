@@ -179,6 +179,8 @@ public final class GboardPatchesSettingsActivity extends Activity
     private TextView headerTitleView;
     private TextView headerSummaryView;
     private LinearLayout panelContainer;
+    private FrameLayout tabRibbonHost;
+    private View tabRibbonDivider;
     private ScrollView contentScrollView;
     private LinearLayout contentColumn;
     private LinearLayout screenActionContainer;
@@ -1720,10 +1722,33 @@ public final class GboardPatchesSettingsActivity extends Activity
 
         shell.addView(buildToolbar());
 
+        tabRibbonHost = new FrameLayout(this);
+        tabRibbonHost.setBackgroundColor(palette.windowBackground);
+        tabRibbonHost.setVisibility(View.GONE);
+        shell.addView(tabRibbonHost, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        tabRibbonDivider = new View(this);
+        tabRibbonDivider.setBackgroundColor(palette.surfaceStroke);
+        tabRibbonDivider.setAlpha(0f);
+        tabRibbonDivider.setVisibility(View.GONE);
+        shell.addView(tabRibbonDivider, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                Math.max(1, dp(1))));
+
         contentScrollView = new ScrollView(this);
         contentScrollView.setClipToPadding(false);
         contentScrollView.setFillViewport(true);
         contentScrollView.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            contentScrollView.setOnScrollChangeListener((v, sx, sy, osx, osy) -> {
+                if (tabRibbonDivider != null && tabRibbonDivider.getVisibility() == View.VISIBLE) {
+                    float alpha = Math.min(1f, Math.max(0f, sy / (float) Math.max(1, dp(16))));
+                    tabRibbonDivider.setAlpha(alpha);
+                }
+            });
+        }
         contentScrollView.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 0,
@@ -2541,9 +2566,10 @@ public final class GboardPatchesSettingsActivity extends Activity
                 updateToolbarInsets(resolveTopInset(insets));
                 int bottomInset = resolveBottomInset(insets);
                 if (contentScrollView != null) {
+                    // 29.13: footerVersionView below contentScrollView already absorbs bottomInset
                     int bottomPadding = keyboardPreviewController == null
-                            ? bottomInset
-                            : keyboardPreviewController.contentBottomPadding(bottomInset);
+                            ? 0
+                            : keyboardPreviewController.contentBottomPadding(0);
                     contentScrollView.setPadding(0, 0, 0, bottomPadding);
                 }
                 if (screenActionContainer != null) {
@@ -2885,13 +2911,15 @@ public final class GboardPatchesSettingsActivity extends Activity
             pill.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13.5f);
             pill.setSingleLine(true);
             pill.setTypeface(null, active ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
-            pill.setTextColor(active ? 0xFFFFFFFF : 0xFFC8CED8);
-            pill.setPadding(Math.round(14f * d), Math.round(9f * d), Math.round(14f * d), Math.round(9f * d));
+            pill.setTextColor(active ? palette.onPrimary : palette.textSecondary);
+            pill.setGravity(android.view.Gravity.CENTER);
+            pill.setMinHeight(Math.round(48f * d));
+            pill.setPadding(Math.round(16f * d), Math.round(8f * d), Math.round(16f * d), Math.round(8f * d));
 
             android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
             bg.setCornerRadius(999f * d);
-            bg.setColor(active ? 0xFF6B5CE7 : 0xFF23262F);
-            bg.setStroke(Math.round(1f * d), active ? 0xFF8C7DFF : 0xFF353945);
+            bg.setColor(active ? palette.accent : palette.surfaceAlt);
+            bg.setStroke(Math.round(1f * d), active ? palette.accent : palette.surfaceStroke);
             pill.setBackground(bg);
 
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -2902,6 +2930,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                 if (!key.equals(GboardVoiceSelectorSettings.getSettingsTab(this))) {
                     sTabRibbonScrollX = hsv.getScrollX();
                     GboardVoiceSelectorSettings.setSettingsTab(this, key);
+                    requestScrollPositionOnNextScreenApply(0);
                     renderCurrentScreenSafely();
                 }
             });
@@ -2943,8 +2972,22 @@ public final class GboardPatchesSettingsActivity extends Activity
         applyPanelStyle(screen.getPanelStyle());
         stopRowIconAnimations();
         panelContainer.removeAllViews();
-        if (screenDepth == 0 && GboardVoiceSelectorSettings.LAYOUT_TABS.equals(GboardVoiceSelectorSettings.getSettingsLayout(this))) {
-            panelContainer.addView(buildHorizontalTabRibbon());
+        boolean showStickyTabs = screenDepth == 0
+                && GboardVoiceSelectorSettings.LAYOUT_TABS.equals(GboardVoiceSelectorSettings.getSettingsLayout(this));
+        if (tabRibbonHost != null) {
+            tabRibbonHost.removeAllViews();
+            if (showStickyTabs) {
+                tabRibbonHost.addView(buildHorizontalTabRibbon(), new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
+                tabRibbonHost.setVisibility(View.VISIBLE);
+            } else {
+                tabRibbonHost.setVisibility(View.GONE);
+            }
+        }
+        if (tabRibbonDivider != null) {
+            tabRibbonDivider.setVisibility(showStickyTabs ? View.VISIBLE : View.GONE);
+            if (!showStickyTabs) tabRibbonDivider.setAlpha(0f);
         }
         for (GboardPatchesSettingsContract.StatusBlock statusBlock : screen.getStatusBlocks()) {
             panelContainer.addView(createStatusBlockView(statusBlock));
@@ -3164,6 +3207,8 @@ public final class GboardPatchesSettingsActivity extends Activity
         headerTitleView = null;
         headerSummaryView = null;
         panelContainer = null;
+        tabRibbonHost = null;
+        tabRibbonDivider = null;
         contentScrollView = null;
         contentColumn = null;
         screenActionContainer = null;
@@ -3891,6 +3936,17 @@ public final class GboardPatchesSettingsActivity extends Activity
         String curAnimName = GboardVoiceSelectorSettings.CLOUD_ANIM_MIST.equals(curAnim) ? "Из тумана" : "Телесуфлёр";
         String curStyle = GboardVoiceSelectorSettings.getCloudStyle(context);
         String curStyleName = GboardVoiceSelectorSettings.describeCloudStyle(curStyle);
+        boolean isTwoLine = GboardVoiceSelectorSettings.isCloudTwoLineMode(context);
+        cloudGroupRows.add(new GboardPatchesSettingsContract.ActionRow(
+                "Строка облачка: " + (isTwoLine ? "2 строки" : "1 строка (бегущая)"),
+                isTwoLine
+                        ? "Двухстрочное облачко с плавной подрезкой по словам (без жёстких сбросов)"
+                        : "Плавный 1-строчный GPU-телепромптер из 27/28 (рекомендуется)",
+                true,
+                () -> {
+                    GboardVoiceSelectorSettings.setCloudTwoLineMode(context, !isTwoLine);
+                    renderCurrentScreenSafely();
+                }));
         cloudGroupRows.add(new GboardPatchesSettingsContract.ActionRow(
                 "Вид и позиция облачка (живое превью)",
                 curStyleName + " • " + curAnimName + " • фиол. " + curViolet + "% • плотн. " + curOpacity + "% • шир. " + curWidthPct + "% • выс. " + curTopPct + "%",
@@ -4353,10 +4409,10 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> aboutRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Версия сборки: (261223-0925-29.12) Рэйко",
+                "Версия сборки: (261223-0925-29.13) Рэйко",
                 "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
                 true,
-                () -> Toast.makeText(context, "Рэйко 261223-0925-29.12 • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+                () -> Toast.makeText(context, "Рэйко 261223-0925-29.13 • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
 
         // 0925-20: Clean thematic grouping + live 3-variant menu switcher (Табы / Хаб 2×2 / Аккордеон)
         String curLayout = GboardVoiceSelectorSettings.getSettingsLayout(context);

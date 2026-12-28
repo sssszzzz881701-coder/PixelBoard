@@ -1,3 +1,19 @@
+## 1.4.2-voice-step4-eva14-0925-29.13 (261223-0925-29.13)
+
+### Главное в 29.13
+- **Устранено 12-секундное зависание живого текста** (`34426.mp4` / `u_70`):
+  - Удалён фильтр `combined.length() >= lastRenderedCloudLen[0] - 6` в `ReikoVoiceRouter.java`.
+  - Вместо сравнения от индекса `0` внедрён `SlidingWindowTextStitcher` (суффиксно-префиксное выравнивание по полному видимому тексту, `maxSkip=2`, явные ранги пунктуации `?`/`!` > `.` > `:` > `;` > `,`, без откатов и дублей).
+  - Добавлен `frozenBridgeTail` и атомарный сброс сегмента на `silero_vad` / `rms_pause` cut.
+  - Добавлен `silence-gate` (`350 ms`) для `PARTIAL_DEC` и снижены пороги `ReikoSileroVad` (`max_speech_s: 14.0 → 8.0`, `min_silence_s: 1.15 → 0.70`) для вдвое более коротких финальных пауз.
+  - Убрано постоянное кэширование второго `OfflineRecognizer` (`cachedGreedyFallbackRecognizer`) — защита `native_heap` от удвоения до `~1.48 GB`.
+- **Плавный 120 Hz оверлей + переключатель `1 строка / 2 строки`:**
+  - По умолчанию возвращён 1-строчный GPU-телепромптер из `27`/`28` (`translationX` с `exp(-5.0 * dtSec)`).
+  - Добавлен переключатель **«Строка облачка: 1 строка (бегущая) / 2 строки»** в настройках (2-строчный режим без жёсткой обрезки `48` символов).
+  - Исправлен `applyHighRefreshRateHint` (`View.setRequestedFrameRate(float)` для Android 15–17), убран width-jitter (`ForegroundColorSpan` вместо `StyleSpan(BOLD)`), кэшируются `RadialGradient` в `CloudGlowBgView`.
+- **Закреплённые вкладки настроек (Вариант A — сверху под тулбаром):**
+  - `buildHorizontalTabRibbon()` вынесен из `ScrollView` в фиксированный `tabRibbonHost` с плавным `1dp` divider при прокрутке, цветами `palette.*`, `minHeight = 48dp`, сбросом скролла при смене вкладки и без дублирования `bottomInset`.
+
 ## 1.4.2-voice-step4-eva14-0925-29.12 (261223-0925-29.12)
 - `ReikoVoiceRouter.java`: окно живого превью уменьшено с `12,0 с` (`384 000` Б) до **`3,5 с` (`112 000` Б)**, шаг — **`480 мс`** (перестаёт душить `DECODE_LOCK`).
 - `ReikoVoicePillOverlay.java`: убрана посимвольная перерисовка `setText()` в `Choreographer` — облачко обновляется **целиком один раз на приход гипотезы** в скользящем 2-строчном окне с жирным последним словом.

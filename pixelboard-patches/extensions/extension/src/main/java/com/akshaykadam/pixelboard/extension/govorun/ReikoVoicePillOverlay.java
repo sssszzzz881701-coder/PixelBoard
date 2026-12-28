@@ -99,6 +99,7 @@ public final class ReikoVoicePillOverlay {
     private static float twDissolveSec = 0f;
     private static final float TW_DISSOLVE_DURATION_SEC = 0.32f;
     private static final int TW_PAGE_SOFT_LIMIT = 46;
+    private static boolean twoLineMode = false;
     private static long lastFrameNanos = 0L;
     private static java.lang.reflect.Method cachedSetFrameRateMethod = null;
     private static String lastMistChunk = "";
@@ -155,9 +156,31 @@ public final class ReikoVoicePillOverlay {
                     currentCloudBg.setAlpha(Math.min(1.0f, 0.92f + smoothedEnergy * 0.08f));
                     currentCloudBg.setDecoding(decodingMode);
                 }
-                // 29.7: 120 Hz 2-Line Dissolve Typewriter (zero horizontal scroll, soft ink reveal + dissolve)
+                // 29.13: 120 Hz GPU teleprompter (default 1-line from 27/28) or optional 2-line smooth view
                 if (hasPartialText && currentOrbLabel != null) {
-                    stepDissolveTypewriter(dtSec);
+                    if (!twoLineMode && currentMarqueeViewport != null) {
+                        int vpW = currentMarqueeViewport.getWidth();
+                        int lblW = currentOrbLabel.getWidth();
+                        if (vpW > 0 && lblW > vpW) {
+                            marqueeTargetTx = vpW - lblW;
+                            if (currentMarqueeViewport instanceof AlphaFadeViewport) {
+                                ((AlphaFadeViewport) currentMarqueeViewport).setLeftFadeActive(true);
+                            }
+                        } else {
+                            marqueeTargetTx = 0f;
+                            if (currentMarqueeViewport instanceof AlphaFadeViewport) {
+                                ((AlphaFadeViewport) currentMarqueeViewport).setLeftFadeActive(false);
+                            }
+                        }
+                        float diff = marqueeTargetTx - marqueeCurrentTx;
+                        if (Math.abs(diff) > 0.25f) {
+                            float k = 1f - (float) Math.exp(-5.0 * dtSec);
+                            marqueeCurrentTx += diff * k;
+                            currentOrbLabel.setTranslationX(marqueeCurrentTx);
+                        }
+                    } else {
+                        stepDissolveTypewriter(dtSec);
+                    }
                 }
             } else {
                 if (!decodingMode && currentTimerView != null) {
@@ -209,11 +232,11 @@ public final class ReikoVoicePillOverlay {
         }
         if (root != null) {
             try {
-                // View.setFrameRate(float, int) API 35+: cached handle + FRAME_RATE_COMPATIBILITY_DEFAULT (0)
+                // 29.13: API 35+ View.setRequestedFrameRate(float) (View.setFrameRate does not exist!)
                 if (cachedSetFrameRateMethod == null) {
-                    cachedSetFrameRateMethod = View.class.getMethod("setFrameRate", float.class, int.class);
+                    cachedSetFrameRateMethod = View.class.getMethod("setRequestedFrameRate", float.class);
                 }
-                cachedSetFrameRateMethod.invoke(root, enable ? TARGET_REFRESH_HZ : 0f, 0);
+                cachedSetFrameRateMethod.invoke(root, enable ? TARGET_REFRESH_HZ : 0f);
             } catch (Throwable ignored) {}
         }
     }
@@ -436,16 +459,63 @@ public final class ReikoVoicePillOverlay {
                     // Re-sync × popup after fixed-width layout settles on first recognized word
                     syncCancelPopupPosition(true);
                 }
-                // 29.11: Enable bounded 2-line wrapping + feed word-boundary dissolve typewriter
-                if (currentMarqueeViewport instanceof AlphaFadeViewport) {
-                    AlphaFadeViewport afv = (AlphaFadeViewport) currentMarqueeViewport;
-                    afv.setAllowWrap(true);
-                    afv.setLeftFadeActive(false);
-                    afv.setRightFadeActive(false);
+                // 29.13: Respect user-selected 1-line GPU teleprompter vs optional 2-line mode
+                try {
+                    twoLineMode = GboardVoiceSelectorSettings.isCloudTwoLineMode(currentOrbLabel.getContext());
+                } catch (Throwable ignored) {}
+                if (!twoLineMode) {
+                    currentOrbLabel.setSingleLine(true);
+                    currentOrbLabel.setMaxLines(1);
+                    currentOrbLabel.setHorizontallyScrolling(true);
+                    if (currentMarqueeViewport instanceof AlphaFadeViewport) {
+                        AlphaFadeViewport afv = (AlphaFadeViewport) currentMarqueeViewport;
+                        afv.setAllowWrap(false);
+                        afv.setRightFadeActive(false);
+                        afv.setLeftFadeActive(currentOrbLabel.getWidth() > currentMarqueeViewport.getWidth() + 1);
+                    }
+                    currentOrbLabel.setAlpha(1f);
+                    currentOrbLabel.setTranslationY(0f);
+                    currentOrbLabel.setText(formatLastWordSoftAlpha(clean), TextView.BufferType.SPANNABLE);
+                } else {
+                    currentOrbLabel.setSingleLine(false);
+                    currentOrbLabel.setMaxLines(2);
+                    currentOrbLabel.setHorizontallyScrolling(false);
+                    currentOrbLabel.setTranslationX(0f);
+                    marqueeCurrentTx = 0f;
+                    marqueeTargetTx = 0f;
+                    if (currentMarqueeViewport instanceof AlphaFadeViewport) {
+                        AlphaFadeViewport afv = (AlphaFadeViewport) currentMarqueeViewport;
+                        afv.setAllowWrap(true);
+                        afv.setLeftFadeActive(false);
+                        afv.setRightFadeActive(false);
+                    }
+                    feedDissolveTypewriter(clean);
                 }
-                feedDissolveTypewriter(clean);
             }
         });
+    }
+
+    private static CharSequence formatLastWordSoftAlpha(String text) {
+        SpannableStringBuilder ssb = new SpannableStringBuilder(text);
+        int end = text.length();
+        while (end > 0 && Character.isWhitespace(text.charAt(end - 1))) {
+            end--;
+        }
+        int start = 0;
+        for (int i = end - 1; i >= 0; i--) {
+            if (Character.isWhitespace(text.charAt(i))) {
+                start = i + 1;
+                break;
+            }
+        }
+        if (start > 0) {
+            ssb.setSpan(new android.text.style.ForegroundColorSpan(0xFFF8FAFC), 0, start, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        if (start < end) {
+            // ~68% alpha for the live tail word: crisp contrast with zero StyleSpan width jitter
+            ssb.setSpan(new android.text.style.ForegroundColorSpan(0xADF8FAFC), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        return ssb;
     }
 
     private static CharSequence formatLastWordBold(String text) {
@@ -553,7 +623,7 @@ public final class ReikoVoicePillOverlay {
             return;
         }
         twDisplayedLen = twCommitted.length();
-        int maxWindow = Math.max(48, TW_PAGE_SOFT_LIMIT);
+        int maxWindow = 110; // 29.13: Smooth 2-line tail cap (no harsh 48-char page wipes!)
         if (twDisplayedLen - twPageStart > maxWindow) {
             int targetStart = twDisplayedLen - maxWindow;
             int nextSpace = twCommitted.indexOf(' ', targetStart);
@@ -567,7 +637,7 @@ public final class ReikoVoicePillOverlay {
         String pageText = twCommitted.substring(twPageStart, twDisplayedLen).trim();
         currentOrbLabel.setAlpha(1f);
         currentOrbLabel.setTranslationY(0f);
-        currentOrbLabel.setText(formatLastWordBold(pageText));
+        currentOrbLabel.setText(formatLastWordSoftAlpha(pageText), TextView.BufferType.SPANNABLE);
     }
 
     private static CharSequence formatLiquidInkText(String text) {
@@ -919,11 +989,14 @@ public final class ReikoVoicePillOverlay {
         label.setPadding(0, barInsetY, Math.round(4f * d), barInsetY);
         label.setIncludeFontPadding(false);
         label.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        label.setSingleLine(false);
-        label.setMaxLines(2);
+        try {
+            twoLineMode = GboardVoiceSelectorSettings.isCloudTwoLineMode(ctx);
+        } catch (Throwable ignored) {}
+        label.setSingleLine(!twoLineMode);
+        label.setMaxLines(twoLineMode ? 2 : 1);
         label.setLineSpacing(0f, 1.0f);
         label.setEllipsize(null);
-        label.setHorizontallyScrolling(false);
+        label.setHorizontallyScrolling(!twoLineMode);
         viewport.addView(label);
 
         View leftFade = new View(ctx);
@@ -1228,7 +1301,12 @@ public final class ReikoVoicePillOverlay {
      * Reusable rounded capsule / glass-pill background shared by live overlay and settings preview.
      * Supports 3 styles: glass_pill (Капсула), frosted_bar (Плашка), neon_pill (Неон).
      */
-    public static final class CloudGlowBgView extends View {
+    private static final class CloudGlowBgView extends View {
+        private RadialGradient[] cachedLobeShaders;
+        private int cachedShaderW = -1;
+        private int cachedShaderH = -1;
+        private float cachedShaderOpacity = -1f;
+        private float cachedShaderViolet = -1f;
         private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF bodyRect = new RectF();
         private final RectF glowRect = new RectF();
@@ -1370,11 +1448,23 @@ public final class ReikoVoicePillOverlay {
                 int c1 = Color.argb(Math.round(255f * aPeak * 0.64f), coreR, coreG, coreB);
                 int c2 = Color.argb(Math.round(255f * aPeak * 0.22f), mistR, mistG, mistB);
                 int c3 = Color.argb(0, mistR, mistG, mistB);
-                glowPaint.setShader(new RadialGradient(
-                        0f, 0f, rx,
-                        new int[] { c0, c1, c2, c3 },
-                        new float[] { 0.0f, midStop, Math.min(0.86f, midStop + 0.30f), 1.0f },
-                        Shader.TileMode.CLAMP));
+                if (cachedLobeShaders == null || cachedLobeShaders.length != lobes.length
+                        || cachedShaderW != w || cachedShaderH != h
+                        || cachedShaderOpacity != opacityRatio || cachedShaderViolet != violetRatio) {
+                    cachedLobeShaders = new RadialGradient[lobes.length];
+                    cachedShaderW = w;
+                    cachedShaderH = h;
+                    cachedShaderOpacity = opacityRatio;
+                    cachedShaderViolet = violetRatio;
+                }
+                if (cachedLobeShaders[li] == null) {
+                    cachedLobeShaders[li] = new RadialGradient(
+                            0f, 0f, rx,
+                            new int[] { c0, c1, c2, c3 },
+                            new float[] { 0.0f, midStop, Math.min(0.86f, midStop + 0.30f), 1.0f },
+                            Shader.TileMode.CLAMP);
+                }
+                glowPaint.setShader(cachedLobeShaders[li]);
                 canvas.save();
                 canvas.translate(cx, cy);
                 canvas.scale(1.0f, Math.max(0.25f, ry / rx));

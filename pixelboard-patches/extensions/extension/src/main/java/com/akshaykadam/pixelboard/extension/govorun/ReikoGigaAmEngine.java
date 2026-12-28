@@ -38,7 +38,7 @@ public final class ReikoGigaAmEngine {
     private static volatile String cachedConfigKey;
     private static volatile int cachedThreads = 4;
     private static volatile String cachedActiveDecodeMethod = "greedy_search";
-    private static volatile Object cachedGreedyFallbackRecognizer;
+    // 29.13: Removed permanent second OfflineRecognizer cache to avoid doubling native_heap (~740MB -> ~1.48GB).
 
     private ReikoGigaAmEngine() {}
 
@@ -389,31 +389,31 @@ public final class ReikoGigaAmEngine {
                     try {
                         File fbDir = ReikoGigaAmManager.getModelDir(ctx);
                         if (fbDir != null && fbDir.exists()) {
-                            Object fbRec = cachedGreedyFallbackRecognizer;
-                            if (fbRec == null) {
-                                fbRec = createRecognizerInstance(ctx, fbDir, snapThreads, GboardVoiceSelectorSettings.DECODE_GREEDY, null);
-                                cachedGreedyFallbackRecognizer = fbRec;
-                            }
+                            Object fbRec = createRecognizerInstance(ctx, fbDir, snapThreads, GboardVoiceSelectorSettings.DECODE_GREEDY, null);
                             if (fbRec != null) {
-                                Class<?> fbCls = fbRec.getClass();
-                                Object fbStream = fbCls.getMethod("createStream").invoke(fbRec);
                                 try {
-                                    Class<?> fbStreamCls = fbStream.getClass();
-                                    fbStreamCls.getMethod("acceptWaveform", float[].class, int.class).invoke(fbStream, padded, 16000);
-                                    fbCls.getMethod("decode", fbStreamCls).invoke(fbRec, fbStream);
-                                    Object fbRes = fbCls.getMethod("getResult", fbStreamCls).invoke(fbRec, fbStream);
-                                    if (fbRes != null) {
-                                        Object fbRaw = fbRes.getClass().getMethod("getText").invoke(fbRes);
-                                        if (fbRaw instanceof String) {
-                                            String fbText = ((String) fbRaw).trim();
-                                            if (!fbText.isEmpty()) {
-                                                text = fbText;
-                                                snapMethod = "greedy_empty_rescue";
+                                    Class<?> fbCls = fbRec.getClass();
+                                    Object fbStream = fbCls.getMethod("createStream").invoke(fbRec);
+                                    try {
+                                        Class<?> fbStreamCls = fbStream.getClass();
+                                        fbStreamCls.getMethod("acceptWaveform", float[].class, int.class).invoke(fbStream, padded, 16000);
+                                        fbCls.getMethod("decode", fbStreamCls).invoke(fbRec, fbStream);
+                                        Object fbRes = fbCls.getMethod("getResult", fbStreamCls).invoke(fbRec, fbStream);
+                                        if (fbRes != null) {
+                                            Object fbRaw = fbRes.getClass().getMethod("getText").invoke(fbRes);
+                                            if (fbRaw instanceof String) {
+                                                String fbText = ((String) fbRaw).trim();
+                                                if (!fbText.isEmpty()) {
+                                                    text = fbText;
+                                                    snapMethod = "greedy_empty_rescue";
+                                                }
                                             }
                                         }
+                                    } finally {
+                                        try { fbStream.getClass().getMethod("release").invoke(fbStream); } catch (Throwable ignored) {}
                                     }
                                 } finally {
-                                    try { fbStream.getClass().getMethod("release").invoke(fbStream); } catch (Throwable ignored) {}
+                                    try { fbRec.getClass().getMethod("release").invoke(fbRec); } catch (Throwable ignored) {}
                                 }
                             }
                         }

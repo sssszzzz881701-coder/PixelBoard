@@ -54,6 +54,9 @@ public final class GboardVoiceSelectorSettings {
     public static final String PREF_CLOUD_ANIM_MODE = "pref_reiko_cloud_anim_mode";
     public static final String CLOUD_ANIM_TELEPROMPTER = "teleprompter";
     public static final String CLOUD_ANIM_MIST = "mist";
+    public static final String PREF_CLOUD_LINE_MODE = "pref_reiko_cloud_line_mode";
+    public static final String CLOUD_LINE_ONE = "1line";
+    public static final String CLOUD_LINE_TWO = "2line";
     public static final String PREF_CLOUD_STYLE = "pref_reiko_cloud_style";
     public static final String CLOUD_STYLE_GLASS_PILL = "glass_pill";
     public static final String CLOUD_STYLE_FROSTED_BAR = "frosted_bar";
@@ -78,7 +81,7 @@ public final class GboardVoiceSelectorSettings {
     public static final String PREF_VAD_THRESHOLD = "pref_reiko_vad_threshold";
     public static final float VAD_THRESHOLD_DEFAULT = 0.18f;
     public static final String PREF_VAD_MIN_SILENCE_S = "pref_reiko_vad_min_silence_s";
-    public static final float VAD_MIN_SILENCE_DEFAULT = 1.15f;
+    public static final float VAD_MIN_SILENCE_DEFAULT = 0.70f;
     public static final String PREF_LOCAL_LLM_ENABLED = "pref_reiko_local_llm_enabled";
     public static final String PREF_LOCAL_LLM_MODEL = "pref_reiko_local_llm_model";
     public static final String PREF_LOCAL_LLM_ENDPOINT = "pref_reiko_local_llm_endpoint";
@@ -556,6 +559,19 @@ public final class GboardVoiceSelectorSettings {
         return CLOUD_ANIM_MIST.equals(v) ? CLOUD_ANIM_MIST : CLOUD_ANIM_TELEPROMPTER;
     }
 
+    public static boolean isCloudTwoLineMode(Context context) {
+        if (context == null) return false;
+        SharedPreferences p = prefs(context);
+        String v = p == null ? CLOUD_LINE_ONE : p.getString(PREF_CLOUD_LINE_MODE, CLOUD_LINE_ONE);
+        return CLOUD_LINE_TWO.equals(v);
+    }
+
+    public static void setCloudTwoLineMode(Context context, boolean twoLine) {
+        if (context == null) return;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putString(PREF_CLOUD_LINE_MODE, twoLine ? CLOUD_LINE_TWO : CLOUD_LINE_ONE).commit();
+    }
+
     public static void setCloudAnimMode(Context context, String mode) {
         if (context == null) return;
         String safe = CLOUD_ANIM_MIST.equals(mode) ? CLOUD_ANIM_MIST : CLOUD_ANIM_TELEPROMPTER;
@@ -765,7 +781,7 @@ public final class GboardVoiceSelectorSettings {
         if (context == null) return VAD_MIN_SILENCE_DEFAULT;
         SharedPreferences p = prefs(context);
         float v = p == null ? VAD_MIN_SILENCE_DEFAULT : p.getFloat(PREF_VAD_MIN_SILENCE_S, VAD_MIN_SILENCE_DEFAULT);
-        if (Math.abs(v - 0.65f) < 0.015f) v = VAD_MIN_SILENCE_DEFAULT;
+        // 29.13: Preserve user-calibrated values; new default is 0.70 s.
         return Math.max(0.35f, Math.min(2.00f, v));
     }
 
