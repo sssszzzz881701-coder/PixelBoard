@@ -156,7 +156,7 @@ public final class ReikoVoicePillOverlay {
                     currentCloudBg.setAlpha(Math.min(1.0f, 0.92f + smoothedEnergy * 0.08f));
                     currentCloudBg.setDecoding(decodingMode);
                 }
-                // 29.13: 120 Hz GPU teleprompter (default 1-line from 27/28) or optional 2-line smooth view
+                // 29.14: 120 Hz GPU teleprompter (default 1-line from 27/28) or optional 2-line smooth view
                 if (hasPartialText && currentOrbLabel != null) {
                     if (!twoLineMode && currentMarqueeViewport != null) {
                         int vpW = currentMarqueeViewport.getWidth();
@@ -232,7 +232,7 @@ public final class ReikoVoicePillOverlay {
         }
         if (root != null) {
             try {
-                // 29.13: API 35+ View.setRequestedFrameRate(float) (View.setFrameRate does not exist!)
+                // 29.14: API 35+ View.setRequestedFrameRate(float) (View.setFrameRate does not exist!)
                 if (cachedSetFrameRateMethod == null) {
                     cachedSetFrameRateMethod = View.class.getMethod("setRequestedFrameRate", float.class);
                 }
@@ -459,7 +459,7 @@ public final class ReikoVoicePillOverlay {
                     // Re-sync × popup after fixed-width layout settles on first recognized word
                     syncCancelPopupPosition(true);
                 }
-                // 29.13: Respect user-selected 1-line GPU teleprompter vs optional 2-line mode
+                // 29.14: Respect user-selected 1-line GPU teleprompter vs optional 2-line mode
                 try {
                     twoLineMode = GboardVoiceSelectorSettings.isCloudTwoLineMode(currentOrbLabel.getContext());
                 } catch (Throwable ignored) {}
@@ -623,7 +623,7 @@ public final class ReikoVoicePillOverlay {
             return;
         }
         twDisplayedLen = twCommitted.length();
-        int maxWindow = 110; // 29.13: Smooth 2-line tail cap (no harsh 48-char page wipes!)
+        int maxWindow = 110; // 29.14: Smooth 2-line tail cap (no harsh 48-char page wipes!)
         if (twDisplayedLen - twPageStart > maxWindow) {
             int targetStart = twDisplayedLen - maxWindow;
             int nextSpace = twCommitted.indexOf(' ', targetStart);
@@ -1301,10 +1301,10 @@ public final class ReikoVoicePillOverlay {
      * Reusable rounded capsule / glass-pill background shared by live overlay and settings preview.
      * Supports 3 styles: glass_pill (Капсула), frosted_bar (Плашка), neon_pill (Неон).
      */
-    private static final class CloudGlowBgView extends View {
+    public static final class CloudGlowBgView extends View {
         private RadialGradient[] cachedLobeShaders;
-        private int cachedShaderW = -1;
-        private int cachedShaderH = -1;
+        private float cachedShaderW = -1f;
+        private float cachedShaderH = -1f;
         private float cachedShaderOpacity = -1f;
         private float cachedShaderViolet = -1f;
         private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);

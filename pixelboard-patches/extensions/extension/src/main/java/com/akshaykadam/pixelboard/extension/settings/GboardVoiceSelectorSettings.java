@@ -57,6 +57,7 @@ public final class GboardVoiceSelectorSettings {
     public static final String PREF_CLOUD_LINE_MODE = "pref_reiko_cloud_line_mode";
     public static final String CLOUD_LINE_ONE = "1line";
     public static final String CLOUD_LINE_TWO = "2line";
+    public static final String PREF_AUTO_COPY_MISSED_TO_CLIPBOARD = "pref_reiko_auto_copy_missed_to_clipboard";
     public static final String PREF_CLOUD_STYLE = "pref_reiko_cloud_style";
     public static final String CLOUD_STYLE_GLASS_PILL = "glass_pill";
     public static final String CLOUD_STYLE_FROSTED_BAR = "frosted_bar";
@@ -572,6 +573,18 @@ public final class GboardVoiceSelectorSettings {
         if (p != null) p.edit().putString(PREF_CLOUD_LINE_MODE, twoLine ? CLOUD_LINE_TWO : CLOUD_LINE_ONE).commit();
     }
 
+    public static boolean isAutoCopyMissedToClipboard(Context context) {
+        if (context == null) return true;
+        SharedPreferences p = prefs(context);
+        return p == null || p.getBoolean(PREF_AUTO_COPY_MISSED_TO_CLIPBOARD, true);
+    }
+
+    public static void setAutoCopyMissedToClipboard(Context context, boolean enabled) {
+        if (context == null) return;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putBoolean(PREF_AUTO_COPY_MISSED_TO_CLIPBOARD, enabled).commit();
+    }
+
     public static void setCloudAnimMode(Context context, String mode) {
         if (context == null) return;
         String safe = CLOUD_ANIM_MIST.equals(mode) ? CLOUD_ANIM_MIST : CLOUD_ANIM_TELEPROMPTER;
@@ -781,7 +794,7 @@ public final class GboardVoiceSelectorSettings {
         if (context == null) return VAD_MIN_SILENCE_DEFAULT;
         SharedPreferences p = prefs(context);
         float v = p == null ? VAD_MIN_SILENCE_DEFAULT : p.getFloat(PREF_VAD_MIN_SILENCE_S, VAD_MIN_SILENCE_DEFAULT);
-        // 29.13: Preserve user-calibrated values; new default is 0.70 s.
+        // 29.14: Preserve user-calibrated values; new default is 0.70 s.
         return Math.max(0.35f, Math.min(2.00f, v));
     }
 

@@ -3,6 +3,8 @@ package com.akshaykadam.pixelboard.extension.govorun;
 import android.Manifest;
 import android.app.ActivityOptions;
 import android.app.PendingIntent;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -164,7 +166,7 @@ public final class ReikoVoiceRouter {
     }
 
     /**
-     * 29.13: Sliding-window text stitcher for offline GigaAM-v4 simulated streaming.
+     * 29.14: Sliding-window text stitcher for offline GigaAM-v4 simulated streaming.
      * Aligns each new 3.0-4.0s window against the FULL visible text (rolling prefix + live tail)
      * using suffix-prefix overlap (with maxSkip=2 for clipped left syllables and explicit punct ranks),
      * plus frozenBridgeTail to mask silero_vad final-decode pauses with zero text rollback or freeze.
@@ -1090,7 +1092,7 @@ public final class ReikoVoiceRouter {
                                 }
                             }
 
-                            // 29.13: Sliding-window stitched partial + silence-gate (350 ms) to eliminate DECODE_LOCK starvation
+                            // 29.14: Sliding-window stitched partial + silence-gate (350 ms) to eliminate DECODE_LOCK starvation
                             boolean speechActiveForPartial = usingSilero
                                     ? (sileroVad.isSpeechDetected() || recentPeakRms >= 140)
                                     : (recentPeakRms >= 140);
@@ -1111,7 +1113,7 @@ public final class ReikoVoiceRouter {
                                 recentPeakRms = 0;
                                 byte[] rawTail = activePcm.toByteArray();
                                 final boolean longRun = (nowMs - startMs) >= 35000L;
-                                final int maxPartialBytes = (!speechActiveForPartial || longRun) ? 96000 : 128000; // 29.13: 4.0s (3.0s on long/quiet)
+                                final int maxPartialBytes = (!speechActiveForPartial || longRun) ? 96000 : 128000; // 29.14: 4.0s (3.0s on long/quiet)
                                 final byte[] tailSnap = rawTail.length > maxPartialBytes
                                         ? java.util.Arrays.copyOfRange(rawTail, rawTail.length - maxPartialBytes, rawTail.length)
                                         : rawTail;
@@ -1394,11 +1396,14 @@ public final class ReikoVoiceRouter {
                     }
                     if (!committed) {
                         ReikoVoiceDraftStore.addDraft(appCtx, trimmed);
+                        boolean copied = copyMissedTextToClipboard(appCtx, trimmed);
                         try {
                             ReikoVoiceLogger.logEvent(appCtx, "DRAFT", "saved_commit_false",
-                                    new JSONObject().put("len", trimmed.length()));
+                                    new JSONObject().put("len", trimmed.length()).put("clip", copied));
                         } catch (Throwable ignored) {}
-                        toast(appCtx, "Не успела в поле — сохранила в черновики голоса");
+                        toast(appCtx, copied
+                                ? "Не успела в поле — скопировала в буфер и черновики"
+                                : "Не успела в поле — сохранила в черновики голоса");
                     } else {
                         if (shouldImprove) {
                             ReikoAiFloatingOverlay.showUndoAfterVoiceImprove(
@@ -1406,22 +1411,41 @@ public final class ReikoVoiceRouter {
                         }
                         if (backupOnHide) {
                             ReikoVoiceDraftStore.addDraft(appCtx, trimmed);
+                            boolean copied = copyMissedTextToClipboard(appCtx, trimmed);
                             try {
                                 ReikoVoiceLogger.logEvent(appCtx, "DRAFT", "saved_after_kb_hidden",
-                                        new JSONObject().put("len", trimmed.length()));
+                                        new JSONObject().put("len", trimmed.length()).put("clip", copied));
                             } catch (Throwable ignored) {}
                         }
                     }
                 } else {
                     ReikoVoiceDraftStore.addDraft(appCtx, trimmed);
+                    boolean copied = copyMissedTextToClipboard(appCtx, trimmed);
                     try {
                         ReikoVoiceLogger.logEvent(appCtx, "DRAFT", "saved_no_ic",
-                                new JSONObject().put("len", trimmed.length()));
+                                new JSONObject().put("len", trimmed.length()).put("clip", copied));
                     } catch (Throwable ignored) {}
-                    toast(appCtx, "Не успела в поле — сохранила в черновики голоса");
+                    toast(appCtx, copied
+                            ? "Не успела в поле — скопировала в буфер и черновики"
+                            : "Не успела в поле — сохранила в черновики голоса");
                 }
             }
         });
+    }
+
+    private static boolean copyMissedTextToClipboard(Context appCtx, String text) {
+        if (appCtx == null || text == null || text.isEmpty()) return false;
+        try {
+            if (!GboardVoiceSelectorSettings.isAutoCopyMissedToClipboard(appCtx)) {
+                return false;
+            }
+            ClipboardManager cm = (ClipboardManager) appCtx.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm == null) return false;
+            cm.setPrimaryClip(ClipData.newPlainText("Рэйко (голос)", text));
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     private static void startAdaptiveSession(

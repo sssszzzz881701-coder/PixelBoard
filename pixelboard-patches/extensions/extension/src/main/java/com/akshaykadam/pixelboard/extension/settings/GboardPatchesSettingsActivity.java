@@ -2566,7 +2566,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                 updateToolbarInsets(resolveTopInset(insets));
                 int bottomInset = resolveBottomInset(insets);
                 if (contentScrollView != null) {
-                    // 29.13: footerVersionView below contentScrollView already absorbs bottomInset
+                    // 29.14: footerVersionView below contentScrollView already absorbs bottomInset
                     int bottomPadding = keyboardPreviewController == null
                             ? 0
                             : keyboardPreviewController.contentBottomPadding(0);
@@ -3582,6 +3582,16 @@ public final class GboardPatchesSettingsActivity extends Activity
                     GboardVoiceSelectorSettings.setVadNsEnabled(context, value);
                     renderCurrentScreenSafely();
                 }));
+        boolean autoCopyMissedOn = GboardVoiceSelectorSettings.isAutoCopyMissedToClipboard(context);
+        engineVoiceRows.add(new GboardPatchesSettingsContract.ToggleRow(
+                "Автокопирование в буфер при срыве",
+                "Если клавиатура свернулась или текст не успел в поле, он копируется во временный буфер (чип в тулбаре).",
+                true,
+                autoCopyMissedOn,
+                value -> {
+                    GboardVoiceSelectorSettings.setAutoCopyMissedToClipboard(context, value);
+                    renderCurrentScreenSafely();
+                }));
         boolean headsetLeOn = GboardVoiceSelectorSettings.isHeadsetLeEnabled(context);
         soundHeadsetRows.add(new GboardPatchesSettingsContract.ToggleRow(
                 "OnePlus Buds Pro 4 (LE Audio / гарнитура)",
@@ -4409,10 +4419,10 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> aboutRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Версия сборки: (261223-0925-29.13) Рэйко",
+                "Версия сборки: (261223-0925-29.14) Рэйко",
                 "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
                 true,
-                () -> Toast.makeText(context, "Рэйко 261223-0925-29.13 • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+                () -> Toast.makeText(context, "Рэйко 261223-0925-29.14 • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
 
         // 0925-20: Clean thematic grouping + live 3-variant menu switcher (Табы / Хаб 2×2 / Аккордеон)
         String curLayout = GboardVoiceSelectorSettings.getSettingsLayout(context);

@@ -1,3 +1,9 @@
+## 261223-0925-29.14 (2026-12-28)
+- Fix compile errors from 29.13: `CloudGlowBgView` visibility changed to `public static final class`, `cachedShaderW/H` changed from `int` to `float`.
+- Added auto-copy of missed/hidden dictation text to system `ClipboardManager` (1-tap toolbar chip) in `ReikoVoiceRouter.commitFinalTextToIc` (`!committed`, `ic == null`, `backupOnHide`).
+- Added settings toggle **«Автокопирование в буфер при срыве»** (default: enabled) in `GboardVoiceSelectorSettings` & `GboardPatchesSettingsActivity`.
+- Includes all changes planned in 29.13 (`SlidingWindowTextStitcher`, 1-line/2-line toggle, pinned settings tabs, `max_speech_s = 8.0`, `VAD_MIN_SILENCE_DEFAULT = 0.70f`, `View.setRequestedFrameRate(float)`).
+
 ## 1.4.2-voice-step4-eva14-0925-29.13 (261223-0925-29.13)
 
 ### Главное в 29.13
