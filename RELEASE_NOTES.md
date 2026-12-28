@@ -1,7 +1,3 @@
-## 1.4.2-voice-step4-eva14-0600-29.16 (2026-12-28)
-
-Стыки окон диктовки, пунктуация, телесуфлёр и голосовое облако. Проверки голосовых библиотек в CI.
-
 ## 1.4.2-voice-step4-eva14-0925-29.15 (2026-12-28)
 - **Fix double repeats & partial rollbacks (`ReikoVoiceRouter.SlidingWindowTextStitcher`):**
   - Added missing `liveTail.clear()` in `hold_interior` (eliminates exact tail doubling).

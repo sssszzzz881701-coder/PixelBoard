@@ -294,8 +294,7 @@ public final class ReikoVoiceRouter {
                 } else {
                     rollingPrefix.clear();
                     rollingPrefix.addAll(anchored.subList(0, bestAnchorStart));
-                    liveTail = new java.util.ArrayList<String>(anchored.subList(bestAnchorStart, matchEndAnchor));
-                    liveTail.addAll(curr.subList(tailStartInCurr, curr.size()));
+                    liveTail = new java.util.ArrayList<String>(curr.subList(bestSkip, curr.size()));
                     lastStitchMode = bestSkip > 0 ? "skip_overlap" : "overlap";
                 }
             } else {
@@ -404,7 +403,7 @@ public final class ReikoVoiceRouter {
         }
 
         private static String mergeWordPunct(String oldW, String newW) {
-            return normWord(newW).equals(normWord(oldW)) && punctRank(oldW) > punctRank(newW) ? oldW : newW;
+            return punctRank(newW) > punctRank(oldW) ? newW : oldW;
         }
 
         private static String renderWords(java.util.List<String> a, java.util.List<String> b) {
@@ -778,29 +777,11 @@ public final class ReikoVoiceRouter {
         return t;
     }
 
-    // Lowest-energy 40 ms in the last 640 ms. Carry the remainder exactly once.
-    private static int quietBoundary(byte[] pcm) {
-        if (pcm.length < 64000) return pcm.length;
-        long best = Long.MAX_VALUE;
-        int split = pcm.length;
-        for (int mid = pcm.length - 5120; mid >= pcm.length - 20480; mid -= 320) {
-            long energy = 0;
-            for (int j = mid - 640; j < mid + 640; j += 2) {
-                int sample = (pcm[j] & 255) | (pcm[j + 1] << 8);
-                energy += (long) sample * sample;
-            }
-            if (energy < best) { best = energy; split = mid; }
-        }
-        return split;
-    }
-
-    private static boolean opensGroup(char last) { return "«„“([{".indexOf(last) >= 0; }
-
     private static void appendWithSpace(StringBuilder sb, String chunk) {
         if (chunk == null) return;
         String clean = chunk.trim();
         if (clean.isEmpty()) return;
-        if (sb.length() > 0 && !opensGroup(sb.charAt(sb.length()-1)) && !startsWithClosingPunct(clean)) {
+        if (sb.length() > 0 && !startsWithClosingPunct(clean)) {
             sb.append(' ');
         }
         sb.append(clean);
@@ -953,6 +934,7 @@ public final class ReikoVoiceRouter {
                 double sumSq = 0.0;
                 long sampleCount = 0L;
                 long startMs = SystemClock.uptimeMillis();
+                long chunkStartMs = startMs;
                 long silenceStartMs = 0L;
                 int speechFrames = 0;
                 boolean speechNotified = false;
@@ -1048,7 +1030,7 @@ public final class ReikoVoiceRouter {
                                         }
                                         engineMs = SystemClock.uptimeMillis() - tEng0;
                                         long tPost0 = SystemClock.uptimeMillis();
-                                        if (seg.floatSamples == null) cutText = filterInterjectionOnly(cutText);
+                                        cutText = filterInterjectionOnly(cutText);
                                         cutText = ReikoTextCorrector.applyPostFilter(appCtx, cutText);
                                         postMs = SystemClock.uptimeMillis() - tPost0;
                                         if (!cutText.isEmpty()) {
@@ -1126,7 +1108,6 @@ public final class ReikoVoiceRouter {
                     long lastPartialMs = startMs;
                     int recentPeakRms = 0;
                     boolean sileroCutEmitted = false;
-                    boolean vadActive = usingSilero;
                     final AtomicBoolean partialBusy = new AtomicBoolean(false);
                     long sileroSilenceStartMs = 0L;
                     int holdWarnStage = 0; // 0=none, 1=5s red/flicker, 2=3s vib, 3=2s vib, 4=1s vib
@@ -1224,13 +1205,10 @@ public final class ReikoVoiceRouter {
                                 ReikoVoicePillOverlay.updateRms(chunkRms);
                             }
 
-                            if (vadActive) {
+                            if (usingSilero) {
                                 sileroVad.acceptPcm16(chunk, read);
                                 List<float[]> readySegs = sileroVad.drainSegments();
-                                if (sileroVad.hasFailed()) {
-                                    vadActive = false;
-                                    ReikoVoiceLogger.log(appCtx, "GIGAAM", "vad_error_rms_fallback");
-                                } else if (!readySegs.isEmpty()) {
+                                if (!readySegs.isEmpty()) {
                                     boolean firstCut = !sileroCutEmitted;
                                     sileroCutEmitted = true;
                                     byte[] rawSoFar = firstCut ? activePcm.toByteArray() : null;
@@ -1251,6 +1229,7 @@ public final class ReikoVoiceRouter {
                                         }
                                     }
                                     activePcm.reset();
+                                    chunkStartMs = nowMs;
                                     sileroSilenceStartMs = 0L;
                                     stitcher.onSegmentCut();
                                 }
@@ -1259,25 +1238,23 @@ public final class ReikoVoiceRouter {
                                 } else {
                                     sileroSilenceStartMs = 0L;
                                 }
-                            }
-                            if (!vadActive) {
+                            } else {
+                                // Async RMS fallback (no hard 25s blind cut; splits on natural >= 400 ms pauses after 4s, safety cap 22s)
                                 if (chunkRms < 140) {
                                     if (silenceStartMs == 0L) silenceStartMs = nowMs;
                                 } else {
                                     silenceStartMs = 0L;
                                 }
-                                long chunkDurMs = activePcm.size() / 32L;
+                                long chunkDurMs = nowMs - chunkStartMs;
                                 long silenceDurMs = silenceStartMs > 0L ? (nowMs - silenceStartMs) : 0L;
                                 boolean shouldCut = (chunkDurMs >= 4000L && silenceDurMs >= 400L) || (chunkDurMs >= 10000L);
                                 if (shouldCut && activePcm.size() >= 19200) {
-                                    byte[] block = activePcm.toByteArray();
-                                    int end = silenceDurMs >= 160L ? block.length : quietBoundary(block);
-                                    byte[] cutBytes = end == block.length ? block : java.util.Arrays.copyOf(block, end);
+                                    final byte[] cutBytes = activePcm.toByteArray();
                                     activePcm.reset();
-                                    activePcm.write(block, end, block.length - end);
+                                    chunkStartMs = nowMs;
                                     silenceStartMs = 0L;
                                     stitcher.onSegmentCut();
-                                    pendingFinalDecodes.incrementAndGet(); decodeQueue.offer(new AudioSegment(null, cutBytes, false, silenceDurMs >= 160L ? "rms_pause" : "rms_valley"));
+                                    pendingFinalDecodes.incrementAndGet(); decodeQueue.offer(new AudioSegment(null, cutBytes, false, "rms_pause"));
                                     try {
                                         ReikoVoiceLogger.logEvent(appCtx, "GIGAAM", "VAD_CUT",
                                                 new JSONObject().put("chunk_ms", chunkDurMs).put("silence_ms", silenceDurMs).put("bytes", cutBytes.length));
@@ -1286,10 +1263,10 @@ public final class ReikoVoiceRouter {
                             }
 
                             // 29.15: Sliding-window stitched partial + silence-gate (350 ms) to eliminate DECODE_LOCK starvation
-                            boolean speechActiveForPartial = vadActive
+                            boolean speechActiveForPartial = usingSilero
                                     ? (sileroVad.isSpeechDetected() || recentPeakRms >= 140)
                                     : (recentPeakRms >= 140);
-                            long curSilMs = vadActive
+                            long curSilMs = usingSilero
                                     ? (sileroSilenceStartMs > 0L ? (nowMs - sileroSilenceStartMs) : 0L)
                                     : (silenceStartMs > 0L ? (nowMs - silenceStartMs) : 0L);
                             boolean silenceGateBlocked = curSilMs >= 350L;
@@ -1340,7 +1317,7 @@ public final class ReikoVoiceRouter {
                                             }
                                             if (!partialTail.isEmpty()) {
                                                 String stitched = stitcher.updatePartial(partialTail, capturedEpoch);
-                                                if (capturedEpoch != stitcher.getSegmentEpoch() || pendingFinalDecodes.get() != 0) {
+                                                if ("stale_epoch".equals(stitcher.getLastStitchMode())) {
                                                     droppedReason = "stale_epoch";
                                                     return;
                                                 }
@@ -1348,9 +1325,7 @@ public final class ReikoVoiceRouter {
                                                 synchronized (committedChunks) {
                                                     prefix = committedChunks.toString();
                                                 }
-                                                StringBuilder preview = new StringBuilder(prefix);
-                                                appendWithSpace(preview, stitched);
-                                                String combined = preview.toString();
+                                                String combined = prefix.isEmpty() ? stitched : (prefix + " " + stitched);
                                                 ReikoVoicePillOverlay.updatePartialText(combined);
                                                 ReikoFluidCloudController.updateLiveStats(appCtx, countWords(combined), fluidModelLabel);
                                                 try {
@@ -1415,13 +1390,8 @@ public final class ReikoVoiceRouter {
                         if (!sileroCutEmitted && tailRaw.length >= 3200 && tailRaw.length <= 576000) {
                             pendingFinalDecodes.incrementAndGet();
                             decodeQueue.offer(new AudioSegment(null, tailRaw, false, "whole_pcm"));
-                        } else if (vadActive) {
+                        } else if (usingSilero) {
                             List<float[]> tailSegs = sileroVad.flushAndDrain();
-                            if (sileroVad.hasFailed() && tailRaw.length >= 3200) {
-                                tailSegs.clear();
-                                pendingFinalDecodes.incrementAndGet();
-                                decodeQueue.offer(new AudioSegment(null, tailRaw, false, "vad_flush_recovery"));
-                            }
                             for (float[] segSamples : tailSegs) {
                                 pendingFinalDecodes.incrementAndGet(); decodeQueue.offer(new AudioSegment(segSamples, null, false, "silero_flush"));
                             }
@@ -1430,37 +1400,14 @@ public final class ReikoVoiceRouter {
                         }
                         decodeQueue.offer(new AudioSegment(null, null, true, "eof"));
                         try {
-                            long deadline = SystemClock.uptimeMillis() + Math.min(90000L,
-                                    15000L + 4500L * pendingFinalDecodes.get());
-                            while (decoderThread.isAlive() && !sessionCancelled.get()
-                                    && !CANCELLED.get() && sessionId.equals(activeSessionId)
-                                    && SystemClock.uptimeMillis() < deadline) {
-                                decoderThread.join(250L);
-                            }
-                        } catch (InterruptedException interrupted) {
-                            Thread.currentThread().interrupt();
-                        }
-                        if (decoderThread.isAlive() && sessionId.equals(activeSessionId)
-                                && !CANCELLED.get() && !sessionCancelled.get()) {
-                            sessionCancelled.set(true);
-                            decodeQueue.clear();
-                            decodeQueue.offer(new AudioSegment(null, null, true, "timeout"));
-                            String draft;
-                            synchronized (committedChunks) { draft = committedChunks.toString().trim(); }
-                            if (!draft.isEmpty()) ReikoVoiceDraftStore.addDraft(appCtx, draft);
-                            toast(appCtx, draft.isEmpty() ? "Время распознавания истекло" :
-                                    "Время распознавания истекло. Часть текста сохранена в черновиках");
-                            return;
-                        }
+                            decoderThread.join(15000L);
+                        } catch (Throwable ignored) {}
 
                         String finalText;
                         synchronized (committedChunks) {
                             finalText = committedChunks.toString().trim();
                         }
-                        // Each segment has already passed through the personal dictionary.
-                        if (GboardVoiceSelectorSettings.isPostFilterEnabled(appCtx)) {
-                            finalText = ReikoTextCorrector.formatBoundaries(finalText);
-                        }
+                        finalText = ReikoTextCorrector.applyPostFilter(appCtx, finalText);
                         if (debugWavOn) {
                             byte[] dbgRaw = fullDebugPcm.toByteArray();
                             ReikoAudioDebugStore.saveSample(appCtx, dbgRaw, dbgRaw.length, durMs, rms, finalText, CANCELLED.get());
@@ -1521,7 +1468,7 @@ public final class ReikoVoiceRouter {
     private static boolean startsWithClosingPunct(String s) {
         if (s == null || s.isEmpty()) return false;
         char c = s.charAt(0);
-        return c == '.' || c == ',' || c == '!' || c == '?' || c == ':' || c == ';' || c == ')' || c == ']' || c == '}' || c == '”' || c == '…' || c == '\u00BB';
+        return c == '.' || c == ',' || c == '!' || c == '?' || c == ':' || c == ';' || c == ')' || c == ']' || c == '\u00BB';
     }
 
     private static void updateInlineComposing(final String partial) {
@@ -1541,7 +1488,7 @@ public final class ReikoVoiceRouter {
                     CharSequence before = ic.getTextBeforeCursor(4, 0);
                     if (before != null && before.length() > 0) {
                         char last = before.charAt(before.length() - 1);
-                        if (!Character.isWhitespace(last) && !opensGroup(last) && !startsWithClosingPunct(trimmed)) {
+                        if (!Character.isWhitespace(last) && !startsWithClosingPunct(trimmed)) {
                             prefix = " ";
                         }
                     }
@@ -1614,7 +1561,7 @@ public final class ReikoVoiceRouter {
                         CharSequence before = ic.getTextBeforeCursor(4, 0);
                         if (before != null && before.length() > 0) {
                             char last = before.charAt(before.length() - 1);
-                            if (!Character.isWhitespace(last) && !opensGroup(last) && !startsWithClosingPunct(trimmed)) {
+                            if (!Character.isWhitespace(last) && !startsWithClosingPunct(trimmed)) {
                                 prefix = " ";
                             }
                         }
