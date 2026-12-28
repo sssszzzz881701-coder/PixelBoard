@@ -100,6 +100,8 @@ public final class ReikoVoicePillOverlay {
     private static final float TW_DISSOLVE_DURATION_SEC = 0.32f;
     private static final int TW_PAGE_SOFT_LIMIT = 46;
     private static boolean twoLineMode = false;
+    private static boolean telegram3LineMode = true;
+    private static int liveTailAccentColor = 0xFF5EB8FF;
     private static long lastFrameNanos = 0L;
     private static java.lang.reflect.Method cachedSetFrameRateMethod = null;
     private static String lastMistChunk = "";
@@ -520,25 +522,73 @@ public final class ReikoVoicePillOverlay {
 
     private static int marqueeStart;
 
+    /**
+     * 29.23: Telegram-style split live update (settled crisp white + active stabilizing tail in accent color).
+     */
+    public static void updateTelegramLiveText(final String settled, final String liveTail) {
+        final String s = settled == null ? "" : settled.trim();
+        final String t = liveTail == null ? "" : liveTail.trim();
+        if (s.isEmpty() && t.isEmpty()) return;
+        MAIN.post(new Runnable() {
+            @Override
+            public void run() {
+                if (!showing || decodingMode || holdSmartNoTextMode || currentOrbLabel == null) return;
+                if (!hasPartialText) {
+                    hasPartialText = true;
+                    speechStarted = true;
+                    showOrbCancelButtonIfNeeded();
+                    orbCollapsed = false;
+                }
+                SpannableStringBuilder ssb = new SpannableStringBuilder();
+                if (!s.isEmpty()) {
+                    ssb.append(s);
+                }
+                if (!t.isEmpty()) {
+                    if (ssb.length() > 0) ssb.append(' ');
+                    int tailStart = ssb.length();
+                    ssb.append(t);
+                    ssb.setSpan(new ForegroundColorSpan(liveTailAccentColor), tailStart, ssb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    ssb.setSpan(new StyleSpan(Typeface.BOLD), tailStart, ssb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                }
+                // Keep bottom ~160 chars so 3 lines always show the newest words cleanly
+                if (telegram3LineMode && ssb.length() > 165) {
+                    int cut = ssb.length() - 150;
+                    while (cut < ssb.length() && !Character.isWhitespace(ssb.charAt(cut))) cut++;
+                    if (cut < ssb.length() - 10) {
+                        ssb.delete(0, cut + 1);
+                    }
+                }
+                currentOrbLabel.setText(ssb, TextView.BufferType.SPANNABLE);
+            }
+        });
+    }
+
     private static CharSequence formatLastWordSoftAlpha(String text) {
         SpannableStringBuilder ssb = new SpannableStringBuilder(text);
         int end = text.length();
         while (end > 0 && Character.isWhitespace(text.charAt(end - 1))) {
             end--;
         }
+        // Highlight last 2-3 stabilizing words in Telegram accent color when in 3-line mode
+        int wordsToHighlight = telegram3LineMode ? 3 : 1;
         int start = 0;
+        int foundSpaces = 0;
         for (int i = end - 1; i >= 0; i--) {
             if (Character.isWhitespace(text.charAt(i))) {
-                start = i + 1;
-                break;
+                foundSpaces++;
+                if (foundSpaces >= wordsToHighlight) {
+                    start = i + 1;
+                    break;
+                }
             }
         }
-        if (start > 0) {
-            ssb.setSpan(new android.text.style.ForegroundColorSpan(0xFFF8FAFC), 0, start, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        }
         if (start < end) {
-            // ~68% alpha for the live tail word: crisp contrast with zero StyleSpan width jitter
-            ssb.setSpan(new android.text.style.ForegroundColorSpan(0xDDF8FAFC), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            if (telegram3LineMode) {
+                ssb.setSpan(new ForegroundColorSpan(liveTailAccentColor), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                ssb.setSpan(new StyleSpan(Typeface.BOLD), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            } else {
+                ssb.setSpan(new ForegroundColorSpan(0xDDF8FAFC), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
         }
         return ssb;
     }
@@ -1282,9 +1332,12 @@ public final class ReikoVoicePillOverlay {
         label.setText("Слушаю…");
         label.setTextColor(Color.parseColor("#F8FAFC"));
         float userSp = GboardVoiceSelectorSettings.getCloudTextSp(ctx);
-        twoLineMode = GboardVoiceSelectorSettings.isCloudTwoLineMode(ctx);
+        telegram3LineMode = GboardVoiceSelectorSettings.isCloudTelegram3LineMode(ctx);
+        liveTailAccentColor = GboardVoiceSelectorSettings.ACCENT_NEON_PINK.equals(
+                GboardVoiceSelectorSettings.getCloudLiveTailAccent(ctx)) ? 0xFFFF7AD9 : 0xFF5EB8FF;
+        twoLineMode = telegram3LineMode || GboardVoiceSelectorSettings.isCloudTwoLineMode(ctx);
         viewport.setAllowWrap(twoLineMode);
-        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, twoLineMode ? Math.min(userSp, 16f) : userSp);
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, telegram3LineMode ? Math.min(userSp, 14.5f) : (twoLineMode ? Math.min(userSp, 16f) : userSp));
         label.setShadowLayer(5f * d, 0f, 1.5f * d, Color.argb(215, 6, 4, 16));
         if (Build.VERSION.SDK_INT >= 28) {
             label.setTypeface(Typeface.create(Typeface.SANS_SERIF, 400, false));
@@ -1294,10 +1347,10 @@ public final class ReikoVoicePillOverlay {
         int barInsetY = 0;
         label.setPadding(0, barInsetY, Math.round(4f * d), barInsetY);
         label.setIncludeFontPadding(false);
-        label.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        label.setLineSpacing(0f, 1f);
-        int lines = twoLineMode ? 2 : 1;
-        if (label.getLineHeight() * lines > contentHeightPx) {
+        label.setGravity(Gravity.START | (telegram3LineMode ? Gravity.BOTTOM : Gravity.CENTER_VERTICAL));
+        label.setLineSpacing(0f, telegram3LineMode ? 1.08f : 1f);
+        int lines = telegram3LineMode ? 3 : (twoLineMode ? 2 : 1);
+        if (!telegram3LineMode && label.getLineHeight() * lines > contentHeightPx) {
             label.setTextSize(TypedValue.COMPLEX_UNIT_PX,
                     label.getTextSize() * (contentHeightPx - 2f) / (lines * label.getLineHeight()));
         }
@@ -1306,8 +1359,13 @@ public final class ReikoVoicePillOverlay {
             label.setHyphenationFrequency(android.text.Layout.HYPHENATION_FREQUENCY_NONE);
         }
         label.setSingleLine(!twoLineMode);
-        label.setLines(lines);
-        label.setLineSpacing(0f, 1.0f);
+        if (telegram3LineMode) {
+            label.setMaxLines(3);
+            label.setVerticalFadingEdgeEnabled(true);
+            label.setFadingEdgeLength(Math.round(16f * d));
+        } else {
+            label.setLines(lines);
+        }
         label.setEllipsize(null);
         label.setHorizontallyScrolling(!twoLineMode);
         viewport.addView(label);
@@ -1344,8 +1402,11 @@ public final class ReikoVoicePillOverlay {
         int initScreenW = decor.getWidth() > 0 ? decor.getWidth() : ctx.getResources().getDisplayMetrics().widthPixels;
         int targetCloudW = Math.round(initScreenW * (isFieldMode ? 0.62f : (GboardVoiceSelectorSettings.getCloudWidthPct(ctx) / 100f)));
         currentCloudDialog = null;
+        int effectiveCloudH = (telegram3LineMode && !isFieldMode)
+                ? Math.max(pillHeightPx, Math.round(80f * d))
+                : pillHeightPx;
         FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(
-                targetCloudW, pillHeightPx, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+                targetCloudW, effectiveCloudH, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         flp.topMargin = topMarginPx;
         decor.addView(root, flp);
         root.setAlpha(0f);

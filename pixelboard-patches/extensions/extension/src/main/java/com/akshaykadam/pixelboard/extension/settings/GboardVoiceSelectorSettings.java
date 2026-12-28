@@ -101,8 +101,13 @@ public final class GboardVoiceSelectorSettings {
     public static final String LEGACY_PREF_GOVORUN = "pref_govorun_voice_enabled";
     private static final String ENGINE_MIRROR_FILE = "reiko_voice_engine.txt";
 
+    public static final String ENGINE_TINYASR = "tinyasr";
     public static final String ENGINE_GIGAAM = "gigaam";
     public static final String ENGINE_GOVORUN = "govorun";
+    public static final String PREF_CLOUD_TELEGRAM_MODE = "pref_reiko_cloud_telegram_3line";
+    public static final String PREF_CLOUD_ACCENT_COLOR = "pref_reiko_cloud_accent_color";
+    public static final String ACCENT_TELEGRAM_BLUE = "blue";
+    public static final String ACCENT_NEON_PINK = "pink";
     public static final String ENGINE_RAMBLER = "rambler";
     public static final String ENGINE_STANDARD = "standard";
 
@@ -154,7 +159,8 @@ public final class GboardVoiceSelectorSettings {
     }
 
     private static boolean isValidEngine(String value) {
-        return ENGINE_GOVORUN.equals(value)
+        return ENGINE_TINYASR.equals(value)
+                || ENGINE_GOVORUN.equals(value)
                 || ENGINE_GIGAAM.equals(value)
                 || ENGINE_RAMBLER.equals(value)
                 || ENGINE_STANDARD.equals(value);
@@ -210,9 +216,35 @@ public final class GboardVoiceSelectorSettings {
     public static void ensureSyncedToDeviceStorage(Context context) {
         if (context == null) return;
         String mirror = readMirrorEngine(context);
-        if (!ENGINE_GIGAAM.equals(mirror)) {
+        if (!ENGINE_GIGAAM.equals(mirror) && !ENGINE_TINYASR.equals(mirror)) {
             setActiveEngine(context, ENGINE_GIGAAM);
         }
+    }
+
+    public static boolean isCloudTelegram3LineMode(Context context) {
+        if (context == null) return true;
+        SharedPreferences p = prefs(context);
+        return p == null || p.getBoolean(PREF_CLOUD_TELEGRAM_MODE, true);
+    }
+
+    public static void setCloudTelegram3LineMode(Context context, boolean enabled) {
+        if (context == null) return;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putBoolean(PREF_CLOUD_TELEGRAM_MODE, enabled).commit();
+    }
+
+    public static String getCloudLiveTailAccent(Context context) {
+        if (context == null) return ACCENT_TELEGRAM_BLUE;
+        SharedPreferences p = prefs(context);
+        String v = p == null ? ACCENT_TELEGRAM_BLUE : p.getString(PREF_CLOUD_ACCENT_COLOR, ACCENT_TELEGRAM_BLUE);
+        return ACCENT_NEON_PINK.equals(v) ? ACCENT_NEON_PINK : ACCENT_TELEGRAM_BLUE;
+    }
+
+    public static void setCloudLiveTailAccent(Context context, String color) {
+        if (context == null) return;
+        String safe = ACCENT_NEON_PINK.equals(color) ? ACCENT_NEON_PINK : ACCENT_TELEGRAM_BLUE;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putString(PREF_CLOUD_ACCENT_COLOR, safe).commit();
     }
 
     public static String getActiveEngine(Context context) {
@@ -850,9 +882,9 @@ public final class GboardVoiceSelectorSettings {
     }
 
     public static boolean isLocalLlmEnabled(Context context) {
-        if (context == null) return true;
+        if (context == null) return false;
         SharedPreferences p = prefs(context);
-        return p == null || p.getBoolean(PREF_LOCAL_LLM_ENABLED, true);
+        return p != null && p.getBoolean(PREF_LOCAL_LLM_ENABLED, false);
     }
 
     public static void setLocalLlmEnabled(Context context, boolean enabled) {
@@ -1042,11 +1074,11 @@ public final class GboardVoiceSelectorSettings {
     }
 
     public static String getLlmDefaultStyle(Context context) {
-        if (context == null) return LLM_STYLE_LIGHT;
+        if (context == null) return LLM_STYLE_COHERENT;
         SharedPreferences p = prefs(context);
-        String v = p == null ? LLM_STYLE_LIGHT : p.getString(PREF_LLM_DEFAULT_STYLE, LLM_STYLE_LIGHT);
-        if (LLM_STYLE_COHERENT.equals(v) || LLM_STYLE_SHORTER.equals(v)) return v;
-        return LLM_STYLE_LIGHT;
+        String v = p == null ? LLM_STYLE_COHERENT : p.getString(PREF_LLM_DEFAULT_STYLE, LLM_STYLE_COHERENT);
+        if (LLM_STYLE_LIGHT.equals(v) || LLM_STYLE_SHORTER.equals(v)) return v;
+        return LLM_STYLE_COHERENT;
     }
 
     public static void setLlmDefaultStyle(Context context, String style) {
@@ -1063,9 +1095,9 @@ public final class GboardVoiceSelectorSettings {
     }
 
     public static boolean isLlmAutoImproveEnabled(Context context) {
-        if (context == null) return true;
+        if (context == null) return false;
         SharedPreferences p = prefs(context);
-        return p == null || p.getBoolean(PREF_LLM_AUTO_IMPROVE, true);
+        return p != null && p.getBoolean(PREF_LLM_AUTO_IMPROVE, false);
     }
 
     public static void setLlmAutoImproveEnabled(Context context, boolean enabled) {

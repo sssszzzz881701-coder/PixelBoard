@@ -522,6 +522,7 @@ public final class ReikoVoiceRouter {
         TAP_TOGGLE_MODE.set(true);
         ReikoAiFloatingOverlay.setMicPulseOverlayVisible(GboardTrackpadRuntime.getCurrentIme(), true);
         String activeEngine = GboardVoiceSelectorSettings.getActiveEngine(context);
+        boolean isTinyAsr = GboardVoiceSelectorSettings.ENGINE_TINYASR.equals(activeEngine);
         boolean isGigaAm = GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(activeEngine);
         boolean govInstalled = ReikoGovorunApiContract.isGovorunInstalled(context);
         boolean recAudioOk = Build.VERSION.SDK_INT < 23
@@ -535,6 +536,15 @@ public final class ReikoVoiceRouter {
             d.put("ic", GboardTrackpadRuntime.getCurrentInputConnection() != null);
             ReikoVoiceLogger.logEvent(context, "TOGGLE", "start", d);
         } catch (Throwable ignored) {}
+        if (isTinyAsr) {
+            if (!recAudioOk) {
+                ReikoVoiceLogger.log(context, "PERM", "auto_request_record_audio");
+                requestRecordAudioPermissionFromMic(context);
+                return;
+            }
+            startInAppTinyAsrDictation(context, false);
+            return;
+        }
         if (isGigaAm) {
             if (!recAudioOk) {
                 ReikoVoiceLogger.log(context, "PERM", "auto_request_record_audio");
@@ -2286,6 +2296,137 @@ public final class ReikoVoiceRouter {
     private static void safeUnbind(Context ctx, ServiceConnection conn) {
         if (ctx == null || conn == null) return;
         try { ctx.unbindService(conn); } catch (Throwable ignored) {}
+    }
+
+    public static void triggerTinyAsrDownload(final Context context, final Runnable onUiRefresh) {
+        if (context == null) return;
+        final Context appCtx = context.getApplicationContext() != null ? context.getApplicationContext() : context;
+        if (ReikoTinyAsrManager.isModelReady(appCtx)) {
+            toast(appCtx, "TinyASR en-ru-uk уже загружена ✓");
+            if (onUiRefresh != null) MAIN.post(onUiRefresh);
+            return;
+        }
+        toast(appCtx, "Скачиваю TinyASR (Telegram, 32 МБ)…");
+        ReikoTinyAsrManager.downloadAsync(appCtx, new ReikoTinyAsrManager.DownloadCallback() {
+            @Override public void onProgress(int pct, String status) {
+                if (onUiRefresh != null) onUiRefresh.run();
+            }
+            @Override public void onSuccess() {
+                GboardVoiceSelectorSettings.setActiveEngine(appCtx, GboardVoiceSelectorSettings.ENGINE_TINYASR);
+                toast(appCtx, "TinyASR (Telegram) готова и выбрана ✓");
+                if (onUiRefresh != null) onUiRefresh.run();
+            }
+            @Override public void onError(String message) {
+                toast(appCtx, "Ошибка загрузки TinyASR: " + message);
+                if (onUiRefresh != null) onUiRefresh.run();
+            }
+        });
+    }
+
+    private static void startInAppTinyAsrDictation(final Context context, final boolean isHoldSmart) {
+        final Context appCtx = context.getApplicationContext() != null ? context.getApplicationContext() : context;
+        if (!ReikoTinyAsrEngine.isNativeAvailable()) {
+            toast(appCtx, "Модуль TinyASR не найден — переключаюсь на GigaAM-v4");
+            startInAppGigaAmDictation(context, isHoldSmart);
+            return;
+        }
+        if (!ReikoTinyAsrManager.isModelReady(appCtx)) {
+            triggerTinyAsrDownload(appCtx, null);
+            return;
+        }
+        final String sessionId = "tinyasr-" + SystemClock.uptimeMillis();
+        activeAppContext = appCtx;
+        activeSessionId = sessionId;
+        activeInAppGigaAm = true;
+        activeOneShotMode = true;
+        STOP_REQUESTED.set(false);
+        CANCELLED.set(false);
+        LISTENING.set(true);
+        if (isHoldSmart) {
+            ReikoVoicePillOverlay.showHoldSmartListening(appCtx, 60000L, "TinyASR");
+        } else {
+            ReikoVoicePillOverlay.showListening(appCtx);
+        }
+
+        Thread t = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                AudioRecord rec = null;
+                ReikoTinyAsrEngine.Session session = null;
+                try {
+                    session = ReikoTinyAsrEngine.Session.open(appCtx, "ru");
+                    if (session == null) {
+                        toast(appCtx, "Не удалось запустить TinyASR — откат на GigaAM-v4");
+                        LISTENING.set(false);
+                        activeInAppGigaAm = false;
+                        ReikoVoicePillOverlay.hide();
+                        MAIN.post(() -> startInAppGigaAmDictation(context, isHoldSmart));
+                        return;
+                    }
+                    int minBuf = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+                    int bufBytes = Math.max(minBuf * 2, 16384);
+                    rec = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000,
+                            AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufBytes);
+                    if (rec.getState() != AudioRecord.STATE_INITIALIZED) {
+                        throw new IllegalStateException("AudioRecord init failed");
+                    }
+                    rec.startRecording();
+                    byte[] chunk = new byte[3200]; // 100 ms @ 16 kHz PCM16
+                    while (LISTENING.get() && !STOP_REQUESTED.get() && !CANCELLED.get() && sessionId.equals(activeSessionId)) {
+                        int read = rec.read(chunk, 0, chunk.length);
+                        if (read <= 0) continue;
+                        long sumSq = 0L;
+                        int samples = read / 2;
+                        for (int i = 0; i + 1 < read; i += 2) {
+                            short s = (short) ((chunk[i] & 0xFF) | (chunk[i + 1] << 8));
+                            sumSq += (long) s * (long) s;
+                        }
+                        int rms = samples > 0 ? (int) Math.sqrt((double) sumSq / samples) : 0;
+                        ReikoVoicePillOverlay.updateRms(rms);
+                        session.pushPcm16(chunk, read, new ReikoTinyAsrEngine.LiveListener() {
+                            @Override
+                            public void onLiveText(String settled, String liveTail) {
+                                if (!STOP_REQUESTED.get() && !CANCELLED.get() && sessionId.equals(activeSessionId)) {
+                                    ReikoVoicePillOverlay.updateTelegramLiveText(settled, liveTail);
+                                }
+                            }
+                        });
+                    }
+                    try { rec.stop(); } catch (Throwable ignored) {}
+                    if (CANCELLED.get()) {
+                        session.closeQuietly();
+                        return;
+                    }
+                    String finalText = session.finishAndClose();
+                    if (GboardVoiceSelectorSettings.isPostFilterEnabled(appCtx)) {
+                        finalText = ReikoTextCorrector.applyPostFilter(appCtx, finalText);
+                        finalText = ReikoTextCorrector.formatBoundaries(finalText);
+                    }
+                    if (!sessionId.equals(activeSessionId)) {
+                        if (!finalText.isEmpty()) ReikoVoiceDraftStore.addDraft(appCtx, finalText);
+                    } else if (!finalText.isEmpty()) {
+                        ReikoVoiceLogger.incFinalResult();
+                        commitTextOrToast(appCtx, finalText);
+                    }
+                } catch (Throwable err) {
+                    ReikoVoiceLogger.incErr();
+                    ReikoVoiceLogger.log(appCtx, "ERR", "tinyasr_run: " + err.getMessage());
+                    toast(appCtx, "Ошибка TinyASR: " + err.getMessage());
+                } finally {
+                    if (session != null) session.closeQuietly();
+                    if (rec != null) {
+                        try { rec.release(); } catch (Throwable ignored) {}
+                    }
+                    LISTENING.set(false);
+                    activeInAppGigaAm = false;
+                    activeOneShotMode = false;
+                    ReikoVoicePillOverlay.hide();
+                    ReikoAiFloatingOverlay.setMicPulseOverlayVisible(GboardTrackpadRuntime.getCurrentIme(), false);
+                }
+            }
+        }, "ReikoTinyAsrAudio");
+        t.setDaemon(true);
+        t.start();
     }
 
     private static void toast(final Context ctx, final String msg) {

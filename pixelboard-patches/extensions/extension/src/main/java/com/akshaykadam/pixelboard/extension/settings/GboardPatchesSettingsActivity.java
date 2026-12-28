@@ -133,7 +133,7 @@ public final class GboardPatchesSettingsActivity extends Activity
     private static final String GBOARD_PACKAGE_STABLE =
             "com.google.android.inputmethod.latin";
     private static final String GBOARD_PACKAGE_REVERSED_DEV =
-            "com.rpixlboard.keyboard.llm";
+            "com.rpixlboard.keyboard.tiny";
     private static final String LIVE_TRANSCRIBE_PACKAGE_NAME =
             "com.google.audio.hearing.visualization.accessibility.scribe";
     private static final String SPEECH_SERVICES_PACKAGE_NAME =
@@ -3346,13 +3346,59 @@ public final class GboardPatchesSettingsActivity extends Activity
 
         GboardVoiceSelectorSettings.ensureSyncedToDeviceStorage(context);
         boolean gigaReadyMain = ReikoGigaAmManager.isModelReady(context);
+        boolean tinyReadyMain = com.akshaykadam.pixelboard.extension.govorun.ReikoTinyAsrManager.isModelReady(context);
+        boolean tinyNativeOk = com.akshaykadam.pixelboard.extension.govorun.ReikoTinyAsrEngine.isNativeAvailable();
+        String curEngine = GboardVoiceSelectorSettings.getActiveEngine(context);
+        boolean isTinySelected = GboardVoiceSelectorSettings.ENGINE_TINYASR.equals(curEngine);
         ramblerRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Голосовой ввод: GigaAM-v4 (офлайн)",
-                gigaReadyMain
-                        ? "Единственный активный движок на кнопке микрофона (модель готова офлайн ✓)."
-                        : "Единственный движок на кнопке микрофона — нажми микрофон или сюда для загрузки (~248 МБ).",
+                "Движок диктовки: " + (isTinySelected ? "TinyASR (Telegram, 32 МБ)" : "GigaAM-v4 (248 МБ)"),
+                isTinySelected
+                        ? (tinyReadyMain ? "Telegram TinyASR en-ru-uk (стриминг + 2-й проход, готова ✓)." : "Нажми ниже, чтобы скачать 32 МБ модель Telegram TinyASR.")
+                        : (gigaReadyMain ? "GigaAM-v4 RNN-T INT8 (готова офлайн ✓)." : "Модель GigaAM-v4 ещё не скачана (~248 МБ)."),
                 true,
-                () -> ReikoVoiceRouter.triggerGigaAmDownload(context, this::renderCurrentScreenSafely)));
+                () -> showChoiceDialog(
+                        "Выбор офлайн-движка диктовки",
+                        new String[] { "TinyASR (Telegram, 32 МБ, RU+EN)", "GigaAM-v4 (248 МБ, RU)" },
+                        new String[] { GboardVoiceSelectorSettings.ENGINE_TINYASR, GboardVoiceSelectorSettings.ENGINE_GIGAAM },
+                        isTinySelected ? GboardVoiceSelectorSettings.ENGINE_TINYASR : GboardVoiceSelectorSettings.ENGINE_GIGAAM,
+                        null,
+                        null,
+                        sel -> {
+                            GboardVoiceSelectorSettings.setActiveEngine(context, sel);
+                            renderCurrentScreenSafely();
+                        })));
+        ramblerRows.add(new GboardPatchesSettingsContract.ActionRow(
+                tinyReadyMain ? "TinyASR (Telegram, 32 МБ): готова ✓" : "Скачать TinyASR (Telegram, ~32 МБ)",
+                tinyReadyMain
+                        ? ("Модель en-ru-uk загружена (~46 МБ RAM, " + (tinyNativeOk ? "нативный модуль ✓" : "ожидание .so") + ").")
+                        : "Открытая модель Telegram (GPL-3.0, RU+EN, стриминг + контекстный 2-й проход).",
+                true,
+                () -> ReikoVoiceRouter.triggerTinyAsrDownload(context, this::renderCurrentScreenSafely)));
+        ramblerRows.add(new GboardPatchesSettingsContract.ToggleRow(
+                "3-строчное облачко в стиле Telegram",
+                "Плавное появление текста в 3 строках с мягким верхним краем и подсветкой живых слов.",
+                true,
+                GboardVoiceSelectorSettings.isCloudTelegram3LineMode(context),
+                checked -> {
+                    GboardVoiceSelectorSettings.setCloudTelegram3LineMode(context, checked);
+                    renderCurrentScreenSafely();
+                }));
+        String curAccent = GboardVoiceSelectorSettings.getCloudLiveTailAccent(context);
+        ramblerRows.add(new GboardPatchesSettingsContract.ActionRow(
+                "Подсветка живых слов: " + (GboardVoiceSelectorSettings.ACCENT_NEON_PINK.equals(curAccent) ? "Розовый неон" : "Синий Telegram"),
+                "Цвет последних уточняемых слов в облачке до их фиксации.",
+                true,
+                () -> showChoiceDialog(
+                        "Цвет подсветки живых слов",
+                        new String[] { "Синий Telegram", "Розовый неон" },
+                        new String[] { GboardVoiceSelectorSettings.ACCENT_TELEGRAM_BLUE, GboardVoiceSelectorSettings.ACCENT_NEON_PINK },
+                        curAccent,
+                        null,
+                        null,
+                        sel -> {
+                            GboardVoiceSelectorSettings.setCloudLiveTailAccent(context, sel);
+                            renderCurrentScreenSafely();
+                        })));
 
         String curUiMode = GboardVoiceSelectorSettings.getVoiceUiMode(context);
         String curUiLabel = GboardVoiceSelectorSettings.UI_MODE_TOOLBAR.equals(curUiMode)
@@ -4611,10 +4657,10 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> aboutRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Версия сборки: (261228-0925-29.22-LLM) Рэйко",
+                "Версия сборки: (261228-0925-29.23-TINY) Рэйко",
                 "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
                 true,
-                () -> Toast.makeText(context, "Рэйко 261228-0925-29.22-LLM • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+                () -> Toast.makeText(context, "Рэйко 261228-0925-29.23-TINY • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
 
         // 0925-20: Clean thematic grouping + live 3-variant menu switcher (Табы / Хаб 2×2 / Аккордеон)
         String curLayout = GboardVoiceSelectorSettings.getSettingsLayout(context);
