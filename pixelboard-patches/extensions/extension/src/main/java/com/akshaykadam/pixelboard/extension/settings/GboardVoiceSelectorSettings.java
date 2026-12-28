@@ -105,7 +105,7 @@ public final class GboardVoiceSelectorSettings {
     public static final String ENGINE_GIGAAM = "gigaam";
     public static final String ENGINE_GOVORUN = "govorun";
     public static final String PREF_CLOUD_TELEGRAM_MODE = "pref_reiko_cloud_telegram_3line";
-    public static final String PREF_CLOUD_ACCENT_COLOR = "pref_reiko_cloud_accent_color";
+    public static final String PREF_CLOUD_LIVE_TAIL_ACCENT = "pref_reiko_cloud_live_tail_accent";
     public static final String ACCENT_TELEGRAM_BLUE = "blue";
     public static final String ACCENT_NEON_PINK = "pink";
     public static final String ENGINE_RAMBLER = "rambler";
@@ -236,7 +236,7 @@ public final class GboardVoiceSelectorSettings {
     public static String getCloudLiveTailAccent(Context context) {
         if (context == null) return ACCENT_TELEGRAM_BLUE;
         SharedPreferences p = prefs(context);
-        String v = p == null ? ACCENT_TELEGRAM_BLUE : p.getString(PREF_CLOUD_ACCENT_COLOR, ACCENT_TELEGRAM_BLUE);
+        String v = p == null ? ACCENT_TELEGRAM_BLUE : p.getString(PREF_CLOUD_LIVE_TAIL_ACCENT, ACCENT_TELEGRAM_BLUE);
         return ACCENT_NEON_PINK.equals(v) ? ACCENT_NEON_PINK : ACCENT_TELEGRAM_BLUE;
     }
 
@@ -244,7 +244,7 @@ public final class GboardVoiceSelectorSettings {
         if (context == null) return;
         String safe = ACCENT_NEON_PINK.equals(color) ? ACCENT_NEON_PINK : ACCENT_TELEGRAM_BLUE;
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putString(PREF_CLOUD_ACCENT_COLOR, safe).commit();
+        if (p != null) p.edit().putString(PREF_CLOUD_LIVE_TAIL_ACCENT, safe).commit();
     }
 
     public static String getActiveEngine(Context context) {
