@@ -186,8 +186,10 @@ public final class ReikoLocalLlmEngine {
         String modelLabel = describeModel(GboardVoiceSelectorSettings.getLocalLlmModel(ctx));
         if (isModelDownloaded(ctx)) {
             long mb = Math.max(1L, getActiveModelFile(ctx).length() / (1024L * 1024L));
-            String rt = isNativeLlamaRuntimeAvailable() ? "llama.cpp OK" : "нужен llama-сервер";
-            String ram = isLoadedInRam() ? "в RAM · автовыгрузка 2.5 мин" : "на диске (0 МБ RAM)";
+            String rt = isNativeLlamaRuntimeAvailable() ? "llama.cpp OK" : "нет встроенного llama.cpp (нужен HTTP-сервер)";
+            int unloadMin = GboardVoiceSelectorSettings.getModelIdleUnloadMin(ctx);
+            String unloadDesc = unloadMin <= 0 ? "без выгрузки" : ("выгрузка " + unloadMin + " мин");
+            String ram = isLoadedInRam() ? ("в RAM · " + unloadDesc) : "на диске (0 МБ RAM)";
             return modelLabel + " · " + mb + " МБ · " + rt + " · " + ram;
         }
         if (isLocalEndpointConfigured(ctx)) {

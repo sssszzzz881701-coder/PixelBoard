@@ -210,7 +210,7 @@ public final class ReikoVoicePillOverlay {
                         } else if (diff != 0f) {
                             currentOrbLabel.setTranslationX(marqueeCurrentTx = marqueeTargetTx);
                         }
-                    } else {
+                    } else if (!telegramLiveActive) {
                         stepDissolveTypewriter(dtSec);
                     }
                 }
@@ -443,56 +443,7 @@ public final class ReikoVoicePillOverlay {
                     resetDissolveTypewriter();
                     currentOrbLabel.setTranslationX(0f);
                     // Switch cloud to fixed width ONCE on first word so waveform stays locked left!
-                    if (currentRoot != null && currentContent != null && currentMarqueeViewport != null) {
-                        int screenW = currentHost != null && currentHost.getWidth() > 0 ? currentHost.getWidth() : currentRoot.getContext().getResources().getDisplayMetrics().widthPixels;
-                        int fixedW = Math.round(screenW * (GboardVoiceSelectorSettings.getCloudWidthPct(currentRoot.getContext()) / 100f));
-                        if (currentCloudDialog != null && currentCloudDialog.isShowing() && currentCloudDialog.getWindow() != null) {
-                            int popX = Math.max(0, (screenW - fixedW) / 2);
-                            try {
-                                Window dw = currentCloudDialog.getWindow();
-                                WindowManager.LayoutParams lp = dw.getAttributes();
-                                lp.x = popX;
-                                lp.y = currentCloudPopupTopPx;
-                                lp.width = fixedW;
-                                lp.height = currentCloudPopupHeightPx;
-                                dw.setAttributes(lp);
-                            } catch (Throwable ignored) {}
-                        } else {
-                            ViewGroup.LayoutParams rlp = currentRoot.getLayoutParams();
-                            if (rlp != null) {
-                                rlp.width = fixedW;
-                                currentRoot.setLayoutParams(rlp);
-                            }
-                        }
-                        ViewGroup.LayoutParams clp = currentContent.getLayoutParams();
-                        if (clp != null) {
-                            clp.width = ViewGroup.LayoutParams.MATCH_PARENT;
-                            currentContent.setLayoutParams(clp);
-                        }
-                        currentContent.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-                        LinearLayout.LayoutParams vlp = (LinearLayout.LayoutParams) currentMarqueeViewport.getLayoutParams();
-                        if (vlp != null) {
-                            vlp.width = 0;
-                            vlp.weight = 1f;
-                            currentMarqueeViewport.setLayoutParams(vlp);
-                        }
-                    }
-                    if (currentOrbPulse != null) {
-                        currentOrbPulse.animate().translationX(0f).setDuration(120L).start();
-                    }
-                    if (currentMarqueeViewport != null) {
-                        currentMarqueeViewport.setVisibility(View.VISIBLE);
-                    }
-                    if (currentOrbLabel.getVisibility() != View.VISIBLE) {
-                        currentOrbLabel.setVisibility(View.VISIBLE);
-                        currentOrbLabel.setAlpha(0f);
-                        currentOrbLabel.animate().alpha(1f).setDuration(140L).start();
-                    }
-                    if (currentLeftFade != null) {
-                        currentLeftFade.setVisibility(View.GONE);
-                    }
-                    // Re-sync × popup after fixed-width layout settles on first recognized word
-                    syncCancelPopupPosition(true);
+                    expandOrbForFirstWord();
                 }
                 // Mode and type metrics are fixed when attaching the cloud, not per hypothesis.
                 if (clean.equals(twLastRaw)) return;
@@ -521,9 +472,65 @@ public final class ReikoVoicePillOverlay {
     }
 
     private static int marqueeStart;
+    private static volatile boolean telegramLiveActive = false;
+
+    private static void expandOrbForFirstWord() {
+        if (currentRoot != null && currentContent != null && currentMarqueeViewport != null) {
+            int screenW = currentHost != null && currentHost.getWidth() > 0
+                    ? currentHost.getWidth()
+                    : currentRoot.getContext().getResources().getDisplayMetrics().widthPixels;
+            int fixedW = Math.round(screenW * (GboardVoiceSelectorSettings.getCloudWidthPct(currentRoot.getContext()) / 100f));
+            if (currentCloudDialog != null && currentCloudDialog.isShowing() && currentCloudDialog.getWindow() != null) {
+                int popX = Math.max(0, (screenW - fixedW) / 2);
+                try {
+                    Window dw = currentCloudDialog.getWindow();
+                    WindowManager.LayoutParams lp = dw.getAttributes();
+                    lp.x = popX;
+                    lp.y = currentCloudPopupTopPx;
+                    lp.width = fixedW;
+                    lp.height = currentCloudPopupHeightPx;
+                    dw.setAttributes(lp);
+                } catch (Throwable ignored) {}
+            } else {
+                ViewGroup.LayoutParams rlp = currentRoot.getLayoutParams();
+                if (rlp != null) {
+                    rlp.width = fixedW;
+                    currentRoot.setLayoutParams(rlp);
+                }
+            }
+            ViewGroup.LayoutParams clp = currentContent.getLayoutParams();
+            if (clp != null) {
+                clp.width = ViewGroup.LayoutParams.MATCH_PARENT;
+                currentContent.setLayoutParams(clp);
+            }
+            currentContent.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+            LinearLayout.LayoutParams vlp = (LinearLayout.LayoutParams) currentMarqueeViewport.getLayoutParams();
+            if (vlp != null) {
+                vlp.width = 0;
+                vlp.weight = 1f;
+                currentMarqueeViewport.setLayoutParams(vlp);
+            }
+        }
+        if (currentOrbPulse != null) {
+            currentOrbPulse.animate().translationX(0f).setDuration(120L).start();
+        }
+        if (currentMarqueeViewport != null) {
+            currentMarqueeViewport.setVisibility(View.VISIBLE);
+        }
+        if (currentOrbLabel != null && currentOrbLabel.getVisibility() != View.VISIBLE) {
+            currentOrbLabel.setVisibility(View.VISIBLE);
+            currentOrbLabel.setAlpha(0f);
+            currentOrbLabel.animate().alpha(1f).setDuration(140L).start();
+        }
+        if (currentLeftFade != null) {
+            currentLeftFade.setVisibility(View.GONE);
+        }
+        syncCancelPopupPosition(true);
+    }
 
     /**
-     * 29.23: Telegram-style split live update (settled crisp white + active stabilizing tail in accent color).
+     * 29.24: Telegram-style split live update (settled crisp white + active stabilizing tail in accent color).
+     * Properly expands the cloud on the first recognized word and disables typewriter clobbering.
      */
     public static void updateTelegramLiveText(final String settled, final String liveTail) {
         final String s = settled == null ? "" : settled.trim();
@@ -533,11 +540,17 @@ public final class ReikoVoicePillOverlay {
             @Override
             public void run() {
                 if (!showing || decodingMode || holdSmartNoTextMode || currentOrbLabel == null) return;
+                telegramLiveActive = true;
                 if (!hasPartialText) {
                     hasPartialText = true;
                     speechStarted = true;
                     showOrbCancelButtonIfNeeded();
                     orbCollapsed = false;
+                    marqueeCurrentTx = 0f;
+                    marqueeTargetTx = 0f;
+                    resetDissolveTypewriter();
+                    currentOrbLabel.setTranslationX(0f);
+                    expandOrbForFirstWord();
                 }
                 SpannableStringBuilder ssb = new SpannableStringBuilder();
                 if (!s.isEmpty()) {
@@ -550,9 +563,10 @@ public final class ReikoVoicePillOverlay {
                     ssb.setSpan(new ForegroundColorSpan(liveTailAccentColor), tailStart, ssb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                     ssb.setSpan(new StyleSpan(Typeface.BOLD), tailStart, ssb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 }
-                // Keep bottom ~160 chars so 3 lines always show the newest words cleanly
-                if (telegram3LineMode && ssb.length() > 165) {
-                    int cut = ssb.length() - 150;
+                int maxLen = telegram3LineMode ? 165 : (twoLineMode ? 110 : 320);
+                int keepLen = telegram3LineMode ? 150 : (twoLineMode ? 96 : 280);
+                if (twoLineMode && ssb.length() > maxLen) {
+                    int cut = ssb.length() - keepLen;
                     while (cut < ssb.length() && !Character.isWhitespace(ssb.charAt(cut))) cut++;
                     if (cut < ssb.length() - 10) {
                         ssb.delete(0, cut + 1);
@@ -981,10 +995,16 @@ public final class ReikoVoicePillOverlay {
                 latestRms = 0;
                 smoothedEnergy = 0f;
                 showing = true;
-                boolean fluidPosted = ReikoFluidCloudController.showListeningSync(fallbackCtx, false, 0L, "GigaAM-v4");
-                if (fluidPosted) {
-                    orbMode = true;
-                    attachOrb(fallbackCtx);
+                telegramLiveActive = false;
+                String activeModelLabel = GboardVoiceSelectorSettings.ENGINE_TINYASR.equals(
+                        GboardVoiceSelectorSettings.getActiveEngine(fallbackCtx)) ? "TinyASR" : "GigaAM-v4";
+                // 29.24: Cloud overlay is completely independent of Fluid Cloud / Promoted Notifications.
+                try {
+                    ReikoFluidCloudController.showListeningSync(fallbackCtx, false, 0L, activeModelLabel);
+                } catch (Throwable ignored) {}
+                orbMode = true;
+                attachOrb(fallbackCtx);
+                if (currentRoot != null) {
                     startFrameLoop();
                     ReikoScreenDebugStore.captureLater(fallbackCtx, "fluid_orb", 350L);
                     return;
@@ -1020,10 +1040,14 @@ public final class ReikoVoicePillOverlay {
                 latestRms = 0;
                 smoothedEnergy = 0.18f;
                 showing = true;
-                boolean fluidPosted = ReikoFluidCloudController.showListeningSync(fallbackCtx, true, countdownMs, modelLabel);
-                if (fluidPosted) {
-                    orbMode = true;
-                    attachOrb(fallbackCtx);
+                telegramLiveActive = false;
+                // 29.24: Cloud overlay is independent of Fluid Cloud / Promoted Notifications.
+                try {
+                    ReikoFluidCloudController.showListeningSync(fallbackCtx, true, countdownMs, modelLabel);
+                } catch (Throwable ignored) {}
+                orbMode = true;
+                attachOrb(fallbackCtx);
+                if (currentRoot != null) {
                     collapsePillToCompactWaveform();
                     startFrameLoop();
                     return;
@@ -1057,7 +1081,7 @@ public final class ReikoVoicePillOverlay {
                 if (!showing && currentRoot == null) {
                     return;
                 }
-                ReikoFluidCloudController.showDecoding(fallbackCtx);
+                try { ReikoFluidCloudController.showDecoding(fallbackCtx); } catch (Throwable ignored) {}
                 if (currentRoot == null) {
                     return;
                 }
@@ -1152,7 +1176,7 @@ public final class ReikoVoicePillOverlay {
                 latestRms = 0;
                 smoothedEnergy = 0f;
                 stopFrameLoop();
-                ReikoFluidCloudController.hide(currentHost != null ? currentHost.getContext() : null);
+                try { ReikoFluidCloudController.hide(currentHost != null ? currentHost.getContext() : null); } catch (Throwable ignored) {}
                 try {
                     InputMethodService ime = GboardTrackpadRuntime.getCurrentIme();
                     Window w = (ime != null && ime.getWindow() != null) ? ime.getWindow().getWindow() : null;

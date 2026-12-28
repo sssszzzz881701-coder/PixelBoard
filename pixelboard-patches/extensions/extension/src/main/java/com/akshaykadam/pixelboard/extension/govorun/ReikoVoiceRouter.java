@@ -886,16 +886,26 @@ public final class ReikoVoiceRouter {
         TAP_TOGGLE_MODE.set(false);
         ReikoAiFloatingOverlay.setMicPulseOverlayVisible(GboardTrackpadRuntime.getCurrentIme(), false);
         ReikoVoiceLogger.log(appCtx, "TOGGLE", "hold_smart_start");
-        startInAppGigaAmDictation(context, true);
+        String activeEngine = GboardVoiceSelectorSettings.getActiveEngine(appCtx);
+        if (GboardVoiceSelectorSettings.ENGINE_TINYASR.equals(activeEngine)) {
+            startInAppTinyAsrDictation(context, true);
+        } else {
+            startInAppGigaAmDictation(context, true);
+        }
     }
 
     public static void stopHoldToTalkSmartDictation() {
         if (!LISTENING.get() || !HOLD_SMART_MODE.get()) return;
         Context ctx = activeAppContext;
+        boolean wantHoldAi = IMPROVE_NEXT_COMMIT.get();
         if (ctx != null) {
-            ReikoVoiceLogger.log(ctx, "TOGGLE", "hold_smart_release_improve");
+            ReikoVoiceLogger.log(ctx, "TOGGLE", wantHoldAi ? "hold_smart_release_improve" : "hold_smart_release_plain");
         }
-        stopGovorunDictationAndImprove();
+        if (wantHoldAi) {
+            stopGovorunDictationAndImprove();
+        } else {
+            stopGovorunDictation("Распознаю…", false);
+        }
     }
 
     private static int countWords(String text) {
@@ -1624,7 +1634,11 @@ public final class ReikoVoiceRouter {
     }
 
     private static void commitTextOrToast(final Context appCtx, final String text) {
-        if (text == null || text.trim().isEmpty()) return;
+        if (text == null || text.trim().isEmpty()) {
+            IMPROVE_NEXT_COMMIT.set(false);
+            ReikoAiFloatingOverlay.removeStatusPillOnly();
+            return;
+        }
         ReikoVoicePillOverlay.haptic(appCtx, ReikoVoicePillOverlay.HAPTIC_DONE);
         final boolean shouldImprove = IMPROVE_NEXT_COMMIT.getAndSet(false);
         final String prefStyle = GboardVoiceSelectorSettings.getLlmDefaultStyle(appCtx);
@@ -1634,17 +1648,21 @@ public final class ReikoVoiceRouter {
                         ? ReikoTextCorrector.MODE_SHORTER
                         : ReikoTextCorrector.MODE_SMOOTH);
         final int swipeMode = shouldImprove ? defaultStyleMode : ReikoAiFloatingOverlay.getSwipeUpDefaultMode(appCtx);
-        final String rawTrimmed = ReikoTextCorrector.applyPunctuationMode(appCtx, text.trim());
+        final String origTrimmed = text.trim();
+        final String rawTrimmed = ReikoTextCorrector.applyPunctuationMode(appCtx, origTrimmed);
         final boolean backupOnHide = keyboardHiddenDuringSession;
-        final boolean autoImproveByLen = GboardVoiceSelectorSettings.isLlmAutoImproveEnabled(appCtx)
-                && rawTrimmed.length() >= 60 && rawTrimmed.length() <= 10000;
+        final boolean llmEnabled = GboardVoiceSelectorSettings.isLocalLlmEnabled(appCtx);
+        final boolean autoImproveByLen = llmEnabled
+                && GboardVoiceSelectorSettings.isLlmAutoImproveEnabled(appCtx)
+                && origTrimmed.length() >= 60 && origTrimmed.length() <= 10000;
         final boolean wantImprove = shouldImprove || autoImproveByLen;
-        final boolean autoSelfCorrect = (GboardVoiceSelectorSettings.isLlmAutoSelfCorrectEnabled(appCtx) || autoImproveByLen)
+        final boolean autoSelfCorrect = llmEnabled
+                && (GboardVoiceSelectorSettings.isLlmAutoSelfCorrectEnabled(appCtx) || autoImproveByLen)
                 && ReikoLocalLlmEngine.isReadyForInference(appCtx)
-                && (wantImprove || ReikoLocalLlmEngine.hasSelfCorrectionTrigger(rawTrimmed));
+                && (wantImprove || ReikoLocalLlmEngine.hasSelfCorrectionTrigger(origTrimmed));
         if (autoSelfCorrect) {
             final int llmMode = wantImprove ? defaultStyleMode : ReikoTextCorrector.MODE_FIX;
-            ReikoLocalLlmEngine.rewriteAsync(appCtx, rawTrimmed, llmMode, new ReikoLocalLlmEngine.RewriteCallback() {
+            ReikoLocalLlmEngine.rewriteAsync(appCtx, origTrimmed, llmMode, new ReikoLocalLlmEngine.RewriteCallback() {
                 @Override
                 public void onResult(String rewritten, boolean usedLlm, long elapsedMs) {
                     String out = (rewritten != null && !rewritten.trim().isEmpty()) ? rewritten.trim() : rawTrimmed;
@@ -1655,8 +1673,8 @@ public final class ReikoVoiceRouter {
             return;
         }
         final String trimmed = ReikoTextCorrector.applyPunctuationMode(appCtx,
-                wantImprove ? ReikoTextCorrector.correct(rawTrimmed, defaultStyleMode) : rawTrimmed);
-        commitFinalTextToIc(appCtx, rawTrimmed, trimmed, wantImprove, swipeMode, backupOnHide);
+                wantImprove ? ReikoTextCorrector.correct(origTrimmed, defaultStyleMode) : rawTrimmed);
+        commitFinalTextToIc(appCtx, rawTrimmed, trimmed, wantImprove, defaultStyleMode, backupOnHide);
     }
 
     private static void commitFinalTextToIc(
@@ -1706,7 +1724,9 @@ public final class ReikoVoiceRouter {
                             finalOut = "🎙 " + trimmed;
                         }
                     } else if (GboardVoiceSelectorSettings.VOICE_MARK_DETAILED.equals(markMode)) {
-                        finalOut = trimmed + "\n[🎙 Рэйко • GigaAM]";
+                        String engLabel = GboardVoiceSelectorSettings.ENGINE_TINYASR.equals(
+                                GboardVoiceSelectorSettings.getActiveEngine(appCtx)) ? "TinyASR" : "GigaAM-v4";
+                        finalOut = trimmed + "\n[🎙 Рэйко • " + engLabel + "]";
                     }
                     boolean committed = false;
                     try {
@@ -2065,6 +2085,7 @@ public final class ReikoVoiceRouter {
         HOLD_SMART_MODE.set(false);
         IMPROVE_NEXT_COMMIT.set(false);
         CANCELLED.set(true);
+        ReikoAiFloatingOverlay.removeStatusPillOnly();
         boolean wasListening = LISTENING.getAndSet(false);
         Context ctx = activeAppContext;
         if (ctx != null) {
@@ -2302,7 +2323,8 @@ public final class ReikoVoiceRouter {
         if (context == null) return;
         final Context appCtx = context.getApplicationContext() != null ? context.getApplicationContext() : context;
         if (ReikoTinyAsrManager.isModelReady(appCtx)) {
-            toast(appCtx, "TinyASR en-ru-uk уже загружена ✓");
+            GboardVoiceSelectorSettings.setActiveEngine(appCtx, GboardVoiceSelectorSettings.ENGINE_TINYASR);
+            toast(appCtx, "TinyASR en-ru-uk готова и выбрана ✓");
             if (onUiRefresh != null) MAIN.post(onUiRefresh);
             return;
         }
@@ -2341,9 +2363,13 @@ public final class ReikoVoiceRouter {
         activeOneShotMode = true;
         STOP_REQUESTED.set(false);
         CANCELLED.set(false);
+        HOLD_SMART_MODE.set(isHoldSmart);
         LISTENING.set(true);
+        ReikoLocalLlmEngine.prewarmPageCacheAsync(appCtx);
+        playCueBeep(appCtx, true);
         if (isHoldSmart) {
-            ReikoVoicePillOverlay.showHoldSmartListening(appCtx, 60000L, "TinyASR");
+            String tinyHoldLabel = IMPROVE_NEXT_COMMIT.get() ? "TinyASR + И✨" : "TinyASR";
+            ReikoVoicePillOverlay.showHoldSmartListening(appCtx, 60000L, tinyHoldLabel);
         } else {
             ReikoVoicePillOverlay.showListening(appCtx);
         }
@@ -2352,23 +2378,53 @@ public final class ReikoVoiceRouter {
             @Override
             public void run() {
                 AudioRecord rec = null;
+                NoiseSuppressor ns = null;
                 ReikoTinyAsrEngine.Session session = null;
+                boolean fallbackTriggered = false;
+                final boolean livePartialEnabled = GboardVoiceSelectorSettings.isLivePartialTextEnabled(appCtx);
+                final boolean fieldInlineMode = GboardVoiceSelectorSettings.UI_MODE_FIELD.equals(
+                        GboardVoiceSelectorSettings.getVoiceUiMode(appCtx));
                 try {
                     session = ReikoTinyAsrEngine.Session.open(appCtx, "ru");
                     if (session == null) {
+                        fallbackTriggered = true;
                         toast(appCtx, "Не удалось запустить TinyASR — откат на GigaAM-v4");
-                        LISTENING.set(false);
-                        activeInAppGigaAm = false;
-                        ReikoVoicePillOverlay.hide();
+                        if (sessionId.equals(activeSessionId)) {
+                            LISTENING.set(false);
+                            activeInAppGigaAm = false;
+                            activeOneShotMode = false;
+                            HOLD_SMART_MODE.set(false);
+                            ReikoVoicePillOverlay.hide();
+                        }
                         MAIN.post(() -> startInAppGigaAmDictation(context, isHoldSmart));
                         return;
                     }
+                    acquireAudioRoutingAndFocus(appCtx);
                     int minBuf = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
                     int bufBytes = Math.max(minBuf * 2, 16384);
-                    rec = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000,
+                    String srcPref = GboardVoiceSelectorSettings.getGigaAmAudioSource(appCtx);
+                    int usedSource = GboardVoiceSelectorSettings.AUDIO_SOURCE_MIC.equals(srcPref)
+                            ? MediaRecorder.AudioSource.MIC
+                            : MediaRecorder.AudioSource.VOICE_RECOGNITION;
+                    rec = new AudioRecord(usedSource, 16000,
                             AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufBytes);
                     if (rec.getState() != AudioRecord.STATE_INITIALIZED) {
+                        try { rec.release(); } catch (Throwable ignored) {}
+                        usedSource = MediaRecorder.AudioSource.VOICE_RECOGNITION;
+                        rec = new AudioRecord(usedSource, 16000,
+                                AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufBytes);
+                    }
+                    if (rec.getState() != AudioRecord.STATE_INITIALIZED) {
                         throw new IllegalStateException("AudioRecord init failed");
+                    }
+                    if (usedSource == MediaRecorder.AudioSource.MIC
+                            && GboardVoiceSelectorSettings.isNoiseSuppressorEnabled(appCtx)) {
+                        try {
+                            if (NoiseSuppressor.isAvailable()) {
+                                ns = NoiseSuppressor.create(rec.getAudioSessionId());
+                                if (ns != null) ns.setEnabled(true);
+                            }
+                        } catch (Throwable ignored) {}
                     }
                     rec.startRecording();
                     byte[] chunk = new byte[3200]; // 100 ms @ 16 kHz PCM16
@@ -2387,7 +2443,19 @@ public final class ReikoVoiceRouter {
                             @Override
                             public void onLiveText(String settled, String liveTail) {
                                 if (!STOP_REQUESTED.get() && !CANCELLED.get() && sessionId.equals(activeSessionId)) {
-                                    ReikoVoicePillOverlay.updateTelegramLiveText(settled, liveTail);
+                                    String combined = (settled == null ? "" : settled.trim());
+                                    if (liveTail != null && !liveTail.trim().isEmpty()) {
+                                        combined = combined.isEmpty() ? liveTail.trim() : (combined + " " + liveTail.trim());
+                                    }
+                                    if (livePartialEnabled && !isHoldSmart) {
+                                        ReikoVoicePillOverlay.updateTelegramLiveText(settled, liveTail);
+                                        if (fieldInlineMode && !combined.isEmpty()) {
+                                            updateInlineComposing(combined);
+                                        }
+                                    }
+                                    if (!combined.isEmpty()) {
+                                        ReikoFluidCloudController.updateLiveStats(appCtx, countWords(combined), "TinyASR");
+                                    }
                                 }
                             }
                         });
@@ -2395,33 +2463,48 @@ public final class ReikoVoiceRouter {
                     try { rec.stop(); } catch (Throwable ignored) {}
                     if (CANCELLED.get()) {
                         session.closeQuietly();
+                        IMPROVE_NEXT_COMMIT.set(false);
+                        ReikoAiFloatingOverlay.removeStatusPillOnly();
                         return;
                     }
+                    playCueBeep(appCtx, false);
                     String finalText = session.finishAndClose();
                     if (GboardVoiceSelectorSettings.isPostFilterEnabled(appCtx)) {
                         finalText = ReikoTextCorrector.applyPostFilter(appCtx, finalText);
-                        finalText = ReikoTextCorrector.formatBoundaries(finalText);
                     }
                     if (!sessionId.equals(activeSessionId)) {
                         if (!finalText.isEmpty()) ReikoVoiceDraftStore.addDraft(appCtx, finalText);
                     } else if (!finalText.isEmpty()) {
                         ReikoVoiceLogger.incFinalResult();
                         commitTextOrToast(appCtx, finalText);
+                    } else {
+                        IMPROVE_NEXT_COMMIT.set(false);
+                        ReikoAiFloatingOverlay.removeStatusPillOnly();
                     }
                 } catch (Throwable err) {
                     ReikoVoiceLogger.incErr();
                     ReikoVoiceLogger.log(appCtx, "ERR", "tinyasr_run: " + err.getMessage());
                     toast(appCtx, "Ошибка TinyASR: " + err.getMessage());
+                    IMPROVE_NEXT_COMMIT.set(false);
+                    ReikoAiFloatingOverlay.removeStatusPillOnly();
                 } finally {
                     if (session != null) session.closeQuietly();
+                    if (ns != null) {
+                        try { ns.release(); } catch (Throwable ignored) {}
+                    }
                     if (rec != null) {
                         try { rec.release(); } catch (Throwable ignored) {}
                     }
-                    LISTENING.set(false);
-                    activeInAppGigaAm = false;
-                    activeOneShotMode = false;
-                    ReikoVoicePillOverlay.hide();
-                    ReikoAiFloatingOverlay.setMicPulseOverlayVisible(GboardTrackpadRuntime.getCurrentIme(), false);
+                    releaseAudioRoutingAndFocus(appCtx);
+                    if (!fallbackTriggered && sessionId.equals(activeSessionId)) {
+                        LISTENING.set(false);
+                        activeInAppGigaAm = false;
+                        activeOneShotMode = false;
+                        HOLD_SMART_MODE.set(false);
+                        CANCELLED.set(false);
+                        ReikoVoicePillOverlay.hide();
+                        ReikoAiFloatingOverlay.setMicPulseOverlayVisible(GboardTrackpadRuntime.getCurrentIme(), false);
+                    }
                 }
             }
         }, "ReikoTinyAsrAudio");

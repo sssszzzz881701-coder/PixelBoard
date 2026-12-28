@@ -213,18 +213,21 @@ public final class GboardVoiceSelectorSettings {
         }
     }
 
+    public static final String DEFAULT_VOICE_ENGINE = ENGINE_TINYASR;
+    public static final boolean DEFAULT_CLOUD_TELEGRAM_3LINE = true;
+
     public static void ensureSyncedToDeviceStorage(Context context) {
         if (context == null) return;
         String mirror = readMirrorEngine(context);
         if (!ENGINE_GIGAAM.equals(mirror) && !ENGINE_TINYASR.equals(mirror)) {
-            setActiveEngine(context, ENGINE_GIGAAM);
+            setActiveEngine(context, DEFAULT_VOICE_ENGINE);
         }
     }
 
     public static boolean isCloudTelegram3LineMode(Context context) {
-        if (context == null) return true;
+        if (context == null) return DEFAULT_CLOUD_TELEGRAM_3LINE;
         SharedPreferences p = prefs(context);
-        return p == null || p.getBoolean(PREF_CLOUD_TELEGRAM_MODE, true);
+        return p == null ? DEFAULT_CLOUD_TELEGRAM_3LINE : p.getBoolean(PREF_CLOUD_TELEGRAM_MODE, DEFAULT_CLOUD_TELEGRAM_3LINE);
     }
 
     public static void setCloudTelegram3LineMode(Context context, boolean enabled) {
@@ -248,24 +251,29 @@ public final class GboardVoiceSelectorSettings {
     }
 
     public static String getActiveEngine(Context context) {
-        if (context == null) return ENGINE_GIGAAM;
+        if (context == null) return DEFAULT_VOICE_ENGINE;
         String mirror = readMirrorEngine(context);
-        if (!ENGINE_GIGAAM.equals(mirror)) {
-            setActiveEngine(context, ENGINE_GIGAAM);
+        if (ENGINE_TINYASR.equals(mirror) || ENGINE_GIGAAM.equals(mirror)) {
+            return mirror;
         }
-        return ENGINE_GIGAAM;
+        SharedPreferences p = prefs(context);
+        String prefVal = p != null ? p.getString(PREF_VOICE_ENGINE, null) : null;
+        String resolved = ENGINE_TINYASR.equals(prefVal)
+                ? ENGINE_TINYASR
+                : (ENGINE_GIGAAM.equals(prefVal) ? ENGINE_GIGAAM : DEFAULT_VOICE_ENGINE);
+        setActiveEngine(context, resolved);
+        return resolved;
     }
 
     public static void setActiveEngine(Context context, String engine) {
         if (context == null) return;
-        // 29.1: Reiko offline GigaAM-v4 is the sole voice engine on the native mic button.
-        String safe = ENGINE_GIGAAM;
+        String safe = ENGINE_TINYASR.equals(engine) ? ENGINE_TINYASR : ENGINE_GIGAAM;
         writeMirrorEngine(context, safe);
         SharedPreferences p = prefs(context);
         if (p != null) {
             p.edit()
                     .putString(PREF_VOICE_ENGINE, safe)
-                    .putBoolean(LEGACY_PREF_GOVORUN, ENGINE_GOVORUN.equals(safe) || ENGINE_GIGAAM.equals(safe))
+                    .putBoolean(LEGACY_PREF_GOVORUN, ENGINE_GOVORUN.equals(safe) || ENGINE_GIGAAM.equals(safe) || ENGINE_TINYASR.equals(safe))
                     .commit();
         }
     }
@@ -286,7 +294,7 @@ public final class GboardVoiceSelectorSettings {
     }
 
     public static Set<String> getEnabledEngines(Context context) {
-        Set<String> def = new HashSet<String>(Arrays.asList(ENGINE_GIGAAM, ENGINE_GOVORUN, ENGINE_RAMBLER));
+        Set<String> def = new HashSet<String>(Arrays.asList(ENGINE_TINYASR, ENGINE_GIGAAM, ENGINE_GOVORUN, ENGINE_RAMBLER));
         if (context == null) return def;
         SharedPreferences p = prefs(context);
         Set<String> stored = p == null ? null : p.getStringSet(PREF_ENABLED_ENGINES, null);

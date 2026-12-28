@@ -52,12 +52,15 @@ public final class ReikoTinyAsrManager {
     }
 
     public static File getVadFile(Context ctx) {
-        // Reuse already-downloaded Silero VAD from GigaAM if present to save bandwidth.
+        File ownVad = new File(getModelDir(ctx), VAD_FILENAME);
+        if (ownVad.exists() && ownVad.length() >= MIN_VAD_BYTES) {
+            return ownVad;
+        }
         File sharedVad = ReikoGigaAmManager.getVadFile(ctx);
         if (sharedVad != null && sharedVad.exists() && sharedVad.length() >= MIN_VAD_BYTES) {
             return sharedVad;
         }
-        return new File(getModelDir(ctx), VAD_FILENAME);
+        return ownVad;
     }
 
     public static boolean isModelReady(Context ctx) {
@@ -113,10 +116,10 @@ public final class ReikoTinyAsrManager {
                 if (!dir.exists() && !dir.mkdirs()) {
                     throw new IllegalStateException("Не удалось создать папку моделей TinyASR");
                 }
-                File vad = getVadFile(app);
-                if (!vad.exists() || vad.length() < MIN_VAD_BYTES) {
+                File ownVad = new File(dir, VAD_FILENAME);
+                if (!ownVad.exists() || ownVad.length() < MIN_VAD_BYTES) {
                     notifyProgress(cb, 2, "Скачиваю Silero VAD…");
-                    downloadAndGunzip(VAD_URL, new File(dir, VAD_FILENAME), MIN_VAD_BYTES, 2, 10, cb);
+                    downloadAndGunzip(VAD_URL, ownVad, MIN_VAD_BYTES, 2, 10, cb);
                 }
                 File asr = getAsrFile(app);
                 if (!asr.exists() || asr.length() < MIN_ASR_BYTES) {

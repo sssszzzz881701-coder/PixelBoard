@@ -423,7 +423,8 @@ public final class GboardTrackpadRuntime {
             if (ReikoVoiceRouter.isGovorunListening()) return true;
             String engine = GboardVoiceSelectorSettings.getActiveEngine(ctx);
             return GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(engine)
-                    || GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(engine);
+                    || GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(engine)
+                    || GboardVoiceSelectorSettings.ENGINE_TINYASR.equals(engine);
         }
 
         private View findToolbarMicView(View root, View inputArea, int[] decorLoc, int areaTop, int areaHeight) {
@@ -574,7 +575,8 @@ public final class GboardTrackpadRuntime {
                 if (iv == null) return;
                 String engine = GboardVoiceSelectorSettings.getActiveEngine(ctx);
                 if (!GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(engine)
-                        && !GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(engine)) {
+                        && !GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(engine)
+                        && !GboardVoiceSelectorSettings.ENGINE_TINYASR.equals(engine)) {
                     stopMicPulseAnimation();
                     ReikoAiFloatingOverlay.setMicPulseOverlayVisible(getCurrentIme(), false);
                     return;

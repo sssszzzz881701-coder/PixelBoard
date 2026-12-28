@@ -327,7 +327,8 @@ public final class ReikoFluidCloudController {
                 accentColor = COLOR_ACCENT;
                 if (wordsPill) {
                     useChrono = false;
-                    chipText = wc > 0 ? (wc + " сл") : "GA-v4";
+                    String shortTag = (modelInfo != null && modelInfo.contains("TinyASR")) ? "Tiny" : "GA-v4";
+                    chipText = wc > 0 ? (wc + " сл") : shortTag;
                 } else {
                     useChrono = true;
                     chipText = null;

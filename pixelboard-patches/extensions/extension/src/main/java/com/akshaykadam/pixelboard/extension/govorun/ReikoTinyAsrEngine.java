@@ -92,8 +92,21 @@ public final class ReikoTinyAsrEngine {
             }
             String hw = GboardVoiceSelectorSettings.getGigaAmHotwords(ctx);
             if (hw != null && !hw.trim().isEmpty()) {
-                String joined = hw.replace('\n', ' ').replace(';', ' ').trim();
-                ReikoTinyAsrNative.nativeSessionSetContext(sPtr, joined, null, null, 1.5f);
+                StringBuilder cleanHw = new StringBuilder();
+                for (String rawLine : hw.split("\r?\n")) {
+                    String line = rawLine.trim();
+                    if (line.isEmpty() || line.startsWith("#")) continue;
+                    int eq = line.indexOf('=');
+                    String term = (eq >= 0) ? line.substring(eq + 1).trim() : line;
+                    term = term.replace(';', ' ').trim();
+                    if (!term.isEmpty()) {
+                        if (cleanHw.length() > 0) cleanHw.append(' ');
+                        cleanHw.append(term);
+                    }
+                }
+                if (cleanHw.length() > 0) {
+                    ReikoTinyAsrNative.nativeSessionSetContext(sPtr, cleanHw.toString(), null, null, 1.5f);
+                }
             }
             return new Session(sPtr);
         }
@@ -124,8 +137,12 @@ public final class ReikoTinyAsrEngine {
                 ptr = 0L;
             }
             String res = committed.toString().trim();
+            String tailRem = joinWords(lastOpen, lastTail).trim();
             if (res.isEmpty()) {
-                res = joinWords(lastOpen, lastTail).trim();
+                return tailRem;
+            }
+            if (!tailRem.isEmpty() && !res.endsWith(tailRem)) {
+                res = res + " " + tailRem;
             }
             return res;
         }
@@ -171,7 +188,9 @@ public final class ReikoTinyAsrEngine {
                     String settled = joinWords(committed.toString().trim(), lastOpen);
                     listener.onLiveText(settled, lastTail);
                 }
-            } catch (Throwable ignored) {}
+            } catch (Throwable err) {
+                android.util.Log.w("ReikoTinyAsr", "json_parse_err: " + err.getMessage());
+            }
         }
 
         private static String extractWordTexts(JSONArray words) {

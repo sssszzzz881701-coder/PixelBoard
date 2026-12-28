@@ -3265,6 +3265,518 @@ public final class GboardPatchesSettingsActivity extends Activity
         }
     }
 
+
+    // -------------------------------------------------------------------------
+    // 29.25: Drill-down submenus with per-model toggles & clear explanations
+    // -------------------------------------------------------------------------
+    private interface ReikoSubmenuBuilder {
+        GboardPatchesSettingsContract.Screen build(GboardPatchesSettingsContract.FeatureHost host);
+    }
+
+    private static final class ReikoSubmenuFeature implements GboardPatchesSettingsContract.Feature {
+        private final String entryTitle;
+        private final String entrySummary;
+        private final ReikoSubmenuBuilder builder;
+
+        ReikoSubmenuFeature(String entryTitle, String entrySummary, ReikoSubmenuBuilder builder) {
+            this.entryTitle = entryTitle;
+            this.entrySummary = entrySummary;
+            this.builder = builder;
+        }
+
+        @Override public String getEntryTitle() { return entryTitle; }
+        @Override public String getEntrySummary() { return entrySummary; }
+        @Override public boolean isAvailable(Context context) { return true; }
+        @Override public void onVisible(GboardPatchesSettingsContract.FeatureHost host) {}
+        @Override public GboardPatchesSettingsContract.Screen buildScreen(GboardPatchesSettingsContract.FeatureHost host) {
+            return builder.build(host);
+        }
+    }
+
+    private void openReikoEnginesSubmenu(final Context fallbackCtx) {
+        openFeature(new ReikoSubmenuFeature(
+                "Движки диктовки",
+                "TinyASR (Telegram) и GigaAM-v4",
+                host -> {
+                    Context ctx = host != null && host.getContext() != null ? host.getContext() : fallbackCtx;
+                    GboardVoiceSelectorSettings.ensureSyncedToDeviceStorage(ctx);
+                    String active = GboardVoiceSelectorSettings.getActiveEngine(ctx);
+                    boolean isTiny = GboardVoiceSelectorSettings.ENGINE_TINYASR.equals(active);
+                    boolean tinyReady = com.akshaykadam.pixelboard.extension.govorun.ReikoTinyAsrManager.isModelReady(ctx);
+                    boolean tinyNative = com.akshaykadam.pixelboard.extension.govorun.ReikoTinyAsrEngine.isNativeAvailable();
+                    boolean gigaReady = ReikoGigaAmManager.isModelReady(ctx);
+                    boolean vadReady = ReikoGigaAmManager.isVadReady(ctx);
+
+                    List<GboardPatchesSettingsContract.StatusBlock> blocks = new ArrayList<GboardPatchesSettingsContract.StatusBlock>();
+                    boolean activeReady = isTiny ? (tinyReady && tinyNative) : gigaReady;
+                    blocks.add(new GboardPatchesSettingsContract.StatusBlock(
+                            "Активный движок: " + (isTiny ? "TinyASR (Telegram)" : "GigaAM-v4"),
+                            isTiny
+                                    ? ("Модель: " + (tinyReady ? "скачана ✓" : "не скачана") + " · Нативный модуль .so: " + (tinyNative ? "готов ✓" : "отсутствует")
+                                            + ". Работает в связке со своим встроенным VAD, общим словарём, пунктуацией, пост-фильтром и локальной LLM.")
+                                    : ("Модель GigaAM-v4: " + (gigaReady ? "скачана ✓" : "не скачана") + " · Silero VAD: " + (vadReady ? "готов ✓" : "не скачан")
+                                            + ". Работает в связке с Silero VAD, Noise Gate, калибровкой микрофона, декодером Beam Search, отпечатком голоса и LLM."),
+                            activeReady ? GboardPatchesSettingsContract.StatusTone.INFO : GboardPatchesSettingsContract.StatusTone.WARNING));
+
+                    List<GboardPatchesSettingsContract.Row> choiceRows = new ArrayList<GboardPatchesSettingsContract.Row>();
+                    choiceRows.add(new GboardPatchesSettingsContract.ToggleRow(
+                            "TinyASR (Telegram · ~32 МБ · RU+EN+UK)",
+                            "Сверхлёгкий потоковый движок Telegram (~46 МБ RAM, GPL-3.0). Даёт живую подсветку уточняемых слов + 2-й контекстный проход. Работает с общим словарём и пост-фильтром. Не использует настройки Silero VAD, Noise Gate, калибровки и отпечатка голоса (они только для GigaAM).",
+                            true,
+                            isTiny,
+                            checked -> {
+                                GboardVoiceSelectorSettings.setActiveEngine(ctx,
+                                        checked ? GboardVoiceSelectorSettings.ENGINE_TINYASR : GboardVoiceSelectorSettings.ENGINE_GIGAAM);
+                                renderCurrentScreenSafely();
+                            }));
+                    choiceRows.add(new GboardPatchesSettingsContract.ToggleRow(
+                            "GigaAM-v4 (RNN-T INT8 · ~248 МБ · RU)",
+                            "Максимальная точность русской речи и терминов. Работает в связке с Silero VAD (пауза 0.85 с), декодером modified_beam_search + hotwords, калибровкой микрофона, Noise Gate и отпечатком голоса 3D-Speaker.",
+                            true,
+                            !isTiny,
+                            checked -> {
+                                GboardVoiceSelectorSettings.setActiveEngine(ctx,
+                                        checked ? GboardVoiceSelectorSettings.ENGINE_GIGAAM : GboardVoiceSelectorSettings.ENGINE_TINYASR);
+                                renderCurrentScreenSafely();
+                            }));
+
+                    List<GboardPatchesSettingsContract.Row> dlRows = new ArrayList<GboardPatchesSettingsContract.Row>();
+                    dlRows.add(new GboardPatchesSettingsContract.CommandRow(
+                            tinyReady ? "TinyASR (32 МБ): скачана ✓ (нажми, чтобы выбрать)" : "Скачать TinyASR (Telegram, ~32 МБ + свой VAD)",
+                            tinyReady
+                                    ? ("en-ru-uk.tzf загружена (~" + Math.max(1L, com.akshaykadam.pixelboard.extension.govorun.ReikoTinyAsrManager.getInstalledBytes(ctx) / (1024L * 1024L)) + " МБ). Полностью независима от удаления GigaAM.")
+                                    : "Разовая загрузка модели Telegram TinyASR + отдельного silero_vad.onnx.",
+                            true,
+                            () -> ReikoVoiceRouter.triggerTinyAsrDownload(ctx, this::renderCurrentScreenSafely)));
+                    if (tinyReady) {
+                        dlRows.add(new GboardPatchesSettingsContract.CommandRow(
+                                "Удалить файлы TinyASR",
+                                "Освободит ~33 МБ на диске. При удалении активным станет GigaAM-v4.",
+                                true,
+                                () -> {
+                                    com.akshaykadam.pixelboard.extension.govorun.ReikoTinyAsrManager.deleteModel(ctx);
+                                    if (GboardVoiceSelectorSettings.ENGINE_TINYASR.equals(GboardVoiceSelectorSettings.getActiveEngine(ctx))) {
+                                        GboardVoiceSelectorSettings.setActiveEngine(ctx, GboardVoiceSelectorSettings.ENGINE_GIGAAM);
+                                    }
+                                    Toast.makeText(ctx, "Файлы TinyASR удалены", Toast.LENGTH_SHORT).show();
+                                    renderCurrentScreenSafely();
+                                }));
+                    }
+                    dlRows.add(new GboardPatchesSettingsContract.CommandRow(
+                            gigaReady ? "GigaAM-v4 (248 МБ): скачана ✓" : "Скачать GigaAM-v4 (~248 МБ)",
+                            gigaReady
+                                    ? "Офлайн-модель GigaAM-v4 RNN-T INT8 готова к работе."
+                                    : "Скачать основную русскую офлайн-модель (~248 МБ).",
+                            true,
+                            () -> ReikoVoiceRouter.triggerGigaAmDownload(ctx, this::renderCurrentScreenSafely)));
+                    dlRows.add(new GboardPatchesSettingsContract.CommandRow(
+                            vadReady ? "Silero VAD (~629 КБ): готов ✓" : "Скачать Silero VAD (~629 КБ)",
+                            "Нейросетевой детектор речи для GigaAM-v4 (отсекает шум и режет длинные фразы по паузам).",
+                            true,
+                            () -> {
+                                if (ReikoGigaAmManager.isVadReady(ctx)) {
+                                    Toast.makeText(ctx, "Silero VAD уже установлен и активен", Toast.LENGTH_SHORT).show();
+                                } else {
+                                    Toast.makeText(ctx, "Скачиваю Silero VAD (~629 КБ)…", Toast.LENGTH_SHORT).show();
+                                    ReikoGigaAmManager.downloadVadAsync(ctx, new ReikoGigaAmManager.DownloadListener() {
+                                        @Override public void onProgress(String f, int pct, long d, long t) {}
+                                        @Override public void onComplete(java.io.File dir) {
+                                            Toast.makeText(ctx, "Silero VAD готов ✓", Toast.LENGTH_SHORT).show();
+                                            renderCurrentScreenSafely();
+                                        }
+                                        @Override public void onError(String msg) {
+                                            Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show();
+                                            renderCurrentScreenSafely();
+                                        }
+                                    });
+                                }
+                            }));
+
+                    List<GboardPatchesSettingsContract.Section> secs = new ArrayList<GboardPatchesSettingsContract.Section>();
+                    secs.add(new GboardPatchesSettingsContract.Section("Выбор активного движка (тумблеры)", choiceRows));
+                    secs.add(new GboardPatchesSettingsContract.Section("Файлы моделей на устройстве", dlRows));
+                    return new GboardPatchesSettingsContract.Screen(
+                            "Движки диктовки",
+                            null, null, null, blocks, secs,
+                            GboardPatchesSettingsContract.RefreshPolicy.none(),
+                            GboardPatchesSettingsContract.PanelStyle.FLAT);
+                }));
+    }
+
+    private void openReikoLlmSubmenu(final Context fallbackCtx) {
+        openFeature(new ReikoSubmenuFeature(
+                "Локальная LLM и И✨",
+                "Модели GGUF, HTTP-сервер, стиль и автоулучшение",
+                host -> {
+                    Context ctx = host != null && host.getContext() != null ? host.getContext() : fallbackCtx;
+                    boolean llmOn = GboardVoiceSelectorSettings.isLocalLlmEnabled(ctx);
+                    String endpoint = GboardVoiceSelectorSettings.getLocalLlmEndpoint(ctx);
+                    boolean isHttpMode = llmOn && endpoint != null && (endpoint.startsWith("http://") || endpoint.startsWith("https://"));
+                    boolean isLocalMode = llmOn && !isHttpMode;
+                    boolean hasRuntime = ReikoLocalLlmEngine.isNativeLlamaRuntimeAvailable();
+                    String curModel = GboardVoiceSelectorSettings.getLocalLlmModel(ctx);
+                    boolean activeDownloaded = ReikoLocalLlmEngine.isModelDownloaded(ctx);
+
+                    List<GboardPatchesSettingsContract.StatusBlock> blocks = new ArrayList<GboardPatchesSettingsContract.StatusBlock>();
+                    boolean warn = isLocalMode && (!hasRuntime || !activeDownloaded);
+                    String statusBody = ReikoLocalLlmEngine.getStatusSummary(ctx);
+                    if (isLocalMode && !hasRuntime) {
+                        statusBody += "\n⚠ В этот APK не встроен нативный llama.cpp runtime — локальные .gguf файлы без внешнего HTTP-сервера (Ollama / llama-server) не запустятся, вместо них сработают правила 0 мс.";
+                    }
+                    blocks.add(new GboardPatchesSettingsContract.StatusBlock(
+                            "Статус ИИ-улучшения",
+                            statusBody,
+                            warn ? GboardPatchesSettingsContract.StatusTone.WARNING : GboardPatchesSettingsContract.StatusTone.INFO));
+
+                    List<GboardPatchesSettingsContract.Row> modeRowsSub = new ArrayList<GboardPatchesSettingsContract.Row>();
+                    modeRowsSub.add(new GboardPatchesSettingsContract.ToggleRow(
+                            "Выключено (только мгновенные правила 0 мс)",
+                            "Нейросеть не запускается. Автоулучшение длинных диктовок отключено. Кнопка И✨ по выделению чистит повторы и слова-паразиты правилами за 0 мс.",
+                            true,
+                            !llmOn,
+                            checked -> {
+                                if (checked) {
+                                    GboardVoiceSelectorSettings.setLocalLlmEnabled(ctx, false);
+                                    ReikoLocalLlmEngine.unloadAsync("toggle_off");
+                                    renderCurrentScreenSafely();
+                                }
+                            }));
+                    modeRowsSub.add(new GboardPatchesSettingsContract.ToggleRow(
+                            "Локальная GGUF-модель (офлайн)",
+                            "Работает в связке с GigaAM-v4 / TinyASR и кнопкой И✨. Требует встроенный llama.cpp runtime и скачанный файл .gguf ниже.",
+                            true,
+                            isLocalMode,
+                            checked -> {
+                                if (checked) {
+                                    GboardVoiceSelectorSettings.setLocalLlmEndpoint(ctx, "");
+                                    GboardVoiceSelectorSettings.setLocalLlmEnabled(ctx, true);
+                                    renderCurrentScreenSafely();
+                                }
+                            }));
+                    modeRowsSub.add(new GboardPatchesSettingsContract.ToggleRow(
+                            "Внешний HTTP-сервер (Ollama / llama-server)",
+                            (isHttpMode ? ("URL: " + endpoint + " · ") : "") + "OpenAI-совместимый /v1/chat/completions в локальной сети или на ПК. Не требует встроенного llama.cpp и скачивания GGUF на телефон.",
+                            true,
+                            isHttpMode,
+                            checked -> {
+                                if (checked) {
+                                    showHttpEndpointInputDialog(ctx);
+                                }
+                            }));
+                    if (isHttpMode) {
+                        modeRowsSub.add(new GboardPatchesSettingsContract.CommandRow(
+                                "Изменить URL HTTP-сервера",
+                                endpoint,
+                                true,
+                                () -> showHttpEndpointInputDialog(ctx)));
+                    }
+
+                    List<GboardPatchesSettingsContract.Row> modelRows = new ArrayList<GboardPatchesSettingsContract.Row>();
+                    String[][] mDefs = new String[][] {
+                            { "qwen3_1_7b", "Qwen3-1.7B Q4_0 (~1.06 ГБ)", "Оптимальный баланс скорости и качества русской правки. Работает с кнопкой И✨, оговорками и автоулучшением." },
+                            { "qwen35_2b", "Qwen3.5-2B Q4_0 (~1.21 ГБ)", "Лучшая русская морфология, стиль и пунктуация. Требует больше RAM (~1.6 ГБ)." },
+                            { "gemma3_1b", "Gemma 3 1B Q4 (~806 МБ)", "Самая лёгкая и быстрая модель, минимальный расход оперативной памяти." }
+                    };
+                    for (final String[] md : mDefs) {
+                        final String mid = md[0];
+                        boolean selected = mid.equals(curModel);
+                        java.io.File mf = ReikoLocalLlmEngine.getModelFile(ctx, mid);
+                        boolean dl = mf.exists() && mf.length() > 100L * 1024L * 1024L;
+                        String badge = dl ? (" [скачана · " + (mf.length() / (1024L * 1024L)) + " МБ]") : " [не скачана]";
+                        modelRows.add(new GboardPatchesSettingsContract.ToggleRow(
+                                md[1] + badge,
+                                md[2],
+                                true,
+                                selected,
+                                checked -> {
+                                    if (checked) {
+                                        GboardVoiceSelectorSettings.setLocalLlmModel(ctx, mid);
+                                        ReikoLocalLlmEngine.unloadAsync("model_switch");
+                                        renderCurrentScreenSafely();
+                                    }
+                                }));
+                    }
+                    modelRows.add(new GboardPatchesSettingsContract.CommandRow(
+                            activeDownloaded ? "Активная модель уже на диске ✓" : "Скачать выбранную GGUF-модель (" + ReikoLocalLlmEngine.describeModel(curModel) + ")",
+                            hasRuntime
+                                    ? "Разовая загрузка с HuggingFace."
+                                    : "Внимание: в этом APK нет нативного llama.cpp — скачанный файл понадобится только после сборки с llama.cpp.",
+                            !activeDownloaded,
+                            () -> {
+                                Toast.makeText(ctx, "Загрузка " + ReikoLocalLlmEngine.describeModel(curModel) + "…", Toast.LENGTH_SHORT).show();
+                                ReikoLocalLlmEngine.downloadActiveModelAsync(ctx, new ReikoLocalLlmEngine.DownloadListener() {
+                                    @Override public void onProgress(int pct, long doneMb, long totalMb) {
+                                        if (pct % 25 == 0) Toast.makeText(ctx, "Загрузка LLM: " + pct + "% (" + doneMb + "/" + totalMb + " МБ)", Toast.LENGTH_SHORT).show();
+                                    }
+                                    @Override public void onComplete(java.io.File modelFile) {
+                                        Toast.makeText(ctx, hasRuntime ? "Модель LLM готова ✓" : "Файл скачан (нужен llama.cpp runtime)", Toast.LENGTH_LONG).show();
+                                        renderCurrentScreenSafely();
+                                    }
+                                    @Override public void onError(String message) {
+                                        Toast.makeText(ctx, "Ошибка загрузки: " + message, Toast.LENGTH_LONG).show();
+                                        renderCurrentScreenSafely();
+                                    }
+                                });
+                            }));
+                    java.util.List<String> dlList = ReikoLocalLlmEngine.listDownloadedModelIds(ctx);
+                    if (!dlList.isEmpty()) {
+                        modelRows.add(new GboardPatchesSettingsContract.CommandRow(
+                                "Удалить скачанные GGUF-модели (" + dlList.size() + ")",
+                                "Освободить место во внутренней памяти телефона.",
+                                true,
+                                () -> {
+                                    for (String did : dlList) {
+                                        ReikoLocalLlmEngine.deleteModelById(ctx, did);
+                                    }
+                                    Toast.makeText(ctx, "Скачанные GGUF-модели удалены", Toast.LENGTH_SHORT).show();
+                                    renderCurrentScreenSafely();
+                                }));
+                    }
+
+                    List<GboardPatchesSettingsContract.Row> autoRows = new ArrayList<GboardPatchesSettingsContract.Row>();
+                    autoRows.add(new GboardPatchesSettingsContract.ToggleRow(
+                            "Автоулучшение длинных диктовок (60–10 000 симв.)",
+                            "Работает только при включённой LLM (выше) в связке с GigaAM-v4 и TinyASR. Уважает режим пунктуации «Без точек».",
+                            llmOn,
+                            GboardVoiceSelectorSettings.isLlmAutoImproveEnabled(ctx),
+                            checked -> {
+                                GboardVoiceSelectorSettings.setLlmAutoImproveEnabled(ctx, checked);
+                                renderCurrentScreenSafely();
+                            }));
+                    autoRows.add(new GboardPatchesSettingsContract.ToggleRow(
+                            "Авто-исправление оговорок в диктовке",
+                            "Срабатывает при готовой LLM на фразы «ой нет», «точнее», «вернее», «в смысле», «нет подожди» — вырезает оговорку и оставляет правильный вариант.",
+                            llmOn,
+                            GboardVoiceSelectorSettings.isLlmAutoSelfCorrectEnabled(ctx),
+                            checked -> {
+                                GboardVoiceSelectorSettings.setLlmAutoSelfCorrectEnabled(ctx, checked);
+                                renderCurrentScreenSafely();
+                            }));
+                    boolean holdAi = GboardVoiceSelectorSettings.HOLD_BEHAVIOR_AI.equals(GboardVoiceSelectorSettings.getLlmHoldBehavior(ctx));
+                    autoRows.add(new GboardPatchesSettingsContract.ToggleRow(
+                            "Удержание микрофона включает ИИ-улучшение",
+                            "Вкл — удерживаешь микрофон, диктуешь, отпускаешь → текст улучшается. Выкл — удержание работает как обычная диктовка без плашки «Обрабатываю…».",
+                            true,
+                            holdAi,
+                            checked -> {
+                                GboardVoiceSelectorSettings.setLlmHoldBehavior(ctx,
+                                        checked ? GboardVoiceSelectorSettings.HOLD_BEHAVIOR_AI : GboardVoiceSelectorSettings.HOLD_BEHAVIOR_DICTATE);
+                                renderCurrentScreenSafely();
+                            }));
+                    autoRows.add(new GboardPatchesSettingsContract.ToggleRow(
+                            "Вибро-предупреждение (удержание И✨)",
+                            "Только для GigaAM-v4: 3 коротких вибросигнала за 3-2-1 с до лимита 60 с при удержании микрофона.",
+                            true,
+                            GboardVoiceSelectorSettings.isHoldSmartVibrateWarnEnabled(ctx),
+                            checked -> {
+                                GboardVoiceSelectorSettings.setHoldSmartVibrateWarnEnabled(ctx, checked);
+                                renderCurrentScreenSafely();
+                            }));
+                    String curStyle = GboardVoiceSelectorSettings.getLlmDefaultStyle(ctx);
+                    String styleLabel = GboardVoiceSelectorSettings.LLM_STYLE_LIGHT.equals(curStyle) ? "Лёгкая правка"
+                            : (GboardVoiceSelectorSettings.LLM_STYLE_SHORTER.equals(curStyle) ? "Короче" : "Связно");
+                    autoRows.add(new GboardPatchesSettingsContract.ActionRow(
+                            "Стиль улучшения по умолчанию: " + styleLabel,
+                            "Применяется при автоулучшении, удержании микрофона и быстром нажатии на И✨.",
+                            true,
+                            () -> showChoiceDialog(
+                                    "Стиль улучшения текста",
+                                    new String[] { "Связно (чистый живой текст)", "Лёгкая правка (минимум изменений)", "Короче (сжато по сути)" },
+                                    new String[] { GboardVoiceSelectorSettings.LLM_STYLE_COHERENT, GboardVoiceSelectorSettings.LLM_STYLE_LIGHT, GboardVoiceSelectorSettings.LLM_STYLE_SHORTER },
+                                    curStyle, null, null,
+                                    sel -> {
+                                        GboardVoiceSelectorSettings.setLlmDefaultStyle(ctx, sel);
+                                        renderCurrentScreenSafely();
+                                    })));
+                    String curUi = GboardVoiceSelectorSettings.getAiSelectionUiMode(ctx);
+                    boolean isBird = GboardVoiceSelectorSettings.AI_SEL_UI_BIRD.equals(curUi);
+                    autoRows.add(new GboardPatchesSettingsContract.ActionRow(
+                            "Кнопка И✨ при выделении текста: " + (isBird ? "Плавающая «птичка»" : "Панель на тулбаре"),
+                            "Появляется, когда выделяешь текст в поле ввода (уважает режим «Без точек»).",
+                            true,
+                            () -> showChoiceDialog(
+                                    "Вид кнопки И✨ при выделении",
+                                    new String[] { "Панель на тулбаре клавиатуры", "Плавающая «птичка» над клавиатурой" },
+                                    new String[] { GboardVoiceSelectorSettings.AI_SEL_UI_TOOLBAR, GboardVoiceSelectorSettings.AI_SEL_UI_BIRD },
+                                    curUi, null, null,
+                                    sel -> {
+                                        GboardVoiceSelectorSettings.setAiSelectionUiMode(ctx, sel);
+                                        renderCurrentScreenSafely();
+                                    })));
+                    int curUnload = GboardVoiceSelectorSettings.getModelIdleUnloadMin(ctx);
+                    autoRows.add(new GboardPatchesSettingsContract.ActionRow(
+                            "Выгрузка моделей из RAM: " + GboardVoiceSelectorSettings.describeModelIdleUnload(curUnload),
+                            "Через сколько минут простоя выгружать GigaAM-v4 и локальную LLM из оперативной памяти.",
+                            true,
+                            () -> showChoiceDialog(
+                                    "Выгрузка моделей из памяти",
+                                    new String[] { "Никогда", "Через 2 мин", "Через 5 мин", "Через 10 мин", "Через 15 мин", "Через 25 мин (по умолч.)", "Через 60 мин" },
+                                    new String[] { "0", "2", "5", "10", "15", "25", "60" },
+                                    String.valueOf(curUnload), null, null,
+                                    sel -> {
+                                        try { GboardVoiceSelectorSettings.setModelIdleUnloadMin(ctx, Integer.parseInt(sel)); } catch (Throwable ignored) {}
+                                        renderCurrentScreenSafely();
+                                    })));
+
+                    List<GboardPatchesSettingsContract.Section> secs = new ArrayList<GboardPatchesSettingsContract.Section>();
+                    secs.add(new GboardPatchesSettingsContract.Section("Режим ИИ-улучшения", modeRowsSub));
+                    secs.add(new GboardPatchesSettingsContract.Section("Модели GGUF (тумблеры выбора)", modelRows));
+                    secs.add(new GboardPatchesSettingsContract.Section("Автоматизация, стиль и кнопка И✨", autoRows));
+                    return new GboardPatchesSettingsContract.Screen(
+                            "Локальная LLM и И✨",
+                            null, null, null, blocks, secs,
+                            GboardPatchesSettingsContract.RefreshPolicy.none(),
+                            GboardPatchesSettingsContract.PanelStyle.FLAT);
+                }));
+    }
+
+    private void showHttpEndpointInputDialog(final Context ctx) {
+        final android.widget.EditText et = new android.widget.EditText(ctx);
+        et.setHint("http://192.168.1.10:11434/v1/chat/completions");
+        et.setText(GboardVoiceSelectorSettings.getLocalLlmEndpoint(ctx));
+        et.setSingleLine(true);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("URL HTTP-сервера LLM")
+                .setMessage("Укажи OpenAI-совместимый адрес (Ollama / llama-server).")
+                .setView(et)
+                .setPositiveButton("Сохранить", (d, w) -> {
+                    String u = et.getText() == null ? "" : et.getText().toString().trim();
+                    GboardVoiceSelectorSettings.setLocalLlmEndpoint(ctx, u);
+                    GboardVoiceSelectorSettings.setLocalLlmEnabled(ctx, !u.isEmpty());
+                    renderCurrentScreenSafely();
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    private void openReikoPipelineSubmenu(
+            final Context fallbackCtx,
+            final List<GboardPatchesSettingsContract.Row> engineVoiceRows,
+            final List<GboardPatchesSettingsContract.Row> draftDiagRows) {
+        openFeature(new ReikoSubmenuFeature(
+                "Конвейер и словарь",
+                "Обработка речи, пунктуация и параметры движков",
+                host -> {
+                    Context ctx = host != null && host.getContext() != null ? host.getContext() : fallbackCtx;
+                    String activeEng = GboardVoiceSelectorSettings.getActiveEngine(ctx);
+                    boolean isTiny = GboardVoiceSelectorSettings.ENGINE_TINYASR.equals(activeEng);
+
+                    List<GboardPatchesSettingsContract.StatusBlock> blocks = new ArrayList<GboardPatchesSettingsContract.StatusBlock>();
+                    blocks.add(new GboardPatchesSettingsContract.StatusBlock(
+                            "Схема работы конвейера (" + (isTiny ? "сейчас TinyASR" : "сейчас GigaAM-v4") + ")",
+                            "1. Микрофон → 2. Шумодав (только при MIC) → 3. Движок речи → 4. Пост-фильтр и словарь → 5. Пунктуация → 6. Локальная LLM (если включена).\nПункты ниже разделены на общие и специфичные только для GigaAM-v4.",
+                            GboardPatchesSettingsContract.StatusTone.INFO));
+
+                    List<GboardPatchesSettingsContract.Row> commonRows = new ArrayList<GboardPatchesSettingsContract.Row>();
+                    List<GboardPatchesSettingsContract.Row> gigaOnlyRows = new ArrayList<GboardPatchesSettingsContract.Row>();
+
+                    for (GboardPatchesSettingsContract.Row r : engineVoiceRows) {
+                        String t = r.getTitle() == null ? "" : r.getTitle().toString();
+                        // Skip LLM rows (they now live cleanly in openReikoLlmSubmenu) and duplicate Silero download
+                        if (t.contains("LLM") || t.contains("оговорок") || t.contains("Silero VAD (~629")) continue;
+                        if (t.contains("Пауза после речи") || t.contains("Декодер GigaAM") || t.contains("Noise Gate")) {
+                            gigaOnlyRows.add(r);
+                        } else {
+                            commonRows.add(r);
+                        }
+                    }
+                    if (draftDiagRows.size() > 1) {
+                        gigaOnlyRows.add(draftDiagRows.get(1)); // Калибровка микрофона (15 с) — GigaAM-only
+                    }
+
+                    List<GboardPatchesSettingsContract.Section> secs = new ArrayList<GboardPatchesSettingsContract.Section>();
+                    secs.add(new GboardPatchesSettingsContract.Section("Работает со всеми движками (TinyASR + GigaAM-v4)", commonRows));
+                    secs.add(new GboardPatchesSettingsContract.Section("Только для GigaAM-v4 (на TinyASR не влияют)", gigaOnlyRows));
+                    return new GboardPatchesSettingsContract.Screen(
+                            "Конвейер и словарь",
+                            null, null, null, blocks, secs,
+                            GboardPatchesSettingsContract.RefreshPolicy.none(),
+                            GboardPatchesSettingsContract.PanelStyle.FLAT);
+                }));
+    }
+
+    private void openReikoVoiceprintSubmenu(
+            final Context fallbackCtx,
+            final List<GboardPatchesSettingsContract.Row> svGroupRows) {
+        openFeature(new ReikoSubmenuFeature(
+                "Отпечаток голоса",
+                "3D-Speaker · только для GigaAM-v4",
+                host -> {
+                    Context ctx = host != null && host.getContext() != null ? host.getContext() : fallbackCtx;
+                    boolean isTiny = GboardVoiceSelectorSettings.ENGINE_TINYASR.equals(GboardVoiceSelectorSettings.getActiveEngine(ctx));
+                    List<GboardPatchesSettingsContract.StatusBlock> blocks = new ArrayList<GboardPatchesSettingsContract.StatusBlock>();
+                    blocks.add(new GboardPatchesSettingsContract.StatusBlock(
+                            "Связка с движком",
+                            isTiny
+                                    ? "Сейчас выбран TinyASR — отпечаток голоса 3D-Speaker работает только в связке с GigaAM-v4 и при TinyASR не проверяется."
+                                    : "Работает в связке с GigaAM-v4: отбрасывает чужие голоса на фоне по записанным образцам твоего голоса.",
+                            isTiny ? GboardPatchesSettingsContract.StatusTone.WARNING : GboardPatchesSettingsContract.StatusTone.INFO));
+                    List<GboardPatchesSettingsContract.Section> secs = new ArrayList<GboardPatchesSettingsContract.Section>();
+                    secs.add(new GboardPatchesSettingsContract.Section("Настройки 3D-Speaker", svGroupRows));
+                    return new GboardPatchesSettingsContract.Screen(
+                            "Отпечаток голоса",
+                            null, null, null, blocks, secs,
+                            GboardPatchesSettingsContract.RefreshPolicy.none(),
+                            GboardPatchesSettingsContract.PanelStyle.FLAT);
+                }));
+    }
+
+    private void openReikoCloudSubmenu(
+            final Context fallbackCtx,
+            final List<GboardPatchesSettingsContract.Row> ramblerRows,
+            final List<GboardPatchesSettingsContract.Row> cloudGroupRows) {
+        openFeature(new ReikoSubmenuFeature(
+                "Облачко и индикация",
+                "Строки, живой текст, цвет и превью",
+                host -> {
+                    List<GboardPatchesSettingsContract.StatusBlock> blocks = new ArrayList<GboardPatchesSettingsContract.StatusBlock>();
+                    blocks.add(new GboardPatchesSettingsContract.StatusBlock(
+                            "Независимо от Fluid Cloud",
+                            "Облачко над клавиатурой и живой текст (1/2/3 строки) работают всегда, даже если системные Live Updates / Fluid Cloud отключены.\nПодсветка живых слов в TinyASR работает на всех режимах строк, а в GigaAM-v4 — в режиме 3 строк.",
+                            GboardPatchesSettingsContract.StatusTone.INFO));
+                    List<GboardPatchesSettingsContract.Row> rows = new ArrayList<GboardPatchesSettingsContract.Row>();
+                    for (int ri = 2; ri < ramblerRows.size(); ri++) {
+                        rows.add(ramblerRows.get(ri));
+                    }
+                    for (GboardPatchesSettingsContract.Row r : cloudGroupRows) {
+                        String t = r.getTitle() == null ? "" : r.getTitle().toString();
+                        if (t.contains("Вибро-предупреждение")) continue; // перенесено в подменю LLM
+                        rows.add(r);
+                    }
+                    List<GboardPatchesSettingsContract.Section> secs = new ArrayList<GboardPatchesSettingsContract.Section>();
+                    secs.add(new GboardPatchesSettingsContract.Section("Параметры облачка и системной капсулы", rows));
+                    return new GboardPatchesSettingsContract.Screen(
+                            "Облачко и индикация",
+                            null, null, null, blocks, secs,
+                            GboardPatchesSettingsContract.RefreshPolicy.none(),
+                            GboardPatchesSettingsContract.PanelStyle.FLAT);
+                }));
+    }
+
+    private void openReikoAudioAfterSubmenu(
+            final Context fallbackCtx,
+            final List<GboardPatchesSettingsContract.Row> soundHeadsetRows,
+            final List<GboardPatchesSettingsContract.Row> afterDictationRows) {
+        openFeature(new ReikoSubmenuFeature(
+                "Звук и после диктовки",
+                "Гарнитура, музыка, буфер и RAM",
+                host -> {
+                    List<GboardPatchesSettingsContract.StatusBlock> blocks = new ArrayList<GboardPatchesSettingsContract.StatusBlock>();
+                    blocks.add(new GboardPatchesSettingsContract.StatusBlock(
+                            "Общие для всех движков",
+                            "Гарнитура (LE Audio / Bluetooth SCO), управление музыкой, хранение последней записи и пометка 🎙 работают одинаково с TinyASR и GigaAM-v4. Выгрузка из RAM относится к GigaAM-v4 и локальной LLM.",
+                            GboardPatchesSettingsContract.StatusTone.INFO));
+                    List<GboardPatchesSettingsContract.Section> secs = new ArrayList<GboardPatchesSettingsContract.Section>();
+                    secs.add(new GboardPatchesSettingsContract.Section("Звук и гарнитура", soundHeadsetRows));
+                    secs.add(new GboardPatchesSettingsContract.Section("После диктовки и память", afterDictationRows));
+                    return new GboardPatchesSettingsContract.Screen(
+                            "Звук и после диктовки",
+                            null, null, null, blocks, secs,
+                            GboardPatchesSettingsContract.RefreshPolicy.none(),
+                            GboardPatchesSettingsContract.PanelStyle.FLAT);
+                }));
+    }
+
     private GboardPatchesSettingsContract.Screen buildRootScreen() {
         Context context = this;
         SharedPreferences writingPrefs = GboardAiWritingToolsSettings.preferences(context);
@@ -3374,15 +3886,6 @@ public final class GboardPatchesSettingsActivity extends Activity
                         : "Открытая модель Telegram (GPL-3.0, RU+EN, стриминг + контекстный 2-й проход).",
                 true,
                 () -> ReikoVoiceRouter.triggerTinyAsrDownload(context, this::renderCurrentScreenSafely)));
-        ramblerRows.add(new GboardPatchesSettingsContract.ToggleRow(
-                "3-строчное облачко в стиле Telegram",
-                "Плавное появление текста в 3 строках с мягким верхним краем и подсветкой живых слов.",
-                true,
-                GboardVoiceSelectorSettings.isCloudTelegram3LineMode(context),
-                checked -> {
-                    GboardVoiceSelectorSettings.setCloudTelegram3LineMode(context, checked);
-                    renderCurrentScreenSafely();
-                }));
         String curAccent = GboardVoiceSelectorSettings.getCloudLiveTailAccent(context);
         ramblerRows.add(new GboardPatchesSettingsContract.ActionRow(
                 "Подсветка живых слов: " + (GboardVoiceSelectorSettings.ACCENT_NEON_PINK.equals(curAccent) ? "Розовый неон" : "Синий Telegram"),
@@ -4092,30 +4595,63 @@ public final class GboardPatchesSettingsActivity extends Activity
         String curAnimName = GboardVoiceSelectorSettings.CLOUD_ANIM_MIST.equals(curAnim) ? "Из тумана" : "Телесуфлёр";
         String curStyle = GboardVoiceSelectorSettings.getCloudStyle(context);
         String curStyleName = GboardVoiceSelectorSettings.describeCloudStyle(curStyle);
+        boolean isThreeLine = GboardVoiceSelectorSettings.isCloudTelegram3LineMode(context);
         boolean isTwoLine = GboardVoiceSelectorSettings.isCloudTwoLineMode(context);
+        String curLinesVal = isThreeLine ? "3" : (isTwoLine ? "2" : "1");
+        String curLinesLabel = isThreeLine
+                ? "3 строки (Telegram)"
+                : (isTwoLine ? "2 строки (конвейер)" : "1 строка (бегущая)");
         cloudGroupRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Строка облачка: " + (isTwoLine ? "2 строки (конвейер)" : "1 строка (бегущая)"),
-                isTwoLine
-                        ? "Плавный 2-строчный конвейер с пословным появлением и плотным фоном (рекомендуется)"
-                        : "Классический 1-строчный GPU-телепромптер из 27/28",
+                "Строк в облачке: " + curLinesLabel,
+                "Единый выбор высоты и стиля бегущего текста в облачке (работает независимо от Fluid Cloud).",
                 true,
-                () -> {
-                    GboardVoiceSelectorSettings.setCloudTwoLineMode(context, !isTwoLine);
-                    renderCurrentScreenSafely();
-                }));
+                () -> showChoiceDialog(
+                        "Режим строк в облачке",
+                        new String[] {
+                                "1 строка (бегущая)",
+                                "2 строки (конвейер)",
+                                "3 строки (Telegram)"
+                        },
+                        new String[] { "1", "2", "3" },
+                        curLinesVal,
+                        null,
+                        null,
+                        sel -> {
+                            if ("3".equals(sel)) {
+                                GboardVoiceSelectorSettings.setCloudTelegram3LineMode(context, true);
+                                GboardVoiceSelectorSettings.setCloudTwoLineMode(context, true);
+                            } else if ("2".equals(sel)) {
+                                GboardVoiceSelectorSettings.setCloudTelegram3LineMode(context, false);
+                                GboardVoiceSelectorSettings.setCloudTwoLineMode(context, true);
+                            } else {
+                                GboardVoiceSelectorSettings.setCloudTelegram3LineMode(context, false);
+                                GboardVoiceSelectorSettings.setCloudTwoLineMode(context, false);
+                            }
+                            renderCurrentScreenSafely();
+                        })));
         String curFluidPill = GboardVoiceSelectorSettings.getFluidPillMode(context);
         boolean isWordsPill = GboardVoiceSelectorSettings.FLUID_PILL_WORDS_MODEL.equals(curFluidPill);
         cloudGroupRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Fluid Cloud (капсула): " + GboardVoiceSelectorSettings.describeFluidPillMode(curFluidPill),
-                isWordsPill
-                        ? "В свёрнутой капсуле показываются слова и модель (в развёрнутой карточке — таймер, слова и модель)"
-                        : "В свёрнутой капсуле идёт таймер записи (в развёрнутой карточке — таймер, слова и модель)",
+                "Fluid Cloud (системная капсула): " + (isWordsPill ? "Слова + модель" : "Живой таймер"),
+                "Влияет только на системный островок ColorOS (не на облачко над клавиатурой). Нажми для выбора.",
                 true,
-                () -> {
-                    GboardVoiceSelectorSettings.setFluidPillMode(context,
-                            isWordsPill ? GboardVoiceSelectorSettings.FLUID_PILL_TIMER : GboardVoiceSelectorSettings.FLUID_PILL_WORDS_MODEL);
-                    renderCurrentScreenSafely();
-                }));
+                () -> showChoiceDialog(
+                        "Режим системной капсулы Fluid Cloud",
+                        new String[] {
+                                "Живой таймер (секундомер в капсуле, слова внутри)",
+                                "Слова + модель (счётчик слов в капсуле, движок внутри)"
+                        },
+                        new String[] {
+                                GboardVoiceSelectorSettings.FLUID_PILL_TIMER,
+                                GboardVoiceSelectorSettings.FLUID_PILL_WORDS_MODEL
+                        },
+                        curFluidPill,
+                        null,
+                        null,
+                        sel -> {
+                            GboardVoiceSelectorSettings.setFluidPillMode(context, sel);
+                            renderCurrentScreenSafely();
+                        })));
         boolean holdVibOn = GboardVoiceSelectorSettings.isHoldSmartVibrateWarnEnabled(context);
         cloudGroupRows.add(new GboardPatchesSettingsContract.ToggleRow(
                 "Вибро-предупреждение (удержание И✨)",
@@ -4657,10 +5193,10 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> aboutRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Версия сборки: (261228-0925-29.23-TINY) Рэйко",
+                "Версия сборки: (261228-0925-29.25-TINY) Рэйко",
                 "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
                 true,
-                () -> Toast.makeText(context, "Рэйко 261228-0925-29.23-TINY • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+                () -> Toast.makeText(context, "Рэйко 261228-0925-29.25-TINY • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
 
         // 0925-20: Clean thematic grouping + live 3-variant menu switcher (Табы / Хаб 2×2 / Аккордеон)
         String curLayout = GboardVoiceSelectorSettings.getSettingsLayout(context);
@@ -4693,27 +5229,31 @@ public final class GboardPatchesSettingsActivity extends Activity
             // 29.6: Populated cleanly at the bottom once govorunRows & uiRows are built
         } else if (GboardVoiceSelectorSettings.LAYOUT_HUB.equals(curLayout)) {
             List<GboardPatchesSettingsContract.Row> hubRows = new ArrayList<GboardPatchesSettingsContract.Row>();
-            hubRows.add(new GboardPatchesSettingsContract.ActionRow(
-                    "Голос и движок (" + engineVoiceRows.size() + ")",
-                    "GigaAM-v4 • Шумодав и VAD • Сигнал",
-                    true, () -> { GboardVoiceSelectorSettings.setSettingsTab(context, "voice"); GboardVoiceSelectorSettings.setSettingsLayout(context, GboardVoiceSelectorSettings.LAYOUT_TABS); renderCurrentScreenSafely(); }));
-            hubRows.add(new GboardPatchesSettingsContract.ActionRow(
-                    "Звук и гарнитура (" + soundHeadsetRows.size() + ")",
-                    "Buds Pro 4 LE Audio • Фокус звука",
-                    true, () -> { GboardVoiceSelectorSettings.setSettingsTab(context, "audio"); GboardVoiceSelectorSettings.setSettingsLayout(context, GboardVoiceSelectorSettings.LAYOUT_TABS); renderCurrentScreenSafely(); }));
-            hubRows.add(new GboardPatchesSettingsContract.ActionRow(
-                    "Отпечаток голоса (" + svGroupRows.size() + ")",
-                    "Только я • 3D-Speaker • Порог совпадения",
-                    true, () -> { GboardVoiceSelectorSettings.setSettingsTab(context, "sv"); GboardVoiceSelectorSettings.setSettingsLayout(context, GboardVoiceSelectorSettings.LAYOUT_TABS); renderCurrentScreenSafely(); }));
-            hubRows.add(new GboardPatchesSettingsContract.ActionRow(
-                    "Облачко и стиль (" + cloudGroupRows.size() + ")",
-                    curStyleName + " • " + curAnimName + " • " + curViolet + "% / " + curOpacity + "%",
-                    true, () -> { GboardVoiceSelectorSettings.setSettingsTab(context, "cloud"); GboardVoiceSelectorSettings.setSettingsLayout(context, GboardVoiceSelectorSettings.LAYOUT_TABS); renderCurrentScreenSafely(); }));
-            hubRows.add(new GboardPatchesSettingsContract.ActionRow(
-                    "Черновики и отладка (" + draftDiagRows.size() + ")",
-                    "DE-буфер черновиков: " + voiceDraftCount + " • Тест CPU",
-                    true, () -> { GboardVoiceSelectorSettings.setSettingsTab(context, "system"); GboardVoiceSelectorSettings.setSettingsLayout(context, GboardVoiceSelectorSettings.LAYOUT_TABS); renderCurrentScreenSafely(); }));
-            sections.add(new GboardPatchesSettingsContract.Section("Хаб настроек", hubRows));
+            hubRows.add(new GboardPatchesSettingsContract.NavigationRow(
+                    "Движки диктовки (TinyASR / GigaAM-v4)",
+                    "Выбор офлайн-движка тумблерами, статус моделей, скачивание и пояснения",
+                    true, () -> openReikoEnginesSubmenu(context)));
+            hubRows.add(new GboardPatchesSettingsContract.NavigationRow(
+                    "Локальная LLM и улучшение текста (И✨)",
+                    ReikoLocalLlmEngine.getStatusSummary(context),
+                    true, () -> openReikoLlmSubmenu(context)));
+            hubRows.add(new GboardPatchesSettingsContract.NavigationRow(
+                    "Конвейер распознавания и словарь",
+                    "Пунктуация, словарь, микрофон, шумодав и параметры GigaAM-v4",
+                    true, () -> openReikoPipelineSubmenu(context, engineVoiceRows, draftDiagRows)));
+            hubRows.add(new GboardPatchesSettingsContract.NavigationRow(
+                    "Отпечаток голоса (3D-Speaker)",
+                    "Только для GigaAM-v4 • Распознавание только твоего голоса",
+                    true, () -> openReikoVoiceprintSubmenu(context, svGroupRows)));
+            hubRows.add(new GboardPatchesSettingsContract.NavigationRow(
+                    "Облачко и индикация",
+                    "Живой текст (1/2/3 строки), подсветка, превью — независимо от Fluid Cloud",
+                    true, () -> openReikoCloudSubmenu(context, ramblerRows, cloudGroupRows)));
+            hubRows.add(new GboardPatchesSettingsContract.NavigationRow(
+                    "Звук, гарнитура и после диктовки",
+                    "Buds Pro 4 LE Audio, фокус звука, буфер памяти и выгрузка из RAM",
+                    true, () -> openReikoAudioAfterSubmenu(context, soundHeadsetRows, afterDictationRows)));
+            sections.add(new GboardPatchesSettingsContract.Section("Хаб настроек (нажми, чтобы открыть раздел)", hubRows));
             sections.add(new GboardPatchesSettingsContract.Section("О программе", aboutRows));
         } else {
             // Accordion layout: collapsible single-screen categories with status badges
@@ -4990,15 +5530,6 @@ public final class GboardPatchesSettingsActivity extends Activity
                             renderCurrentScreenSafely();
                         })));
         final List<GboardPatchesSettingsContract.Row> afterDictationRows = new ArrayList<GboardPatchesSettingsContract.Row>();
-        afterDictationRows.add(new GboardPatchesSettingsContract.ToggleRow(
-                "Копировать в буфер при ошибке вставки",
-                "Если поле ввода закрылось до конца распознавания — текст сохранится в буфере обмена.",
-                true,
-                GboardVoiceSelectorSettings.isAutoCopyMissedToClipboard(context),
-                value -> {
-                    GboardVoiceSelectorSettings.setAutoCopyMissedToClipboard(context, value);
-                    renderCurrentScreenSafely();
-                }));
         int curUnloadMin = GboardVoiceSelectorSettings.getModelIdleUnloadMin(context);
         afterDictationRows.add(new GboardPatchesSettingsContract.ActionRow(
                 "Выгружать модели из RAM: " + GboardVoiceSelectorSettings.describeModelIdleUnload(curUnloadMin),
@@ -5006,8 +5537,8 @@ public final class GboardPatchesSettingsActivity extends Activity
                 true,
                 () -> showChoiceDialog(
                         "Выгрузка моделей из памяти",
-                        new String[] { "Никогда", "Через 2 мин", "Через 5 мин", "Через 10 мин", "Через 15 мин", "Через 60 мин" },
-                        new String[] { "0", "2", "5", "10", "15", "60" },
+                        new String[] { "Никогда", "Через 2 мин", "Через 5 мин", "Через 10 мин", "Через 15 мин", "Через 25 мин (по умолч.)", "Через 60 мин" },
+                        new String[] { "0", "2", "5", "10", "15", "25", "60" },
                         String.valueOf(curUnloadMin),
                         null,
                         null,
@@ -5132,14 +5663,16 @@ public final class GboardPatchesSettingsActivity extends Activity
                     tabLogsTools.add(r);
                 }
             }
-            tabVoiceCore.addAll(engineVoiceRows);
-            // 29.19: ramblerRows: [0]=duplicate GigaAM label (skip); [1..2]=live text & indicator mode -> Appearance
+            // 29.24: ramblerRows [0]=engine selector, [1]=TinyASR download -> Voice tab; [2..]=cloud live accent/text/mode -> Appearance
             for (int ri = 0; ri < ramblerRows.size(); ri++) {
                 GboardPatchesSettingsContract.Row r = ramblerRows.get(ri);
-                if (ri >= 1) {
+                if (ri <= 1) {
+                    tabVoiceCore.add(r);
+                } else {
                     tabAppearanceCloud.add(r);
                 }
             }
+            tabVoiceCore.addAll(engineVoiceRows);
             tabAppearanceCloud.addAll(cloudGroupRows);
             // uiRows: [0..1]=Expressive look & top corners -> Appearance; [2]=Frequent emojis -> General; [3]=Vibration diag -> Logs
             for (int ri = 0; ri < uiRows.size(); ri++) {
@@ -5154,12 +5687,55 @@ public final class GboardPatchesSettingsActivity extends Activity
             }
 
             if ("voice".equals(curTab)) {
-                sections.add(new GboardPatchesSettingsContract.Section("Голос и ИИ", tabVoiceCore));
-                sections.add(new GboardPatchesSettingsContract.Section("После диктовки", afterDictationRows));
-                sections.add(new GboardPatchesSettingsContract.Section("Звук и гарнитура", soundHeadsetRows));
-                sections.add(new GboardPatchesSettingsContract.Section("Отпечаток голоса", svGroupRows));
+                String activeEng = GboardVoiceSelectorSettings.getActiveEngine(context);
+                boolean isTiny = GboardVoiceSelectorSettings.ENGINE_TINYASR.equals(activeEng);
+                boolean tinyOk = com.akshaykadam.pixelboard.extension.govorun.ReikoTinyAsrManager.isModelReady(context);
+                boolean gigaOk = ReikoGigaAmManager.isModelReady(context);
+                List<GboardPatchesSettingsContract.Row> voiceMenuRows = new ArrayList<GboardPatchesSettingsContract.Row>();
+                voiceMenuRows.add(new GboardPatchesSettingsContract.NavigationRow(
+                        "Движки диктовки: " + (isTiny ? "TinyASR (Telegram)" : "GigaAM-v4"),
+                        (isTiny
+                                ? ("Активна TinyASR (" + (tinyOk ? "готова ✓" : "нужно скачать 32 МБ") + "). ")
+                                : ("Активна GigaAM-v4 (" + (gigaOk ? "готова ✓" : "нужно скачать 248 МБ") + "). "))
+                                + "Нажми, чтобы открыть выбор моделей тумблерами и пояснения.",
+                        true,
+                        () -> openReikoEnginesSubmenu(context)));
+                voiceMenuRows.add(new GboardPatchesSettingsContract.NavigationRow(
+                        "Локальная LLM и улучшение текста (И✨)",
+                        ReikoLocalLlmEngine.getStatusSummary(context)
+                                + " · Выбор GGUF-моделей, стиль, оговорки, HTTP-сервер и кнопка И✨.",
+                        true,
+                        () -> openReikoLlmSubmenu(context)));
+                voiceMenuRows.add(new GboardPatchesSettingsContract.NavigationRow(
+                        "Конвейер распознавания и словарь",
+                        "Пунктуация, единый словарь, микрофон, шумодав и отдельные параметры GigaAM-v4 (VAD, декодер, калибровка).",
+                        true,
+                        () -> openReikoPipelineSubmenu(context, engineVoiceRows, draftDiagRows)));
+                voiceMenuRows.add(new GboardPatchesSettingsContract.NavigationRow(
+                        "Отпечаток голоса (3D-Speaker)",
+                        (GboardVoiceSelectorSettings.isSpeakerVerifyEnabled(context) ? "Вкл · " : "Выкл · ")
+                                + "Работает в связке только с GigaAM-v4. Запись образцов и порог.",
+                        true,
+                        () -> openReikoVoiceprintSubmenu(context, svGroupRows)));
+                voiceMenuRows.add(new GboardPatchesSettingsContract.NavigationRow(
+                        "Звук, гарнитура и после диктовки",
+                        "LE Audio (Buds Pro 4), поведение музыки, хранение последней записи, пометка 🎙 и выгрузка из RAM.",
+                        true,
+                        () -> openReikoAudioAfterSubmenu(context, soundHeadsetRows, afterDictationRows)));
+                sections.add(new GboardPatchesSettingsContract.Section("Разделы «Голос и ИИ» (нажми для входа)", voiceMenuRows));
             } else if ("appearance".equals(curTab)) {
-                sections.add(new GboardPatchesSettingsContract.Section("Облачко и индикация", tabAppearanceCloud));
+                boolean liveOn = GboardVoiceSelectorSettings.isLivePartialTextEnabled(context);
+                boolean is3 = GboardVoiceSelectorSettings.isCloudTelegram3LineMode(context);
+                boolean is2 = GboardVoiceSelectorSettings.isCloudTwoLineMode(context);
+                String linesDesc = is3 ? "3 строки (Telegram)" : (is2 ? "2 строки" : "1 строка");
+                List<GboardPatchesSettingsContract.Row> appMenuRows = new ArrayList<GboardPatchesSettingsContract.Row>();
+                appMenuRows.add(new GboardPatchesSettingsContract.NavigationRow(
+                        "Облачко и индикация: " + linesDesc,
+                        (liveOn ? "Живой текст вкл" : "Живой текст выкл")
+                                + " · Независимо от Fluid Cloud. Нажми для настройки строк, цвета, превью и капсулы.",
+                        true,
+                        () -> openReikoCloudSubmenu(context, ramblerRows, cloudGroupRows)));
+                sections.add(new GboardPatchesSettingsContract.Section("Облачко диктовки", appMenuRows));
                 sections.add(new GboardPatchesSettingsContract.Section("Оформление клавиатуры", tabAppearanceLook));
             } else if ("logs".equals(curTab)) {
                 sections.add(new GboardPatchesSettingsContract.Section("Диагностика и экспорт", tabLogsExport));
