@@ -851,7 +851,7 @@ public final class ReikoVoiceRouter {
         if (text == null) return 0;
         String t = text.trim();
         if (t.isEmpty()) return 0;
-        return t.split("\s+").length;
+        return t.split("\\s+").length;
     }
 
     private static String resolveFluidModelLabel(Context ctx, boolean isHoldSmart, boolean usingSilero) {

@@ -634,7 +634,7 @@ public final class ReikoVoicePillOverlay {
         if (w == null) return "";
         return w.toLowerCase(java.util.Locale.ROOT)
                 .replace('ё', 'е')
-                .replaceAll("^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$", "");
+                .replaceAll("^[^\\p{L}\\p{N}]+|[^\\p{L}\\p{N}]+$", "");
     }
 
     private static void feedDissolveTypewriter(String raw) {
@@ -643,7 +643,7 @@ public final class ReikoVoicePillOverlay {
         if (clean.isEmpty()) return;
         twLastRaw = clean;
         twLastUpdateMs = SystemClock.uptimeMillis();
-        String[] parts = clean.split("\s+");
+        String[] parts = clean.split("\\s+");
         java.util.ArrayList<String> incoming = new java.util.ArrayList<String>(parts.length);
         for (String p : parts) {
             if (!p.isEmpty()) incoming.add(p);
