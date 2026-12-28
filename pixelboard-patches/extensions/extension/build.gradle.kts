@@ -110,6 +110,12 @@ dependencies {
     if (file("libs/llama-android-classes.jar").exists()) {
         implementation(files("libs/llama-android-classes.jar"))
     }
+    if (file("libs/llama-java-api.jar").exists()) {
+        implementation(files("libs/llama-java-api.jar"))
+    }
+    if (file("libs/slf4j-api.jar").exists()) {
+        implementation(files("libs/slf4j-api.jar"))
+    }
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")
 }

@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Release tag (e.g. v1.4.2-voice-step4-eva14-0720-29.17)"
+        description: "Release tag (e.g. v1.4.2-voice-step4-eva14-0925-29.18)"
         required: true
-        default: "v1.4.2-voice-step4-eva14-0720-29.17"
+        default: "v1.4.2-voice-step4-eva14-0925-29.18"
 permissions:
   contents: write
   packages: read
@@ -30,7 +30,7 @@ jobs:
         uses: actions/checkout@v4
       - name: Resolve Release Tag & APK Filename
         run: |
-          BUILD_CODE="261228-0720-29.17"
+          BUILD_CODE="261228-0925-29.18"
           PATCH_VERSION="$(grep -E '^version\s*=' pixelboard-patches/gradle.properties | cut -d'=' -f2 | tr -d ' ')"
           APK_FILENAME="(${BUILD_CODE}) Reiko.apk"
           echo "BUILD_CODE=$BUILD_CODE" >> "$GITHUB_ENV"
@@ -107,6 +107,18 @@ jobs:
             fi
           else
             echo "::warning::llama-android AAR could not be downloaded; local LLM will use loopback endpoint or 0ms fallback."
+          fi
+          # 29.18: Pull transitive Java API JARs (net.ladenthin:llama:6.0.0 + slf4j-api) so LlamaModel resolves in-process
+          if curl --retry 3 -fsSL -o "pixelboard-patches/extensions/extension/libs/llama-java-api.jar" "https://repo1.maven.org/maven2/net/ladenthin/llama/6.0.0/llama-6.0.0.jar"; then
+            echo "Downloaded llama-6.0.0.jar ($(du -h pixelboard-patches/extensions/extension/libs/llama-java-api.jar | cut -f1))"
+          else
+            rm -f "pixelboard-patches/extensions/extension/libs/llama-java-api.jar"
+            echo "::warning::net.ladenthin:llama:6.0.0 JAR could not be downloaded."
+          fi
+          if curl --retry 3 -fsSL -o "pixelboard-patches/extensions/extension/libs/slf4j-api.jar" "https://repo1.maven.org/maven2/org/slf4j/slf4j-api/2.0.16/slf4j-api-2.0.16.jar"; then
+            echo "Downloaded slf4j-api-2.0.16.jar ($(du -h pixelboard-patches/extensions/extension/libs/slf4j-api.jar | cut -f1))"
+          else
+            rm -f "pixelboard-patches/extensions/extension/libs/slf4j-api.jar"
           fi
       - name: Clean unused denoiser file from overlay branch
         run: |

@@ -4620,10 +4620,10 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> aboutRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Версия сборки: (261228-0720-29.17) Рэйко",
+                "Версия сборки: (261228-0925-29.18) Рэйко",
                 "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
                 true,
-                () -> Toast.makeText(context, "Рэйко 261228-0720-29.17 • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+                () -> Toast.makeText(context, "Рэйко 261228-0925-29.18 • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
 
         // 0925-20: Clean thematic grouping + live 3-variant menu switcher (Табы / Хаб 2×2 / Аккордеон)
         String curLayout = GboardVoiceSelectorSettings.getSettingsLayout(context);
@@ -4770,12 +4770,13 @@ public final class GboardPatchesSettingsActivity extends Activity
         final boolean aiImproveLlmOn = GboardVoiceSelectorSettings.isLocalLlmEnabled(context);
         final String aiImproveEndpoint = GboardVoiceSelectorSettings.getLocalLlmEndpoint(context);
         final String aiImproveStyle = GboardVoiceSelectorSettings.getLlmDefaultStyle(context);
+        final String aiSelUiMode = GboardVoiceSelectorSettings.getAiSelectionUiMode(context);
         String aiEngineSummary = !aiImproveLlmOn
-                ? "Выключено (только 0 мс словарь)"
-                : (!aiImproveEndpoint.isEmpty() ? "HTTP-сервер (" + aiImproveEndpoint + ")" : "Локальная LLM (.gguf)");
+                ? "Выключено (0 мс правила)"
+                : (!aiImproveEndpoint.isEmpty() ? "HTTP-сервер" : ReikoLocalLlmEngine.getStatusSummary(context));
         govorunRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Улучшение текста (ИИ): " + (aiImproveLlmOn ? GboardVoiceSelectorSettings.describeLlmDefaultStyle(aiImproveStyle) : "Выкл"),
-                aiEngineSummary + " • нажми для настройки движка, стиля и автоулучшения.",
+                "Улучшение текста (ИИ): " + GboardVoiceSelectorSettings.describeAiSelectionUiMode(aiSelUiMode),
+                aiEngineSummary + " • нажми для выбора режима И✦ (тулбар/птичка), LLM и стиля.",
                 true,
                 () -> {
                     final float dd = context.getResources().getDisplayMetrics().density;
@@ -4848,6 +4849,35 @@ public final class GboardPatchesSettingsActivity extends Activity
                             GboardVoiceSelectorSettings.getLlmHoldBehavior(context)));
                     box.addView(cbHoldAi);
 
+                    android.widget.TextView h3 = new android.widget.TextView(context);
+                    h3.setText("Кнопка И✦ при выделении текста:");
+                    h3.setTextSize(13f);
+                    h3.setPadding(0, Math.round(12f * dd), 0, Math.round(2f * dd));
+                    box.addView(h3);
+
+                    final android.widget.RadioGroup rgSelUi = new android.widget.RadioGroup(context);
+                    final android.widget.RadioButton rbSelToolbar = new android.widget.RadioButton(context);
+                    rbSelToolbar.setText("Оверлей на тулбаре (слоты 2–6, 4 квадрата свободны)");
+                    rbSelToolbar.setId(301);
+                    final android.widget.RadioButton rbSelBird = new android.widget.RadioButton(context);
+                    rbSelBird.setText("Плавающая кнопка «как птичка» (перетаскиваемая)");
+                    rbSelBird.setId(302);
+                    rgSelUi.addView(rbSelToolbar);
+                    rgSelUi.addView(rbSelBird);
+                    rgSelUi.check(GboardVoiceSelectorSettings.AI_SEL_UI_BIRD.equals(aiSelUiMode) ? 302 : 301);
+                    box.addView(rgSelUi);
+
+                    final android.widget.CheckBox cbBirdLock = new android.widget.CheckBox(context);
+                    cbBirdLock.setText("Зафиксировать позицию «птички» И✦ (запретить перетаскивание)");
+                    cbBirdLock.setChecked(GboardVoiceSelectorSettings.isAiBirdLocked(context));
+                    box.addView(cbBirdLock);
+
+                    android.widget.TextView tvLlmStatus = new android.widget.TextView(context);
+                    tvLlmStatus.setText("Статус LLM: " + ReikoLocalLlmEngine.getStatusSummary(context));
+                    tvLlmStatus.setTextSize(11.5f);
+                    tvLlmStatus.setPadding(0, Math.round(8f * dd), 0, Math.round(4f * dd));
+                    box.addView(tvLlmStatus);
+
                     android.widget.ScrollView sv = new android.widget.ScrollView(context);
                     sv.addView(box);
                     new android.app.AlertDialog.Builder(context)
@@ -4870,6 +4900,16 @@ public final class GboardPatchesSettingsActivity extends Activity
                                 GboardVoiceSelectorSettings.setLlmHoldBehavior(context, cbHoldAi.isChecked()
                                         ? GboardVoiceSelectorSettings.HOLD_BEHAVIOR_AI
                                         : GboardVoiceSelectorSettings.HOLD_BEHAVIOR_DICTATE);
+                                GboardVoiceSelectorSettings.setAiSelectionUiMode(context,
+                                        rgSelUi.getCheckedRadioButtonId() == 302
+                                                ? GboardVoiceSelectorSettings.AI_SEL_UI_BIRD
+                                                : GboardVoiceSelectorSettings.AI_SEL_UI_TOOLBAR);
+                                GboardVoiceSelectorSettings.setAiBirdLocked(context, cbBirdLock.isChecked());
+                                renderCurrentScreenSafely();
+                            })
+                            .setNeutralButton("Сбросить «птичку»", (d1, w1) -> {
+                                GboardVoiceSelectorSettings.resetAiBirdPosition(context);
+                                Toast.makeText(context, "Позиция «птички» И✦ сброшена", Toast.LENGTH_SHORT).show();
                                 renderCurrentScreenSafely();
                             })
                             .setNegativeButton("Отмена", null)

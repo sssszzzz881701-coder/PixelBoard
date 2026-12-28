@@ -915,6 +915,13 @@ public final class GboardVoiceSelectorSettings {
     public static final String PREF_LLM_HOLD_BEHAVIOR = "reiko_llm_hold_behavior";
     public static final String HOLD_BEHAVIOR_AI = "ai_improve";
     public static final String HOLD_BEHAVIOR_DICTATE = "dictate_only";
+    // === 29.18: Selection AI UI mode (toolbar overlay vs draggable bird-style button) ===
+    public static final String PREF_AI_SELECTION_UI_MODE = "reiko_ai_selection_ui_mode";
+    public static final String AI_SEL_UI_TOOLBAR = "toolbar";
+    public static final String AI_SEL_UI_BIRD = "bird";
+    public static final String PREF_AI_BIRD_LOCKED = "reiko_ai_bird_locked";
+    public static final String PREF_AI_BIRD_POS_X_PCT = "reiko_ai_bird_pos_x_pct";
+    public static final String PREF_AI_BIRD_POS_Y_PCT = "reiko_ai_bird_pos_y_pct";
 
     public static String getPunctMode(Context context) {
         if (context == null) return PUNCT_STANDARD;
@@ -1069,5 +1076,64 @@ public final class GboardVoiceSelectorSettings {
         String safe = HOLD_BEHAVIOR_DICTATE.equals(behavior) ? HOLD_BEHAVIOR_DICTATE : HOLD_BEHAVIOR_AI;
         SharedPreferences p = prefs(context);
         if (p != null) p.edit().putString(PREF_LLM_HOLD_BEHAVIOR, safe).commit();
+    }
+
+    public static String getAiSelectionUiMode(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        String v = p == null ? AI_SEL_UI_TOOLBAR : p.getString(PREF_AI_SELECTION_UI_MODE, AI_SEL_UI_TOOLBAR);
+        return AI_SEL_UI_BIRD.equals(v) ? AI_SEL_UI_BIRD : AI_SEL_UI_TOOLBAR;
+    }
+
+    public static void setAiSelectionUiMode(Context ctx, String mode) {
+        SharedPreferences p = prefs(ctx);
+        String safe = AI_SEL_UI_BIRD.equals(mode) ? AI_SEL_UI_BIRD : AI_SEL_UI_TOOLBAR;
+        if (p != null) p.edit().putString(PREF_AI_SELECTION_UI_MODE, safe).commit();
+    }
+
+    public static String describeAiSelectionUiMode(String mode) {
+        return AI_SEL_UI_BIRD.equals(mode) ? "Кнопка «как птичка»" : "Оверлей на тулбаре";
+    }
+
+    public static boolean isAiBirdLocked(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        return p != null && p.getBoolean(PREF_AI_BIRD_LOCKED, false);
+    }
+
+    public static void setAiBirdLocked(Context ctx, boolean locked) {
+        SharedPreferences p = prefs(ctx);
+        if (p != null) p.edit().putBoolean(PREF_AI_BIRD_LOCKED, locked).commit();
+    }
+
+    public static float getAiBirdPosXPct(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        float v = p == null ? 0.78f : p.getFloat(PREF_AI_BIRD_POS_X_PCT, 0.78f);
+        return Math.max(0.08f, Math.min(0.92f, v));
+    }
+
+    public static float getAiBirdPosYPct(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        float v = p == null ? 0.54f : p.getFloat(PREF_AI_BIRD_POS_Y_PCT, 0.54f);
+        return Math.max(0.16f, Math.min(0.62f, v));
+    }
+
+    public static void setAiBirdPosPct(Context ctx, float xPct, float yPct) {
+        SharedPreferences p = prefs(ctx);
+        if (p != null) {
+            p.edit()
+                    .putFloat(PREF_AI_BIRD_POS_X_PCT, Math.max(0.08f, Math.min(0.92f, xPct)))
+                    .putFloat(PREF_AI_BIRD_POS_Y_PCT, Math.max(0.16f, Math.min(0.62f, yPct)))
+                    .commit();
+        }
+    }
+
+    public static void resetAiBirdPosition(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        if (p != null) {
+            p.edit()
+                    .putFloat(PREF_AI_BIRD_POS_X_PCT, 0.78f)
+                    .putFloat(PREF_AI_BIRD_POS_Y_PCT, 0.54f)
+                    .putBoolean(PREF_AI_BIRD_LOCKED, false)
+                    .commit();
+        }
     }
 }

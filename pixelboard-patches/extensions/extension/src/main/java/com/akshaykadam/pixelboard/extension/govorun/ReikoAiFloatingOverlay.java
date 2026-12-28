@@ -44,6 +44,7 @@ import com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings
 public final class ReikoAiFloatingOverlay {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final String TAG_SWIPE_LEFT = "reiko_swipe_left_cancel_0925_24";
+    private static final String TAG_TOOLBAR_SEL_AI = "reiko_toolbar_sel_ai_2918";
     private static final long UNDO_TTL_MS = 7000L;
 
     private static ViewGroup currentHost;
@@ -64,6 +65,10 @@ public final class ReikoAiFloatingOverlay {
     // Unclipped wide neon pulse rings centered on mic button during active recording
     private static PopupWindow micPulsePopup;
     private static MicPulseRingsView micPulseRingsView;
+
+    // 29.18: Toolbar-docked selection AI overlay (slots 2..6, leaving leftmost 4-grid untouched)
+    private static FrameLayout toolbarSelBar;
+    private static TextView toolbarSelUndoBtn;
 
     // Swipe-left cancel overlay (soft smoky purple enveloping mic + red × on left)
     private static FrameLayout swipeLeftBar;
@@ -92,6 +97,9 @@ public final class ReikoAiFloatingOverlay {
             if (undoBtn != null) {
                 undoBtn.setVisibility(View.GONE);
             }
+            if (toolbarSelUndoBtn != null) {
+                toolbarSelUndoBtn.setVisibility(View.GONE);
+            }
             if (currentSelectedText == null || currentSelectedText.isEmpty()) {
                 removeClusterAndMenu();
             }
@@ -101,7 +109,16 @@ public final class ReikoAiFloatingOverlay {
     private ReikoAiFloatingOverlay() {}
 
     public static boolean isTouchInsideOverlay(View decor, MotionEvent event) {
-        // aiCluster & aiMenu live in their own PopupWindows and receive touches directly.
+        if (toolbarSelBar != null && toolbarSelBar.isAttachedToWindow() && toolbarSelBar.isShown() && event != null) {
+            int[] loc = new int[2];
+            toolbarSelBar.getLocationOnScreen(loc);
+            float rx = event.getRawX();
+            float ry = event.getRawY();
+            if (rx >= loc[0] && rx <= loc[0] + toolbarSelBar.getWidth()
+                    && ry >= loc[1] && ry <= loc[1] + toolbarSelBar.getHeight()) {
+                return true;
+            }
+        }
         return false;
     }
 
@@ -112,7 +129,14 @@ public final class ReikoAiFloatingOverlay {
             public void run() {
                 if (ReikoVoiceRouter.isGovorunListening()) return;
                 currentSelectedText = selectedText;
-                ensureClusterAttached(ime, true, undoAvailable);
+                String uiMode = GboardVoiceSelectorSettings.getAiSelectionUiMode(ime);
+                if (GboardVoiceSelectorSettings.AI_SEL_UI_BIRD.equals(uiMode)) {
+                    removeToolbarSelOnly();
+                    ensureClusterAttached(ime, true, undoAvailable);
+                } else {
+                    removeFloatingClusterOnly();
+                    ensureToolbarSelectionOverlayAttached(ime, undoAvailable);
+                }
             }
         });
     }
@@ -144,8 +168,9 @@ public final class ReikoAiFloatingOverlay {
         MAIN.post(new Runnable() {
             @Override
             public void run() {
-                ensureClusterAttached(ime, true, false);
-                startAiProcessingPulse();
+                if (aiBtn != null) {
+                    startAiProcessingPulse();
+                }
                 showStatusPill(ime, "✨ Обрабатываю: " + ReikoTextCorrector.getShortModeLabel(mode) + "…", false, 8000L);
             }
         });
@@ -534,10 +559,79 @@ public final class ReikoAiFloatingOverlay {
             aiTxt.setShadowLayer(4f * d, 0f, 1f * d, Color.argb(200, 12, 6, 28));
             ai.addView(aiTxt, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-            ai.setOnClickListener(new View.OnClickListener() {
+            final int[] curPosHolder = new int[] { 0, 0 };
+            final int finalClusterW = Math.max(aiSz, clusterW);
+            final int finalClusterH = clusterH;
+            ai.setOnTouchListener(new View.OnTouchListener() {
+                float downRawX = 0f;
+                float downRawY = 0f;
+                int startWinX = 0;
+                int startWinY = 0;
+                boolean moved = false;
+                boolean longPressed = false;
+                final Runnable longPressTask = new Runnable() {
+                    @Override
+                    public void run() {
+                        if (moved) return;
+                        longPressed = true;
+                        boolean nextLocked = !GboardVoiceSelectorSettings.isAiBirdLocked(ime);
+                        GboardVoiceSelectorSettings.setAiBirdLocked(ime, nextLocked);
+                        ReikoVoicePillOverlay.haptic(ime, ReikoVoicePillOverlay.HAPTIC_START);
+                        Toast.makeText(ime,
+                                nextLocked ? "📌 Позиция И✦ зафиксирована" : "🔓 Позиция И✦ разблокирована",
+                                Toast.LENGTH_SHORT).show();
+                    }
+                };
+
                 @Override
-                public void onClick(View v) {
-                    toggleAiMenu(ime);
+                public boolean onTouch(View v, MotionEvent ev) {
+                    int action = ev.getActionMasked();
+                    if (action == MotionEvent.ACTION_DOWN) {
+                        downRawX = ev.getRawX();
+                        downRawY = ev.getRawY();
+                        startWinX = curPosHolder[0];
+                        startWinY = curPosHolder[1];
+                        moved = false;
+                        longPressed = false;
+                        MAIN.removeCallbacks(longPressTask);
+                        MAIN.postDelayed(longPressTask, 560L);
+                        return true;
+                    } else if (action == MotionEvent.ACTION_MOVE) {
+                        float dx = ev.getRawX() - downRawX;
+                        float dy = ev.getRawY() - downRawY;
+                        if (Math.hypot(dx, dy) > 8f * d) {
+                            moved = true;
+                            MAIN.removeCallbacks(longPressTask);
+                            removeMenuOnly();
+                            if (!GboardVoiceSelectorSettings.isAiBirdLocked(ime) && aiClusterPopup != null && aiClusterPopup.isShowing()) {
+                                int[] micBounds = resolveMicAnchorOnScreen(ime, decor, -1f, -1f);
+                                int sw = ime.getResources().getDisplayMetrics().widthPixels;
+                                int sh = ime.getResources().getDisplayMetrics().heightPixels;
+                                int maxY = Math.max(Math.round(64f * d), micBounds[2] - finalClusterH - Math.round(8f * d));
+                                int nx = Math.max(Math.round(6f * d), Math.min(startWinX + Math.round(dx), sw - finalClusterW - Math.round(6f * d)));
+                                int ny = Math.max(Math.round(56f * d), Math.min(startWinY + Math.round(dy), maxY));
+                                curPosHolder[0] = nx;
+                                curPosHolder[1] = ny;
+                                try {
+                                    aiClusterPopup.update(nx, ny, -1, -1);
+                                } catch (Throwable ignored) {}
+                            }
+                        }
+                        return true;
+                    } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                        MAIN.removeCallbacks(longPressTask);
+                        if (moved && !GboardVoiceSelectorSettings.isAiBirdLocked(ime)) {
+                            int sw = Math.max(1, ime.getResources().getDisplayMetrics().widthPixels);
+                            int sh = Math.max(1, ime.getResources().getDisplayMetrics().heightPixels);
+                            float cxPct = (curPosHolder[0] + finalClusterW * 0.5f) / (float) sw;
+                            float cyPct = (curPosHolder[1] + finalClusterH * 0.5f) / (float) sh;
+                            GboardVoiceSelectorSettings.setAiBirdPosPct(ime, cxPct, cyPct);
+                        } else if (!moved && !longPressed && action == MotionEvent.ACTION_UP) {
+                            toggleAiMenu(ime);
+                        }
+                        return true;
+                    }
+                    return false;
                 }
             });
             cluster.addView(ai);
@@ -545,10 +639,12 @@ public final class ReikoAiFloatingOverlay {
             undo.setVisibility(showUndo ? View.VISIBLE : View.GONE);
             ai.setVisibility(showAi ? View.VISIBLE : View.GONE);
 
-            PopupWindow popup = new PopupWindow(cluster, Math.max(aiSz, clusterW), clusterH, false);
+            PopupWindow popup = new PopupWindow(cluster, finalClusterW, finalClusterH, false);
             configurePanelPopup(popup, true, false);
 
-            int[] pos = computeClusterScreenPos(ime, decor, showUndo, aiSz, undoSz, gapPx, d);
+            int[] pos = computeClusterScreenPos(ime, decor, showAi, showUndo, aiSz, undoSz, gapPx, d);
+            curPosHolder[0] = pos[0];
+            curPosHolder[1] = pos[1];
             try {
                 popup.showAtLocation(decor, Gravity.TOP | Gravity.START, pos[0], pos[1]);
                 cluster.setAlpha(0f);
@@ -564,7 +660,6 @@ public final class ReikoAiFloatingOverlay {
                 aiCluster = cluster;
                 undoBtn = undo;
                 aiBtn = ai;
-                ensureMicLinkAttached(ime, decor, pos[0] + (showUndo ? (undoSz + gapPx) : 0) + aiSz / 2, pos[1] + aiSz, d);
             } catch (Throwable ignored) {}
             return;
         }
@@ -576,23 +671,185 @@ public final class ReikoAiFloatingOverlay {
             aiBtn.setVisibility(showAi ? View.VISIBLE : View.GONE);
         }
         try {
-            int[] pos = computeClusterScreenPos(ime, decor, showUndo, aiSz, undoSz, gapPx, d);
+            int[] pos = computeClusterScreenPos(ime, decor, showAi, showUndo, aiSz, undoSz, gapPx, d);
             aiClusterPopup.update(pos[0], pos[1], Math.max(aiSz, clusterW), clusterH);
-            ensureMicLinkAttached(ime, decor, pos[0] + (showUndo ? (undoSz + gapPx) : 0) + aiSz / 2, pos[1] + aiSz, d);
         } catch (Throwable ignored) {}
     }
 
+    private static void ensureToolbarSelectionOverlayAttached(
+            final InputMethodService ime, final boolean showUndo) {
+        final ViewGroup decor = getDecorView(ime);
+        if (decor == null || !decor.isAttachedToWindow()) return;
+        final float d = ime.getResources().getDisplayMetrics().density;
+
+        if (toolbarSelBar != null && toolbarSelBar.getParent() == decor) {
+            if (toolbarSelUndoBtn != null) {
+                toolbarSelUndoBtn.setVisibility(showUndo ? View.VISIBLE : View.GONE);
+            }
+            return;
+        }
+        removeToolbarSelOnly();
+
+        int[] micAnchor = resolveMicAnchorInDecor(ime, decor, -1f, -1f);
+        int decorW = Math.max(decor.getWidth(), ime.getResources().getDisplayMetrics().widthPixels);
+        int leftPx = Math.round(decorW * 0.168f);
+        int rightMargin = Math.round(8f * d);
+        int barW = Math.max(Math.round(180f * d), decorW - leftPx - rightMargin);
+        int barH = Math.round(44f * d);
+        int topPx = Math.max(0, micAnchor[1] - barH / 2);
+
+        int toolbarBgColor = resolveToolbarBackgroundColor(ime, decor);
+        boolean lightToolbar = isLightColor(toolbarBgColor);
+
+        FrameLayout bar = new FrameLayout(ime);
+        bar.setTag(TAG_TOOLBAR_SEL_AI);
+        bar.setClickable(true);
+        bar.setFocusable(false);
+
+        GradientDrawable capsuleBg = new GradientDrawable();
+        capsuleBg.setCornerRadius(barH * 0.5f);
+        int fill = lightToolbar
+                ? Color.argb(248, 242, 240, 250)
+                : Color.argb(248, Color.red(toolbarBgColor), Color.green(toolbarBgColor), Color.blue(toolbarBgColor));
+        capsuleBg.setColor(fill);
+        capsuleBg.setStroke(Math.max(2, Math.round(1.4f * d)),
+                lightToolbar ? Color.parseColor("#8B5CF6") : Color.parseColor("#A855F7"));
+        bar.setBackground(capsuleBg);
+        bar.setElevation(4f * d);
+
+        LinearLayout row = new LinearLayout(ime);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(Math.round(4f * d), Math.round(3f * d), Math.round(6f * d), Math.round(3f * d));
+
+        // Left И✦ pill (1-tap default AI improve)
+        TextView iBadge = new TextView(ime);
+        int badgeW = Math.round(52f * d);
+        int badgeH = Math.round(34f * d);
+        LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(badgeW, badgeH);
+        iLp.rightMargin = Math.round(4f * d);
+        iBadge.setLayoutParams(iLp);
+        iBadge.setGravity(Gravity.CENTER);
+        iBadge.setText("И✦");
+        iBadge.setTextColor(Color.WHITE);
+        iBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        iBadge.setTypeface(Typeface.DEFAULT_BOLD);
+        GradientDrawable iBg = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[] { Color.parseColor("#8B5CF6"), Color.parseColor("#6366F1"), Color.parseColor("#3B82F6") });
+        iBg.setCornerRadius(badgeH * 0.5f);
+        iBadge.setBackground(iBg);
+        iBadge.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                int defMode = resolveDefaultStyleMode(ime);
+                applyCorrectionToSelection(ime, defMode);
+            }
+        });
+        row.addView(iBadge);
+
+        int iconColor = lightToolbar ? Color.parseColor("#1F2937") : Color.parseColor("#F1F5F9");
+        // Pictograms: Light polish (✎), Coherent (✦), Shorter (↘), inline Undo (↺), Close (×)
+        row.addView(makeToolbarPictoButton(ime, "✎", iconColor, d, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                applyCorrectionToSelection(ime, ReikoTextCorrector.MODE_LIGHT);
+            }
+        }));
+        row.addView(makeToolbarPictoButton(ime, "✦", iconColor, d, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                applyCorrectionToSelection(ime, ReikoTextCorrector.MODE_SMOOTH);
+            }
+        }));
+        row.addView(makeToolbarPictoButton(ime, "↘", iconColor, d, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                applyCorrectionToSelection(ime, ReikoTextCorrector.MODE_SHORTER);
+            }
+        }));
+
+        TextView undoPicto = makeToolbarPictoButton(ime, "↺", Color.parseColor("#C4B5FD"), d, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                performUndo(ime);
+            }
+        });
+        undoPicto.setVisibility(showUndo ? View.VISIBLE : View.GONE);
+        toolbarSelUndoBtn = undoPicto;
+        row.addView(undoPicto);
+
+        row.addView(makeToolbarPictoButton(ime, "×", lightToolbar ? Color.parseColor("#6B7280") : Color.parseColor("#94A3B8"), d, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                currentSelectedText = null;
+                removeToolbarSelOnly();
+            }
+        }));
+
+        bar.addView(row, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(
+                barW, barH, Gravity.TOP | Gravity.START);
+        flp.leftMargin = leftPx;
+        flp.topMargin = topPx;
+        try {
+            decor.addView(bar, flp);
+            bar.setAlpha(0f);
+            bar.setTranslationX(16f * d);
+            bar.animate()
+                    .alpha(1f)
+                    .translationX(0f)
+                    .setDuration(160L)
+                    .setInterpolator(new DecelerateInterpolator())
+                    .start();
+            currentHost = decor;
+            toolbarSelBar = bar;
+        } catch (Throwable ignored) {}
+    }
+
+    private static TextView makeToolbarPictoButton(
+            Context ctx, String symbol, int textColor, float d, View.OnClickListener listener) {
+        TextView tv = new TextView(ctx);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        tv.setLayoutParams(lp);
+        tv.setGravity(Gravity.CENTER);
+        tv.setText(symbol);
+        tv.setTextColor(textColor);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setOnClickListener(listener);
+        return tv;
+    }
+
+    private static int resolveDefaultStyleMode(Context ctx) {
+        String st = GboardVoiceSelectorSettings.getLlmDefaultStyle(ctx);
+        if (GboardVoiceSelectorSettings.LLM_STYLE_LIGHT.equals(st)) return ReikoTextCorrector.MODE_LIGHT;
+        if (GboardVoiceSelectorSettings.LLM_STYLE_SHORTER.equals(st)) return ReikoTextCorrector.MODE_SHORTER;
+        return ReikoTextCorrector.MODE_SMOOTH;
+    }
+
     private static int[] computeClusterScreenPos(
-            InputMethodService ime, ViewGroup decor, boolean hasUndo,
+            InputMethodService ime, ViewGroup decor, boolean showAi, boolean hasUndo,
             int aiSz, int undoSz, int gapPx, float d) {
         int[] micScreen = resolveMicAnchorOnScreen(ime, decor, -1f, -1f);
         int undoExtra = hasUndo ? (undoSz + gapPx) : 0;
-        int clusterW = aiSz + undoExtra;
+        int clusterW = (showAi ? aiSz : 0) + undoExtra;
         int screenW = ime.getResources().getDisplayMetrics().widthPixels;
+        int screenH = ime.getResources().getDisplayMetrics().heightPixels;
+        if (showAi && GboardVoiceSelectorSettings.AI_SEL_UI_BIRD.equals(GboardVoiceSelectorSettings.getAiSelectionUiMode(ime))) {
+            int cx = Math.round(screenW * GboardVoiceSelectorSettings.getAiBirdPosXPct(ime));
+            int cy = Math.round(screenH * GboardVoiceSelectorSettings.getAiBirdPosYPct(ime));
+            int left = Math.max(Math.round(6f * d), Math.min(cx - clusterW / 2, screenW - clusterW - Math.round(6f * d)));
+            int maxTop = Math.max(Math.round(64f * d), micScreen[2] - aiSz - Math.round(8f * d));
+            int top = Math.max(Math.round(56f * d), Math.min(cy - aiSz / 2, maxTop));
+            return new int[] { left, top };
+        }
         int aiLeft = micScreen[0] - aiSz / 2;
         int clusterLeft = aiLeft - undoExtra;
         clusterLeft = Math.max(Math.round(8f * d), Math.min(clusterLeft, screenW - clusterW - Math.round(8f * d)));
-        // 29.17: Keep compact ↺/И✦ tightly docked near toolbar (~10dp above mic top) so it never covers app Send buttons
         int shiftedLeft = hasUndo ? Math.max(Math.round(8f * d), clusterLeft - Math.round(22f * d)) : clusterLeft;
         int topPx = Math.max(Math.round(16f * d), micScreen[2] - aiSz - Math.round(10f * d));
         return new int[] { shiftedLeft, topPx };
@@ -769,7 +1026,13 @@ public final class ReikoAiFloatingOverlay {
             currentSelectedText = improved;
             MAIN.removeCallbacks(HIDE_UNDO_RUNNABLE);
             MAIN.postDelayed(HIDE_UNDO_RUNNABLE, UNDO_TTL_MS);
-            ensureClusterAttached(ime, true, true);
+            if (GboardVoiceSelectorSettings.AI_SEL_UI_BIRD.equals(GboardVoiceSelectorSettings.getAiSelectionUiMode(ime))) {
+                removeToolbarSelOnly();
+                ensureClusterAttached(ime, true, true);
+            } else {
+                removeFloatingClusterOnly();
+                ensureToolbarSelectionOverlayAttached(ime, true);
+            }
             String badge = (usedLlm ? "✓ LLM · " : "✓ ") + ReikoTextCorrector.getShortModeLabel(mode);
             showStatusPill(ime, badge, true, 2000L);
         } catch (Throwable ignored) {}
@@ -806,6 +1069,9 @@ public final class ReikoAiFloatingOverlay {
         undoReplacedText = null;
         if (undoBtn != null) {
             undoBtn.setVisibility(View.GONE);
+        }
+        if (toolbarSelUndoBtn != null) {
+            toolbarSelUndoBtn.setVisibility(View.GONE);
         }
         if (currentSelectedText == null || currentSelectedText.isEmpty()) {
             removeClusterAndMenu();
@@ -1072,7 +1338,7 @@ public final class ReikoAiFloatingOverlay {
         micPulsePopup = null;
     }
 
-    private static void removeClusterAndMenu() {
+    private static void removeFloatingClusterOnly() {
         stopAiProcessingPulse();
         removeMenuOnly();
         removeMicLinkOnly();
@@ -1085,6 +1351,22 @@ public final class ReikoAiFloatingOverlay {
         aiCluster = null;
         undoBtn = null;
         aiBtn = null;
+    }
+
+    private static void removeToolbarSelOnly() {
+        try {
+            if (toolbarSelBar != null && toolbarSelBar.getParent() instanceof ViewGroup) {
+                ((ViewGroup) toolbarSelBar.getParent()).removeView(toolbarSelBar);
+            }
+        } catch (Throwable ignored) {}
+        if (currentHost != null) removeByTag(currentHost, TAG_TOOLBAR_SEL_AI);
+        toolbarSelBar = null;
+        toolbarSelUndoBtn = null;
+    }
+
+    private static void removeClusterAndMenu() {
+        removeFloatingClusterOnly();
+        removeToolbarSelOnly();
     }
 
     private static void removeSwipeLeftOnly() {
