@@ -3342,17 +3342,7 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> ramblerRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
 
-        ramblerRows.add(new GboardPatchesSettingsContract.ToggleRow(
-                GboardSettingsText.get(context, R.string.gboard_patches_advanced_voice_enabled_title),
-                GboardSettingsText.get(context, R.string.gboard_patches_advanced_voice_enabled_summary),
-                true,
-                advancedVoiceEnabled,
-                value -> {
-                    if (voicePrefs != null) {
-                        GboardAdvancedVoiceSettings.writeEnabled(voicePrefs, value);
-                        renderCurrentScreenSafely();
-                    }
-                }));
+        // 29.19: Removed legacy Pixel Rambler advanced voice toggle (GigaAM-v4 is sole engine).
 
         GboardVoiceSelectorSettings.ensureSyncedToDeviceStorage(context);
         boolean gigaReadyMain = ReikoGigaAmManager.isModelReady(context);
@@ -4621,10 +4611,10 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> aboutRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Версия сборки: (261228-0925-29.18) Рэйко",
+                "Версия сборки: (261228-0925-29.19) Рэйко",
                 "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
                 true,
-                () -> Toast.makeText(context, "Рэйко 261228-0925-29.18 • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+                () -> Toast.makeText(context, "Рэйко 261228-0925-29.19 • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
 
         // 0925-20: Clean thematic grouping + live 3-variant menu switcher (Табы / Хаб 2×2 / Аккордеон)
         String curLayout = GboardVoiceSelectorSettings.getSettingsLayout(context);
@@ -5097,12 +5087,10 @@ public final class GboardPatchesSettingsActivity extends Activity
                 }
             }
             tabVoiceCore.addAll(engineVoiceRows);
-            // ramblerRows: [0]=advanced voice toggle -> Voice; [1]=duplicate GigaAM label (skip); [2..3]=live text & indicator mode -> Appearance
+            // 29.19: ramblerRows: [0]=duplicate GigaAM label (skip); [1..2]=live text & indicator mode -> Appearance
             for (int ri = 0; ri < ramblerRows.size(); ri++) {
                 GboardPatchesSettingsContract.Row r = ramblerRows.get(ri);
-                if (ri == 0) {
-                    tabVoiceCore.add(r);
-                } else if (ri >= 2) {
+                if (ri >= 1) {
                     tabAppearanceCloud.add(r);
                 }
             }

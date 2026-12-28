@@ -1151,9 +1151,9 @@ public final class ReikoVoicePillOverlay {
             root.animate().cancel();
             root.animate()
                     .alpha(0f)
-                    .scaleX(0.88f)
-                    .scaleY(0.88f)
-                    .setDuration(150L)
+                    .scaleX(0.90f)
+                    .scaleY(0.90f)
+                    .setDuration(90L)
                     .withEndAction(new Runnable() {
                         @Override
                         public void run() {
@@ -1316,26 +1316,7 @@ public final class ReikoVoicePillOverlay {
         leftFade.setVisibility(View.GONE);
         content.addView(viewport);
 
-        // 29.17: Compact Gemini-gradient "И" badge inside cloud when AI mode is active
-        boolean aiModeBadge = holdSmartNoTextMode || GboardVoiceSelectorSettings.isLlmAutoImproveEnabled(ctx);
-        if (aiModeBadge) {
-            TextView aiBadge = new TextView(ctx);
-            aiBadge.setText("И");
-            aiBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-            aiBadge.setTypeface(Typeface.DEFAULT_BOLD);
-            aiBadge.setGravity(Gravity.CENTER);
-            int bSz = Math.round(24f * d);
-            GradientDrawable bBg = new GradientDrawable(
-                    GradientDrawable.Orientation.TL_BR,
-                    new int[] { 0xFF4285F4, 0xFF9B72CB, 0xFFD96570 });
-            bBg.setShape(GradientDrawable.OVAL);
-            aiBadge.setBackground(bBg);
-            aiBadge.setTextColor(Color.WHITE);
-            LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(bSz, bSz);
-            bLp.leftMargin = Math.round(6f * d);
-            bLp.gravity = Gravity.CENTER_VERTICAL;
-            content.addView(aiBadge, bLp);
-        }
+        // 29.19_fortest: Removed decorative "И" badge inside dictation cloud (clean waveform + text + ×).
 
         // Invisible layout anchor reserving exact right-side space; real clickable × lives in PopupWindow
         View cancelAnchor = new View(ctx);

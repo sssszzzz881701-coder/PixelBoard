@@ -727,7 +727,7 @@ internal fun Element.setAndroidAttribute(localName: String, value: String) {
     }
 }
 
-internal const val PIXELBOARD_SETTINGS_TITLE = "Настройки (261228-0925-29.18) Рэйко"
+internal const val PIXELBOARD_SETTINGS_TITLE = "Настройки (261228-0925-29.19) Рэйко"
 internal const val PIXELBOARD_SPELL_CHECKER_LABEL = "Проверка орфографии Рэйко"
 internal const val PIXELBOARD_SPELL_CHECKER_SETTINGS_LABEL = "Настройки проверки орфографии Рэйко"
 internal const val GBOARD_SETTINGS_ACTIVITY_CLASS =
@@ -753,6 +753,7 @@ private const val UPDATES_SETTINGS_ENTRY_TITLE = "@string/pixelboard_patches_upd
 private const val SHARE_SETTINGS_ENTRY_KEY = "pixelboard_share_entry"
 private const val SHARE_SETTINGS_ENTRY_TITLE = "@string/pixelboard_patches_share_title"
 private val HIDDEN_SETTINGS_KEYS = setOf(
+    "settings_header_voice_typing",
     "settings_header_rate_us",
     "settings_header_help_and_feedback",
     "settings_header_privacy",

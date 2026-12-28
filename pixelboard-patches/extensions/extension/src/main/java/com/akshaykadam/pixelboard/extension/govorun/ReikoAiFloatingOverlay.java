@@ -222,24 +222,15 @@ public final class ReikoAiFloatingOverlay {
         MAIN.post(new Runnable() {
             @Override
             public void run() {
+                // 29.19_fortest: No floating undo button or flying status island after dictation; keep screen clean.
                 stopAiProcessingPulse();
-                undoOriginalText = rawText;
-                undoReplacedText = improvedText;
-                // 29.17: Never stick floating И✦ after dictation; only show compact ↺ undo pill briefly
+                undoOriginalText = null;
+                undoReplacedText = null;
                 currentSelectedText = null;
-                boolean changed = !improvedText.equals(rawText);
-                undoAvailable = changed;
+                undoAvailable = false;
                 MAIN.removeCallbacks(HIDE_UNDO_RUNNABLE);
-                if (changed) {
-                    MAIN.postDelayed(HIDE_UNDO_RUNNABLE, UNDO_TTL_MS);
-                    ensureClusterAttached(ime, false, true);
-                } else {
-                    removeClusterAndMenu();
-                }
-                String msg = changed
-                        ? ("✓ " + ReikoTextCorrector.getShortModeLabel(mode) + " · откат ↺")
-                        : "✓ Готово (без правок)";
-                showStatusPill(ime, msg, true, 2000L);
+                removeClusterAndMenu();
+                removeStatusPillOnly();
             }
         });
     }
