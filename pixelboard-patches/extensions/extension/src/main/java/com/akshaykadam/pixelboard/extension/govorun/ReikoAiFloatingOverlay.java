@@ -1307,7 +1307,7 @@ public final class ReikoAiFloatingOverlay {
         micLinkPopup = null;
     }
 
-    private static void removeStatusPillOnly() {
+    public static void removeStatusPillOnly() {
         MAIN.removeCallbacks(HIDE_STATUS_PILL_RUNNABLE);
         try {
             if (statusPillPopup != null && statusPillPopup.isShowing()) {

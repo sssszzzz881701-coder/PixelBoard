@@ -5222,6 +5222,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                             .setNegativeButton("Закрыть", null)
                             .show();
                 }));
+        final List<GboardPatchesSettingsContract.Row> afterDictationRows = new ArrayList<GboardPatchesSettingsContract.Row>();
         if (!GboardVoiceSelectorSettings.LAYOUT_TABS.equals(curLayout)) {
             sections.add(new GboardPatchesSettingsContract.Section("🧩 Компоновка меню", modeRows));
         }
@@ -5529,7 +5530,6 @@ public final class GboardPatchesSettingsActivity extends Activity
                             GboardTrackpadRuntime.setScalePreset(context, selected);
                             renderCurrentScreenSafely();
                         })));
-        final List<GboardPatchesSettingsContract.Row> afterDictationRows = new ArrayList<GboardPatchesSettingsContract.Row>();
         int curUnloadMin = GboardVoiceSelectorSettings.getModelIdleUnloadMin(context);
         afterDictationRows.add(new GboardPatchesSettingsContract.ActionRow(
                 "Выгружать модели из RAM: " + GboardVoiceSelectorSettings.describeModelIdleUnload(curUnloadMin),
