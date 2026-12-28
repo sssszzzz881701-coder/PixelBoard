@@ -4767,14 +4767,14 @@ public final class GboardPatchesSettingsActivity extends Activity
                 true,
                 () -> ReikoVoiceRouter.triggerGigaAmDownload(
                         context, this::renderCurrentScreenSafely)));
-        boolean llmOn = GboardVoiceSelectorSettings.isLocalLlmEnabled(context);
-        String llmEndpoint = GboardVoiceSelectorSettings.getLocalLlmEndpoint(context);
-        String curLlmStyle = GboardVoiceSelectorSettings.getLlmDefaultStyle(context);
-        String aiEngineSummary = !llmOn
+        final boolean aiImproveLlmOn = GboardVoiceSelectorSettings.isLocalLlmEnabled(context);
+        final String aiImproveEndpoint = GboardVoiceSelectorSettings.getLocalLlmEndpoint(context);
+        final String aiImproveStyle = GboardVoiceSelectorSettings.getLlmDefaultStyle(context);
+        String aiEngineSummary = !aiImproveLlmOn
                 ? "Выключено (только 0 мс словарь)"
-                : (!llmEndpoint.isEmpty() ? "HTTP-сервер (" + llmEndpoint + ")" : "Локальная LLM (.gguf)");
+                : (!aiImproveEndpoint.isEmpty() ? "HTTP-сервер (" + aiImproveEndpoint + ")" : "Локальная LLM (.gguf)");
         govorunRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Улучшение текста (ИИ): " + (llmOn ? GboardVoiceSelectorSettings.describeLlmDefaultStyle(curLlmStyle) : "Выкл"),
+                "Улучшение текста (ИИ): " + (aiImproveLlmOn ? GboardVoiceSelectorSettings.describeLlmDefaultStyle(aiImproveStyle) : "Выкл"),
                 aiEngineSummary + " • нажми для настройки движка, стиля и автоулучшения.",
                 true,
                 () -> {
@@ -4802,14 +4802,14 @@ public final class GboardPatchesSettingsActivity extends Activity
                     rgEngine.addView(rbOff);
                     rgEngine.addView(rbLocal);
                     rgEngine.addView(rbHttp);
-                    if (!llmOn) rgEngine.check(101);
-                    else if (!llmEndpoint.isEmpty()) rgEngine.check(103);
+                    if (!aiImproveLlmOn) rgEngine.check(101);
+                    else if (!aiImproveEndpoint.isEmpty()) rgEngine.check(103);
                     else rgEngine.check(102);
                     box.addView(rgEngine);
 
                     final android.widget.EditText epEt = new android.widget.EditText(context);
                     epEt.setHint("URL сервера, напр. http://127.0.0.1:11434/v1/chat/completions");
-                    epEt.setText(llmEndpoint);
+                    epEt.setText(aiImproveEndpoint);
                     epEt.setSingleLine(true);
                     box.addView(epEt);
 
@@ -4832,8 +4832,8 @@ public final class GboardPatchesSettingsActivity extends Activity
                     rgStyle.addView(rsCoh);
                     rgStyle.addView(rsLight);
                     rgStyle.addView(rsShort);
-                    if (GboardVoiceSelectorSettings.LLM_STYLE_LIGHT.equals(curLlmStyle)) rgStyle.check(202);
-                    else if (GboardVoiceSelectorSettings.LLM_STYLE_SHORTER.equals(curLlmStyle)) rgStyle.check(203);
+                    if (GboardVoiceSelectorSettings.LLM_STYLE_LIGHT.equals(aiImproveStyle)) rgStyle.check(202);
+                    else if (GboardVoiceSelectorSettings.LLM_STYLE_SHORTER.equals(aiImproveStyle)) rgStyle.check(203);
                     else rgStyle.check(201);
                     box.addView(rgStyle);
 
