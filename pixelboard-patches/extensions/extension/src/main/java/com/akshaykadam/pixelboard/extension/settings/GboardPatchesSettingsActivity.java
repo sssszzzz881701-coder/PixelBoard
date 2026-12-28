@@ -3485,15 +3485,86 @@ public final class GboardPatchesSettingsActivity extends Activity
                                 });
                     }
                 }));
+        engineVoiceRows.add(new GboardPatchesSettingsContract.ActionRow(
+                "ⓘ Как устроен конвейер «Голос и ИИ»",
+                "Простое пояснение всех пунктов по порядку: VAD, GigaAM-v4, декодер, словарь, пост-фильтр и ИИ.",
+                true,
+                () -> new android.app.AlertDialog.Builder(context)
+                        .setTitle("Как работает диктовка (по шагам)")
+                        .setMessage(
+                                "1. Микрофон и калибровка — захват звука и настройка усиления.\n\n"
+                                + "2. Silero VAD — нейросеть отличает голос от шума воды/фона и режет фразы по паузе (по умолчанию 0.70 с).\n\n"
+                                + "3. GigaAM-v4 + Декодер — офлайн-модель распознавания речи. Режим modified_beam_search (2 пути) учитывает приоритетные слова из словаря.\n\n"
+                                + "4. Словарь диктовки и Пост-фильтр (0 мс) — мгновенно исправляет термины («исходное = замена»), убирает фантомы и лишние точки.\n\n"
+                                + "5. Улучшение текста (ИИ) — необязательная локальная LLM или сервер для связности и стиля.")
+                        .setPositiveButton("Понятно", null)
+                        .show()));
+        String curPunct = GboardVoiceSelectorSettings.getPunctMode(context);
+        engineVoiceRows.add(new GboardPatchesSettingsContract.ActionRow(
+                "Пунктуация диктовки: " + (GboardVoiceSelectorSettings.PUNCT_NO_PERIODS.equals(curPunct)
+                        ? "Без точек (запятые и ?)" : "Обычная"),
+                "Выбор расстановки точек. «Без точек» убирает точки между фразами, оставляя запятые, ? и числа вроде 29.17.",
+                true,
+                () -> showChoiceDialog(
+                        "Пунктуация диктовки",
+                        new String[] { "Обычная (точки, запятые, ?)", "Без точек (только запятые и ?)" },
+                        new String[] {
+                                GboardVoiceSelectorSettings.PUNCT_STANDARD,
+                                GboardVoiceSelectorSettings.PUNCT_NO_PERIODS
+                        },
+                        curPunct,
+                        null,
+                        null,
+                        selected -> {
+                            GboardVoiceSelectorSettings.setPunctMode(context, selected);
+                            renderCurrentScreenSafely();
+                        })));
+        float curVadSil = GboardVoiceSelectorSettings.getVadMinSilenceSec(context);
+        String curVadSilStr = String.format(java.util.Locale.US, "%.2f", curVadSil);
+        engineVoiceRows.add(new GboardPatchesSettingsContract.ActionRow(
+                "Пауза после речи (Silero VAD): " + curVadSilStr + " с",
+                "Сколько тишины ждать перед завершением фразы. Больше значение — реже рвёт длинные предложения.",
+                true,
+                () -> showChoiceDialog(
+                        "Пауза после речи (Silero VAD)",
+                        new String[] { "0.45 с (быстро)", "0.70 с (стандарт)", "1.00 с (спокойно)", "1.40 с (длинные паузы)", "1.90 с (максимум)" },
+                        new String[] { "0.45", "0.70", "1.00", "1.40", "1.90" },
+                        curVadSilStr,
+                        null,
+                        null,
+                        selected -> {
+                            try {
+                                GboardVoiceSelectorSettings.setVadMinSilenceSec(context, Float.parseFloat(selected));
+                            } catch (Throwable ignored) {}
+                            renderCurrentScreenSafely();
+                        })));
+        engineVoiceRows.add(new GboardPatchesSettingsContract.ToggleRow(
+                "Не гасить экран во время диктовки",
+                "Экран остаётся включённым, пока активно облачко записи (сразу сбрасывается после остановки).",
+                true,
+                GboardVoiceSelectorSettings.isKeepScreenOnDictation(context),
+                value -> {
+                    GboardVoiceSelectorSettings.setKeepScreenOnDictation(context, value);
+                    renderCurrentScreenSafely();
+                }));
+        engineVoiceRows.add(new GboardPatchesSettingsContract.ToggleRow(
+                "Вибрация при диктовке",
+                "Тактильный отклик на старт, завершение и предупреждение при долгой записи.",
+                true,
+                GboardVoiceSelectorSettings.isDictationVibrationEnabled(context),
+                value -> {
+                    GboardVoiceSelectorSettings.setDictationVibrationEnabled(context, value);
+                    renderCurrentScreenSafely();
+                }));
         String curDecode = GboardVoiceSelectorSettings.getGigaAmDecodingMethod(context);
         engineVoiceRows.add(new GboardPatchesSettingsContract.ActionRow(
                 "Декодер GigaAM-v4: " + (GboardVoiceSelectorSettings.DECODE_MODIFIED_BEAM.equals(curDecode)
                         ? "modified_beam_search (hotwords)" : "greedy_search (базовый)"),
-                "modified_beam_search (4 пути) + bpe.vocab усиливает приоритетные термины; при сбое сам откатится на greedy.",
+                "modified_beam_search (2 пути) усиливает термины из словаря; при сбое сам откатится на greedy.",
                 true,
                 () -> showChoiceDialog(
                         "Декодер GigaAM-v4",
-                        new String[] { "modified_beam_search + hotwords", "greedy_search (быстрый базовый)" },
+                        new String[] { "modified_beam_search + словарь", "greedy_search (быстрый базовый)" },
                         new String[] {
                                 GboardVoiceSelectorSettings.DECODE_MODIFIED_BEAM,
                                 GboardVoiceSelectorSettings.DECODE_GREEDY
@@ -3505,40 +3576,86 @@ public final class GboardPatchesSettingsActivity extends Activity
                             GboardVoiceSelectorSettings.setGigaAmDecodingMethod(context, selected);
                             renderCurrentScreenSafely();
                         })));
+        Runnable openUnifiedDictDialog = () -> {
+            final float dd = context.getResources().getDisplayMetrics().density;
+            android.widget.LinearLayout box = new android.widget.LinearLayout(context);
+            box.setOrientation(android.widget.LinearLayout.VERTICAL);
+            int pH = Math.round(16f * dd);
+            box.setPadding(pH, Math.round(10f * dd), pH, Math.round(6f * dd));
+
+            android.widget.TextView hint = new android.widget.TextView(context);
+            hint.setText("Единый словарь: термины идут в hotwords GigaAM, а правила «исходное = замена» срабатывают мгновенно (0 мс).");
+            hint.setTextSize(12.5f);
+            box.addView(hint);
+
+            android.widget.LinearLayout addRow = new android.widget.LinearLayout(context);
+            addRow.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+            android.widget.EditText quickEt = new android.widget.EditText(context);
+            quickEt.setHint("Название или исходное = замена");
+            quickEt.setSingleLine(true);
+            android.widget.LinearLayout.LayoutParams qLp = new android.widget.LinearLayout.LayoutParams(
+                    0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            addRow.addView(quickEt, qLp);
+            android.widget.Button addBtn = new android.widget.Button(context);
+            addBtn.setText("Добавить");
+            addRow.addView(addBtn);
+            box.addView(addRow);
+
+            android.widget.CheckBox cbEnable = new android.widget.CheckBox(context);
+            cbEnable.setText("Применять словарь и пост-фильтр (0 мс)");
+            cbEnable.setChecked(GboardVoiceSelectorSettings.isPostFilterEnabled(context));
+            box.addView(cbEnable);
+
+            String curDict = GboardVoiceSelectorSettings.getCustomDict(context);
+            if (curDict == null || curDict.trim().isEmpty()) {
+                curDict = "# Термины
+Рэйко
+СтарФордж
+
+# Имена
+
+# Сорняки / Замены
+"
+                        + com.akshaykadam.pixelboard.extension.govorun.ReikoTextCorrector.DEFAULT_CUSTOM_DICT;
+            }
+            final android.widget.EditText rulesEt = new android.widget.EditText(context);
+            rulesEt.setText(curDict);
+            rulesEt.setMinLines(8);
+            rulesEt.setMaxLines(14);
+            rulesEt.setGravity(android.view.Gravity.TOP | android.view.Gravity.START);
+            rulesEt.setTextSize(13f);
+            box.addView(rulesEt);
+
+            addBtn.setOnClickListener(v -> {
+                String entry = quickEt.getText() == null ? "" : quickEt.getText().toString().trim();
+                if (!entry.isEmpty()) {
+                    String cur = rulesEt.getText() == null ? "" : rulesEt.getText().toString();
+                    rulesEt.setText((cur.trim().isEmpty() ? "" : cur.trim() + "
+") + entry);
+                    quickEt.setText("");
+                }
+            });
+
+            new android.app.AlertDialog.Builder(context)
+                    .setTitle("Словарь диктовки")
+                    .setView(box)
+                    .setPositiveButton("Сохранить", (d1, w1) -> {
+                        String raw = rulesEt.getText() == null ? "" : rulesEt.getText().toString();
+                        GboardVoiceSelectorSettings.setPostFilterEnabled(context, cbEnable.isChecked());
+                        GboardVoiceSelectorSettings.setCustomDict(context, raw);
+                        GboardVoiceSelectorSettings.setGigaAmHotwords(context, raw);
+                        ReikoGigaAmManager.syncHotwordsFile(context, raw);
+                        Toast.makeText(context, "Словарь диктовки сохранён", Toast.LENGTH_SHORT).show();
+                        renderCurrentScreenSafely();
+                    })
+                    .setNegativeButton("Отмена", null)
+                    .show();
+        };
         engineVoiceRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Словарь приоритета (hotwords)",
-                "Термины по одному на строку (APK, StarForge, Рэйко, логи…) — усиливаются в modified_beam_search.",
+                "Словарь диктовки (единый)",
+                "Термины (hotwords) и автозамены «исходное = замена» в одном месте, как в Говоруне.",
                 true,
-                () -> showTextInputDialog(
-                        "Словарь приоритета (hotwords)",
-                        "Слова через точку с запятой (;) или перенос строки",
-                        GboardVoiceSelectorSettings.getGigaAmHotwords(context),
-                        newText -> {
-                            GboardVoiceSelectorSettings.setGigaAmHotwords(context, newText);
-                            renderCurrentScreenSafely();
-                        })));
-        boolean postFilterOn = GboardVoiceSelectorSettings.isPostFilterEnabled(context);
-        engineVoiceRows.add(new GboardPatchesSettingsContract.ToggleRow(
-                "Пост-фильтр (0 мс) и словарь замен",
-                "Автозамены (чё → что, Эпикей → APK, локи → логи) и отсеивание одиночных фантомов (Oh., Okay., Mm-hmm.).",
-                true,
-                postFilterOn,
-                value -> {
-                    GboardVoiceSelectorSettings.setPostFilterEnabled(context, value);
-                    renderCurrentScreenSafely();
-                }));
-        engineVoiceRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Личный словарь замен (0 мс)",
-                "Формат «откуда = куда» по строкам. Применяется мгновенно к каждой фразе.",
-                true,
-                () -> showTextInputDialog(
-                        "Личный словарь замен",
-                        "Формат: откуда = куда (через ; или перенос строки)",
-                        GboardVoiceSelectorSettings.getCustomDict(context),
-                        newText -> {
-                            GboardVoiceSelectorSettings.setCustomDict(context, newText);
-                            renderCurrentScreenSafely();
-                        })));
+                openUnifiedDictDialog));
         String curAudioSrc = GboardVoiceSelectorSettings.getGigaAmAudioSource(context);
         engineVoiceRows.add(new GboardPatchesSettingsContract.ActionRow(
                 "Источник микрофона: " + (GboardVoiceSelectorSettings.AUDIO_SOURCE_MIC.equals(curAudioSrc)
@@ -4012,8 +4129,15 @@ public final class GboardPatchesSettingsActivity extends Activity
                     stageBg.setCornerRadius(14f * d);
                     phoneStage.setBackground(stageBg);
                     final int stageH = Math.round(138f * d);
-                    root.addView(phoneStage, new android.widget.LinearLayout.LayoutParams(
-                            android.view.ViewGroup.LayoutParams.MATCH_PARENT, stageH));
+                    final android.widget.LinearLayout dialogRoot = new android.widget.LinearLayout(context);
+                    dialogRoot.setOrientation(android.widget.LinearLayout.VERTICAL);
+                    android.widget.LinearLayout.LayoutParams stageLp = new android.widget.LinearLayout.LayoutParams(
+                            android.view.ViewGroup.LayoutParams.MATCH_PARENT, stageH);
+                    stageLp.leftMargin = pad;
+                    stageLp.rightMargin = pad;
+                    stageLp.topMargin = Math.round(10f * d);
+                    stageLp.bottomMargin = Math.round(6f * d);
+                    dialogRoot.addView(phoneStage, stageLp);
 
                     // Faint keyboard bar at bottom of mini stage
                     android.view.View kbHint = new android.view.View(context);
@@ -4343,11 +4467,59 @@ public final class GboardPatchesSettingsActivity extends Activity
                         root.addView(sb);
                     }
 
+                    // 29.17: Circular accent color palette
+                    final int[] accentState = new int[] { GboardVoiceSelectorSettings.getCloudAccentColor(context) };
+                    android.widget.TextView lblAccent = new android.widget.TextView(context);
+                    lblAccent.setText("Цвет акцента");
+                    lblAccent.setTextSize(13f);
+                    android.widget.LinearLayout.LayoutParams acLblLp = new android.widget.LinearLayout.LayoutParams(
+                            android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+                    acLblLp.topMargin = Math.round(10f * d);
+                    root.addView(lblAccent, acLblLp);
+
+                    android.widget.LinearLayout paletteRow = new android.widget.LinearLayout(context);
+                    paletteRow.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+                    paletteRow.setPadding(0, Math.round(6f * d), 0, Math.round(6f * d));
+                    final int[] palette = new int[] {
+                            0xFF9B72CB, 0xFF4285F4, 0xFFD96570, 0xFF10B981, 0xFFF59E0B, 0xFF06B6D4, 0xFFCBD5E1
+                    };
+                    final android.view.View[] swatchViews = new android.view.View[palette.length];
+                    for (int pi = 0; pi < palette.length; pi++) {
+                        final int col = palette[pi];
+                        final int pIdx = pi;
+                        android.view.View sw = new android.view.View(context);
+                        int swSz = Math.round(30f * d);
+                        android.widget.LinearLayout.LayoutParams swLp = new android.widget.LinearLayout.LayoutParams(swSz, swSz);
+                        swLp.rightMargin = Math.round(8f * d);
+                        android.graphics.drawable.GradientDrawable swBg = new android.graphics.drawable.GradientDrawable();
+                        swBg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+                        swBg.setColor(col);
+                        if (col == accentState[0]) {
+                            swBg.setStroke(Math.round(2.5f * d), android.graphics.Color.WHITE);
+                        }
+                        sw.setBackground(swBg);
+                        sw.setOnClickListener(v -> {
+                            accentState[0] = col;
+                            for (int k = 0; k < swatchViews.length; k++) {
+                                android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+                                bg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+                                bg.setColor(palette[k]);
+                                if (k == pIdx) bg.setStroke(Math.round(2.5f * d), android.graphics.Color.WHITE);
+                                swatchViews[k].setBackground(bg);
+                            }
+                        });
+                        swatchViews[pi] = sw;
+                        paletteRow.addView(sw, swLp);
+                    }
+                    root.addView(paletteRow);
+
                     android.widget.ScrollView svWrap = new android.widget.ScrollView(context);
                     svWrap.addView(root);
+                    dialogRoot.addView(svWrap, new android.widget.LinearLayout.LayoutParams(
+                            android.view.ViewGroup.LayoutParams.MATCH_PARENT, Math.round(310f * d)));
                     android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(context)
                             .setTitle("Настройка облачка")
-                            .setView(svWrap)
+                            .setView(dialogRoot)
                             .setPositiveButton("Сохранить", (d1, w1) -> {
                                 GboardVoiceSelectorSettings.setCloudViolet(context, vState[0]);
                                 GboardVoiceSelectorSettings.setCloudOpacity(context, vState[1]);
@@ -4359,7 +4531,21 @@ public final class GboardPatchesSettingsActivity extends Activity
                                 GboardVoiceSelectorSettings.setCloudLensBlur(context, vState[7]);
                                 GboardVoiceSelectorSettings.setCloudAnimMode(context, animState[0]);
                                 GboardVoiceSelectorSettings.setCloudStyle(context, styleState[0]);
+                                GboardVoiceSelectorSettings.setCloudAccentColor(context, accentState[0]);
                                 Toast.makeText(context, "Облачко сохранено (" + GboardVoiceSelectorSettings.describeCloudStyle(styleState[0]) + ")", Toast.LENGTH_SHORT).show();
+                                renderCurrentScreenSafely();
+                            })
+                            .setNeutralButton("Сбросить", (d2, w2) -> {
+                                GboardVoiceSelectorSettings.setCloudViolet(context, 48);
+                                GboardVoiceSelectorSettings.setCloudOpacity(context, 78);
+                                GboardVoiceSelectorSettings.setCloudWidthPct(context, 86);
+                                GboardVoiceSelectorSettings.setCloudTopPct(context, 12);
+                                GboardVoiceSelectorSettings.setCloudWaveScale(context, 100);
+                                GboardVoiceSelectorSettings.setCloudTextSp(context, 14);
+                                GboardVoiceSelectorSettings.setCloudOrganic(context, 42);
+                                GboardVoiceSelectorSettings.setCloudLensBlur(context, 8);
+                                GboardVoiceSelectorSettings.setCloudAccentColor(context, GboardVoiceSelectorSettings.DEFAULT_CLOUD_ACCENT_COLOR);
+                                Toast.makeText(context, "Внешний вид облачка сброшен", Toast.LENGTH_SHORT).show();
                                 renderCurrentScreenSafely();
                             })
                             .setNegativeButton("Отмена", null)
@@ -4442,10 +4628,10 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> aboutRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Версия сборки: (261223-0925-29.15) Рэйко",
+                "Версия сборки: (261228-0720-29.17) Рэйко",
                 "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
                 true,
-                () -> Toast.makeText(context, "Рэйко 261223-0925-29.15 • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+                () -> Toast.makeText(context, "Рэйко 261228-0720-29.17 • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
 
         // 0925-20: Clean thematic grouping + live 3-variant menu switcher (Табы / Хаб 2×2 / Аккордеон)
         String curLayout = GboardVoiceSelectorSettings.getSettingsLayout(context);
@@ -4589,32 +4775,117 @@ public final class GboardPatchesSettingsActivity extends Activity
                 true,
                 () -> ReikoVoiceRouter.triggerGigaAmDownload(
                         context, this::renderCurrentScreenSafely)));
-        String activePostProc = GboardVoiceSelectorSettings.getPostProcMode(context);
+        boolean llmOn = GboardVoiceSelectorSettings.isLocalLlmEnabled(context);
+        String llmEndpoint = GboardVoiceSelectorSettings.getLocalLlmEndpoint(context);
+        String curLlmStyle = GboardVoiceSelectorSettings.getLlmDefaultStyle(context);
+        String aiEngineSummary = !llmOn
+                ? "Выключено (только 0 мс словарь)"
+                : (!llmEndpoint.isEmpty() ? "HTTP-сервер (" + llmEndpoint + ")" : "Локальная LLM (.gguf)");
         govorunRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Постобработка: " + activePostProc,
-                ReikoVoiceRouter.describePostProcMode(activePostProc) + " (нажми для переключения)",
+                "Улучшение текста (ИИ): " + (llmOn ? GboardVoiceSelectorSettings.describeLlmDefaultStyle(curLlmStyle) : "Выкл"),
+                aiEngineSummary + " • нажми для настройки движка, стиля и автоулучшения.",
                 true,
                 () -> {
-                    String[] order = new String[] {
-                            GboardVoiceSelectorSettings.POSTPROC_E2E,
-                            GboardVoiceSelectorSettings.POSTPROC_SAGE,
-                            GboardVoiceSelectorSettings.POSTPROC_QWEN,
-                            GboardVoiceSelectorSettings.POSTPROC_GEMMA,
-                            GboardVoiceSelectorSettings.POSTPROC_OPENAI
-                    };
-                    String cur = GboardVoiceSelectorSettings.getPostProcMode(context);
-                    int nextIdx = 0;
-                    for (int i = 0; i < order.length; i++) {
-                        if (order[i].equals(cur)) {
-                            nextIdx = (i + 1) % order.length;
-                            break;
-                        }
-                    }
-                    GboardVoiceSelectorSettings.setPostProcMode(context, order[nextIdx]);
-                    renderCurrentScreenSafely();
+                    final float dd = context.getResources().getDisplayMetrics().density;
+                    android.widget.LinearLayout box = new android.widget.LinearLayout(context);
+                    box.setOrientation(android.widget.LinearLayout.VERTICAL);
+                    int pH = Math.round(16f * dd);
+                    box.setPadding(pH, Math.round(10f * dd), pH, Math.round(6f * dd));
+
+                    android.widget.TextView h1 = new android.widget.TextView(context);
+                    h1.setText("Движок улучшения (только реально работающие):");
+                    h1.setTextSize(13f);
+                    box.addView(h1);
+
+                    final android.widget.RadioGroup rgEngine = new android.widget.RadioGroup(context);
+                    final android.widget.RadioButton rbOff = new android.widget.RadioButton(context);
+                    rbOff.setText("Выключено (мгновенный словарь 0 мс)");
+                    rbOff.setId(101);
+                    final android.widget.RadioButton rbLocal = new android.widget.RadioButton(context);
+                    rbLocal.setText("Локальная LLM на устройстве (.gguf)");
+                    rbLocal.setId(102);
+                    final android.widget.RadioButton rbHttp = new android.widget.RadioButton(context);
+                    rbHttp.setText("Свой HTTP-сервер (OpenAI / Ollama)");
+                    rbHttp.setId(103);
+                    rgEngine.addView(rbOff);
+                    rgEngine.addView(rbLocal);
+                    rgEngine.addView(rbHttp);
+                    if (!llmOn) rgEngine.check(101);
+                    else if (!llmEndpoint.isEmpty()) rgEngine.check(103);
+                    else rgEngine.check(102);
+                    box.addView(rgEngine);
+
+                    final android.widget.EditText epEt = new android.widget.EditText(context);
+                    epEt.setHint("URL сервера, напр. http://127.0.0.1:11434/v1/chat/completions");
+                    epEt.setText(llmEndpoint);
+                    epEt.setSingleLine(true);
+                    box.addView(epEt);
+
+                    android.widget.TextView h2 = new android.widget.TextView(context);
+                    h2.setText("Стиль по умолчанию:");
+                    h2.setTextSize(13f);
+                    h2.setPadding(0, Math.round(10f * dd), 0, Math.round(2f * dd));
+                    box.addView(h2);
+
+                    final android.widget.RadioGroup rgStyle = new android.widget.RadioGroup(context);
+                    final android.widget.RadioButton rsCoh = new android.widget.RadioButton(context);
+                    rsCoh.setText("Связно");
+                    rsCoh.setId(201);
+                    final android.widget.RadioButton rsLight = new android.widget.RadioButton(context);
+                    rsLight.setText("Лёгкая правка");
+                    rsLight.setId(202);
+                    final android.widget.RadioButton rsShort = new android.widget.RadioButton(context);
+                    rsShort.setText("Короче");
+                    rsShort.setId(203);
+                    rgStyle.addView(rsCoh);
+                    rgStyle.addView(rsLight);
+                    rgStyle.addView(rsShort);
+                    if (GboardVoiceSelectorSettings.LLM_STYLE_LIGHT.equals(curLlmStyle)) rgStyle.check(202);
+                    else if (GboardVoiceSelectorSettings.LLM_STYLE_SHORTER.equals(curLlmStyle)) rgStyle.check(203);
+                    else rgStyle.check(201);
+                    box.addView(rgStyle);
+
+                    final android.widget.CheckBox cbAuto = new android.widget.CheckBox(context);
+                    cbAuto.setText("Автоулучшать длинные диктовки (60–10 000 симв.)");
+                    cbAuto.setChecked(GboardVoiceSelectorSettings.isLlmAutoImproveEnabled(context));
+                    box.addView(cbAuto);
+
+                    final android.widget.CheckBox cbHoldAi = new android.widget.CheckBox(context);
+                    cbHoldAi.setText("Удержание микрофона включает ИИ-улучшение");
+                    cbHoldAi.setChecked(GboardVoiceSelectorSettings.HOLD_BEHAVIOR_AI.equals(
+                            GboardVoiceSelectorSettings.getLlmHoldBehavior(context)));
+                    box.addView(cbHoldAi);
+
+                    android.widget.ScrollView sv = new android.widget.ScrollView(context);
+                    sv.addView(box);
+                    new android.app.AlertDialog.Builder(context)
+                            .setTitle("Улучшение текста (ИИ)")
+                            .setView(sv)
+                            .setPositiveButton("Сохранить", (d1, w1) -> {
+                                int engId = rgEngine.getCheckedRadioButtonId();
+                                GboardVoiceSelectorSettings.setLocalLlmEnabled(context, engId != 101);
+                                if (engId == 103) {
+                                    GboardVoiceSelectorSettings.setLocalLlmEndpoint(context, epEt.getText() == null ? "" : epEt.getText().toString().trim());
+                                } else {
+                                    GboardVoiceSelectorSettings.setLocalLlmEndpoint(context, "");
+                                }
+                                int stId = rgStyle.getCheckedRadioButtonId();
+                                String st = stId == 202 ? GboardVoiceSelectorSettings.LLM_STYLE_LIGHT
+                                        : (stId == 203 ? GboardVoiceSelectorSettings.LLM_STYLE_SHORTER
+                                                : GboardVoiceSelectorSettings.LLM_STYLE_COHERENT);
+                                GboardVoiceSelectorSettings.setLlmDefaultStyle(context, st);
+                                GboardVoiceSelectorSettings.setLlmAutoImproveEnabled(context, cbAuto.isChecked());
+                                GboardVoiceSelectorSettings.setLlmHoldBehavior(context, cbHoldAi.isChecked()
+                                        ? GboardVoiceSelectorSettings.HOLD_BEHAVIOR_AI
+                                        : GboardVoiceSelectorSettings.HOLD_BEHAVIOR_DICTATE);
+                                renderCurrentScreenSafely();
+                            })
+                            .setNegativeButton("Отмена", null)
+                            .show();
                 }));
+        final List<GboardPatchesSettingsContract.Row> dedicatedTrackpadRows = new ArrayList<GboardPatchesSettingsContract.Row>();
         boolean nativeTpScaleOn = GboardTrackpadRuntime.isNativeScaleEnabled(context);
-        govorunRows.add(new GboardPatchesSettingsContract.ToggleRow(
+        dedicatedTrackpadRows.add(new GboardPatchesSettingsContract.ToggleRow(
                 "Замедлить родной трекпад PixelBoard",
                 "Родной трекпад с замком и лупой остаётся на 100%, просто мягко уменьшается скорость свайпа.",
                 true,
@@ -4624,7 +4895,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                     renderCurrentScreenSafely();
                 }));
         String tpPreset = GboardTrackpadRuntime.getScalePreset(context);
-        govorunRows.add(new GboardPatchesSettingsContract.ActionRow(
+        dedicatedTrackpadRows.add(new GboardPatchesSettingsContract.ActionRow(
                 "Скорость родного трекпада: " + GboardTrackpadRuntime.describeScalePreset(tpPreset),
                 "Масштаб свайпа для родного трекпада (0.50× / 0.65× / 0.80× / 1.00× сток).",
                 nativeTpScaleOn,
@@ -4647,6 +4918,75 @@ public final class GboardPatchesSettingsActivity extends Activity
                         null,
                         selected -> {
                             GboardTrackpadRuntime.setScalePreset(context, selected);
+                            renderCurrentScreenSafely();
+                        })));
+        final List<GboardPatchesSettingsContract.Row> afterDictationRows = new ArrayList<GboardPatchesSettingsContract.Row>();
+        afterDictationRows.add(new GboardPatchesSettingsContract.ToggleRow(
+                "Копировать в буфер при ошибке вставки",
+                "Если поле ввода закрылось до конца распознавания — текст сохранится в буфере обмена.",
+                true,
+                GboardVoiceSelectorSettings.isAutoCopyMissedToClipboard(context),
+                value -> {
+                    GboardVoiceSelectorSettings.setAutoCopyMissedToClipboard(context, value);
+                    renderCurrentScreenSafely();
+                }));
+        int curUnloadMin = GboardVoiceSelectorSettings.getModelIdleUnloadMin(context);
+        afterDictationRows.add(new GboardPatchesSettingsContract.ActionRow(
+                "Выгружать модели из RAM: " + GboardVoiceSelectorSettings.describeModelIdleUnload(curUnloadMin),
+                "Освобождает память после простоя GigaAM-v4 и локальной LLM.",
+                true,
+                () -> showChoiceDialog(
+                        "Выгрузка моделей из памяти",
+                        new String[] { "Никогда", "Через 2 мин", "Через 5 мин", "Через 10 мин", "Через 15 мин", "Через 60 мин" },
+                        new String[] { "0", "2", "5", "10", "15", "60" },
+                        String.valueOf(curUnloadMin),
+                        null,
+                        null,
+                        selected -> {
+                            try {
+                                GboardVoiceSelectorSettings.setModelIdleUnloadMin(context, Integer.parseInt(selected));
+                            } catch (Throwable ignored) {}
+                            renderCurrentScreenSafely();
+                        })));
+        afterDictationRows.add(new GboardPatchesSettingsContract.ToggleRow(
+                "Хранить последнюю запись в памяти",
+                "Позволяет быстро скопировать последний надиктованный текст, если он потерялся.",
+                true,
+                GboardVoiceSelectorSettings.isKeepLastVoiceInRam(context),
+                value -> {
+                    GboardVoiceSelectorSettings.setKeepLastVoiceInRam(context, value);
+                    renderCurrentScreenSafely();
+                }));
+        String lastVoicePreview = ReikoVoiceRouter.getLastCommittedVoiceText();
+        afterDictationRows.add(new GboardPatchesSettingsContract.ActionRow(
+                "Скопировать последнюю запись",
+                lastVoicePreview.isEmpty() ? "Пока нет сохранённой записи в этой сессии." : ("«" + (lastVoicePreview.length() > 64 ? lastVoicePreview.substring(0, 64) + "…" : lastVoicePreview) + "»"),
+                !lastVoicePreview.isEmpty(),
+                () -> {
+                    android.content.ClipboardManager cm = (android.content.ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
+                    if (cm != null && !lastVoicePreview.isEmpty()) {
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("Рэйко (последняя запись)", lastVoicePreview));
+                        Toast.makeText(context, "Последняя запись скопирована", Toast.LENGTH_SHORT).show();
+                    }
+                }));
+        String curMark = GboardVoiceSelectorSettings.getVoiceTextMarkMode(context);
+        afterDictationRows.add(new GboardPatchesSettingsContract.ActionRow(
+                "Пометка голосового текста: " + GboardVoiceSelectorSettings.describeVoiceTextMarkMode(curMark),
+                "Добавлять ли значок 🎙 к тексту, набранному голосом.",
+                true,
+                () -> showChoiceDialog(
+                        "Пометка голосового текста",
+                        new String[] { "Не помечать", "Краткий (🎙 в начале)", "Подробный (строка в конце)" },
+                        new String[] {
+                                GboardVoiceSelectorSettings.VOICE_MARK_NONE,
+                                GboardVoiceSelectorSettings.VOICE_MARK_SHORT,
+                                GboardVoiceSelectorSettings.VOICE_MARK_DETAILED
+                        },
+                        curMark,
+                        null,
+                        null,
+                        selected -> {
+                            GboardVoiceSelectorSettings.setVoiceTextMarkMode(context, selected);
                             renderCurrentScreenSafely();
                         })));
         uiRows.add(new GboardPatchesSettingsContract.ActionRow(
@@ -4703,17 +5043,17 @@ public final class GboardPatchesSettingsActivity extends Activity
             List<GboardPatchesSettingsContract.Row> tabLogsExport = new ArrayList<GboardPatchesSettingsContract.Row>();
             List<GboardPatchesSettingsContract.Row> tabLogsTools = new ArrayList<GboardPatchesSettingsContract.Row>();
 
-            // govorunRows: [0..5]=diag/export/clear -> Logs; [6..7]=GigaAM-v4 & postproc -> Voice; [8..9]=trackpad -> General
+            // 29.17: Clean deterministic split — trackpad lives in dedicatedTrackpadRows, never leaks into Voice!
+            int voiceStartIdx = Math.max(0, govorunRows.size() - 2);
             for (int ri = 0; ri < govorunRows.size(); ri++) {
                 GboardPatchesSettingsContract.Row r = govorunRows.get(ri);
-                if (ri <= 5) {
+                if (ri < voiceStartIdx) {
                     tabLogsExport.add(r);
-                } else if (ri <= 7) {
-                    tabVoiceCore.add(r);
                 } else {
-                    tabGeneralTrackpad.add(r);
+                    tabVoiceCore.add(r);
                 }
             }
+            tabGeneralTrackpad.addAll(dedicatedTrackpadRows);
             // draftDiagRows: [0]=CPU benchmark -> Logs; [1]=Mic calibration (15s) -> Voice; [2]=Drafts -> Logs
             for (int ri = 0; ri < draftDiagRows.size(); ri++) {
                 GboardPatchesSettingsContract.Row r = draftDiagRows.get(ri);
@@ -4748,6 +5088,7 @@ public final class GboardPatchesSettingsActivity extends Activity
 
             if ("voice".equals(curTab)) {
                 sections.add(new GboardPatchesSettingsContract.Section("Голос и ИИ", tabVoiceCore));
+                sections.add(new GboardPatchesSettingsContract.Section("После диктовки", afterDictationRows));
                 sections.add(new GboardPatchesSettingsContract.Section("Звук и гарнитура", soundHeadsetRows));
                 sections.add(new GboardPatchesSettingsContract.Section("Отпечаток голоса", svGroupRows));
             } else if ("appearance".equals(curTab)) {

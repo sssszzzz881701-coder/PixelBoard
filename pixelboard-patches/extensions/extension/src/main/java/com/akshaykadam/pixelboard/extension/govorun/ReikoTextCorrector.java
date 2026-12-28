@@ -21,6 +21,7 @@ public final class ReikoTextCorrector {
     public static final int MODE_STYLE = 1;  // Текущий стиль диктовки
     public static final int MODE_SMOOTH = 2; // Связно
     public static final int MODE_LIGHT = 3;  // Лёгкая правка
+    public static final int MODE_SHORTER = 4; // Короче
 
     public static final String DEFAULT_CUSTOM_DICT =
             "чё = что\n"
@@ -38,12 +39,29 @@ public final class ReikoTextCorrector {
 
     private static final Pattern MULTI_SPACE = Pattern.compile("[ \\t]{2,}");
     private static final Pattern SPACE_BEFORE_PUNCT = Pattern.compile("\\s+([,.;:!?])");
-    private static final Pattern NO_SPACE_AFTER_PUNCT = Pattern.compile("([,.;:!?])([\\p{L}\\p{N}])");
-    // 29.8: Fix GigaAM-v4 BPE missing space around quotes (e.g. нажимал"стоп". -> нажимал "стоп".)
-    private static final Pattern NO_SPACE_BEFORE_QUOTED = Pattern.compile("([\\p{L}\\p{N}:;,])\"([^\"]+)\"");
-    private static final Pattern NO_SPACE_AFTER_QUOTED = Pattern.compile("\"([^\"]+)\"([\\p{L}\\p{N}])");
-    private static final Pattern NO_SPACE_BEFORE_GUILLEMET = Pattern.compile("([\\p{L}\\p{N}:;,])«");
-    private static final Pattern NO_SPACE_AFTER_GUILLEMET = Pattern.compile("»([\\p{L}\\p{N}])");
+    private static final Pattern NO_SPACE_AFTER_PUNCT = Pattern.compile("([,.;:!?])([\\p{L}])");
+    private static final Pattern OPEN_QUOTE = Pattern.compile("([\\p{L}\\p{N}:;,])([«„“])");
+    private static final Pattern CLOSE_QUOTE = Pattern.compile("([»”])([\\p{L}\\p{N}])");
+    private static final Pattern INNER_QUOTE_SPACE = Pattern.compile("([«„“])[ \\t]+|[ \\t]+([»”])");
+    private static final Pattern QUOTED = Pattern.compile("\"([^\\r\\n\"]+)\"");
+    private static final Pattern BEFORE_END = Pattern.compile("[ \\t]+([,.;:!?…])");
+
+    // Only matched straight quotes are paired. Unclosed partials and inch marks survive.
+    static String formatBoundaries(String s) {
+        s = OPEN_QUOTE.matcher(s).replaceAll("$1 $2");
+        s = CLOSE_QUOTE.matcher(s).replaceAll("$1 $2");
+        s = INNER_QUOTE_SPACE.matcher(s).replaceAll("$1$2");
+        Matcher m = QUOTED.matcher(s);
+        StringBuffer out = new StringBuffer();
+        while (m.find()) {
+            boolean left = m.start() > 0 && Character.isLetterOrDigit(s.charAt(m.start() - 1));
+            boolean right = m.end() < s.length() && Character.isLetterOrDigit(s.charAt(m.end()));
+            String quote = (left ? " \"" : "\"") + m.group(1).trim() + (right ? "\" " : "\"");
+            m.appendReplacement(out, Matcher.quoteReplacement(quote));
+        }
+        m.appendTail(out);
+        return MULTI_SPACE.matcher(BEFORE_END.matcher(out).replaceAll("$1")).replaceAll(" ").trim();
+    }
     private static final Pattern FILLER_PHRASES = Pattern.compile(
             "(?iu)(^|[\\s,.;:!?])(ну\\s+типа|ну\\s+вот|как\\s+бы|в\\s+общем-то|так\\s+сказать|ээ+|э-э+|мм+|эм+)(?=([\\s,.;:!?]|$))");
     private static final Pattern FILLER_SINGLE_SMOOTH = Pattern.compile(
@@ -78,9 +96,27 @@ public final class ReikoTextCorrector {
                 return "📝 Перефразировать связно";
             case MODE_LIGHT:
                 return "🪶 Лёгкая правка";
+            case MODE_SHORTER:
+                return "✂️ Короче";
             case MODE_FIX:
             default:
                 return "✨ Исправить ошибки";
+        }
+    }
+
+    public static String getModeDescription(int mode) {
+        switch (mode) {
+            case MODE_STYLE:
+                return "Аккуратный стиль и знаки препинания";
+            case MODE_SMOOTH:
+                return "Уберёт слова-паразиты и свяжет фразы";
+            case MODE_LIGHT:
+                return "Только явные опечатки без переписывания";
+            case MODE_SHORTER:
+                return "Уберёт воду и сожмёт мысль до сути";
+            case MODE_FIX:
+            default:
+                return "Исправит оговорки, орфографию и знаки";
         }
     }
 
@@ -92,10 +128,27 @@ public final class ReikoTextCorrector {
                 return "📝 Связно";
             case MODE_LIGHT:
                 return "🪶 Лёгкая";
+            case MODE_SHORTER:
+                return "✂️ Короче";
             case MODE_FIX:
             default:
                 return "✨ Исправить";
         }
+    }
+
+    /**
+     * 29.17: Optional "no periods" punctuation mode — keeps commas, question marks,
+     * exclamation marks, and decimals (e.g. 29.17), while removing sentence periods.
+     */
+    public static String applyPunctuationMode(Context ctx, String input) {
+        if (input == null || input.isEmpty()) return input == null ? "" : input;
+        if (ctx == null || !GboardVoiceSelectorSettings.isNoPeriodsPunctMode(ctx)) {
+            return input;
+        }
+        String s = input.replaceAll("(?<!\d)\.(?!\d)", "");
+        s = s.replace("…", "");
+        s = MULTI_SPACE.matcher(s).replaceAll(" ").trim();
+        return s;
     }
 
     /**
@@ -129,12 +182,9 @@ public final class ReikoTextCorrector {
             }
         }
         s = collapseStutters(s);
-        s = NO_SPACE_BEFORE_QUOTED.matcher(s).replaceAll("$1 \"$2\"");
-        s = NO_SPACE_AFTER_QUOTED.matcher(s).replaceAll("\"$1\" $2");
-        s = NO_SPACE_BEFORE_GUILLEMET.matcher(s).replaceAll("$1 «");
-        s = NO_SPACE_AFTER_GUILLEMET.matcher(s).replaceAll("» $1");
-        s = MULTI_SPACE.matcher(s).replaceAll(" ").trim();
+        s = formatBoundaries(s);
         if (isPhantomArtifact(s)) return "";
+        s = applyPunctuationMode(ctx, s);
         return s;
     }
 
@@ -175,7 +225,7 @@ public final class ReikoTextCorrector {
         cachedDictMap = null;
     }
 
-    private static LinkedHashMap<Pattern, String> getOrCompileDict(String raw) {
+    private static synchronized LinkedHashMap<Pattern, String> getOrCompileDict(String raw) {
         String key = raw == null ? "" : raw;
         LinkedHashMap<Pattern, String> cur = cachedDictMap;
         if (cur != null && key.equals(cachedDictRaw)) {
@@ -237,8 +287,12 @@ public final class ReikoTextCorrector {
         s = normalizeWhitespaceAndPunct(s);
         s = capitalizeSentences(s);
 
-        // Ensure terminal punctuation for MODE_FIX and MODE_SMOOTH on phrases >= 3 chars
-        if ((mode == MODE_FIX || mode == MODE_SMOOTH) && s.length() >= 3) {
+        if (mode == MODE_SHORTER) {
+            s = FILLER_SINGLE_SMOOTH.matcher(s).replaceAll("$1");
+        }
+
+        // Ensure terminal punctuation for MODE_FIX, MODE_SMOOTH and MODE_SHORTER on phrases >= 3 chars
+        if ((mode == MODE_FIX || mode == MODE_SMOOTH || mode == MODE_SHORTER) && s.length() >= 3) {
             char last = s.charAt(s.length() - 1);
             if (last != '.' && last != '!' && last != '?' && last != '…' && last != ':' && last != ';') {
                 s = s + ".";
@@ -255,7 +309,7 @@ public final class ReikoTextCorrector {
         s = NO_SPACE_AFTER_PUNCT.matcher(s).replaceAll("$1 $2");
         s = MULTI_SPACE.matcher(s).replaceAll(" ");
         s = LEADING_PUNCT.matcher(s).replaceFirst("");
-        return s.trim();
+        return formatBoundaries(s);
     }
 
     private static String capitalizeFirst(String s) {

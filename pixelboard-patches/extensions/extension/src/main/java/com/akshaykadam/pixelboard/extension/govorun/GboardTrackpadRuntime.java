@@ -589,8 +589,9 @@ public final class GboardTrackpadRuntime {
                     Drawable badge = ReikoMicBadgeFactory.createMicIcon(ctx, engine, active);
                     iv.setImageDrawable(badge);
                 }
-                updateMicPulseAnimation(iv, active);
-                ReikoAiFloatingOverlay.setMicPulseOverlayVisible(getCurrentIme(), active);
+                boolean tapPulse = ReikoVoiceRouter.isTapToggleListening();
+                updateMicPulseAnimation(iv, tapPulse);
+                ReikoAiFloatingOverlay.setMicPulseOverlayVisible(getCurrentIme(), tapPulse);
             } catch (Throwable ignored) {
             }
         }

@@ -14,7 +14,7 @@ import java.util.List;
 /**
  * Reflection wrapper around sherpa-onnx Silero VAD (com.k2fsa.sherpa.onnx.Vad).
  * Feeds audio strictly in 512-sample (32 ms at 16 kHz) windows as required by Silero VAD,
- * splits speech on natural silences >= 400 ms, and caps continuous speech at 20 s
+ * splits speech on configurable pauses, and caps continuous speech at 8 s
  * (leaving 5-10 s headroom below GigaAM-v4's ~25-30 s offline limit).
  */
 public final class ReikoSileroVad {
@@ -33,6 +33,9 @@ public final class ReikoSileroVad {
     private final float[] frameBuf = new float[WINDOW_SIZE];
     private int framePos = 0;
     private boolean released = false;
+    private boolean failed;
+
+    boolean hasFailed() { return failed; }
 
     private ReikoSileroVad(Object vadObj) throws Exception {
         this.vadObj = vadObj;
@@ -146,7 +149,7 @@ public final class ReikoSileroVad {
     private void feedFrame(float[] frame) {
         try {
             mAcceptWaveform.invoke(vadObj, (Object) frame);
-        } catch (Throwable ignored) {}
+        } catch (Throwable error) { failed = true; }
     }
 
     public boolean isSpeechDetected() {
@@ -165,7 +168,6 @@ public final class ReikoSileroVad {
         try {
             while (!Boolean.TRUE.equals(mEmpty.invoke(vadObj))) {
                 Object seg = mFront.invoke(vadObj);
-                mPop.invoke(vadObj);
                 if (seg != null) {
                     Object samplesObj = seg.getClass().getMethod("getSamples").invoke(seg);
                     if (samplesObj instanceof float[]) {
@@ -175,8 +177,9 @@ public final class ReikoSileroVad {
                         }
                     }
                 }
+                mPop.invoke(vadObj);
             }
-        } catch (Throwable ignored) {}
+        } catch (Throwable error) { failed = true; }
         return out;
     }
 
@@ -191,7 +194,7 @@ public final class ReikoSileroVad {
         }
         try {
             mFlush.invoke(vadObj);
-        } catch (Throwable ignored) {}
+        } catch (Throwable error) { failed = true; }
         return drainSegments();
     }
 

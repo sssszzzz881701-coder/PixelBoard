@@ -174,6 +174,9 @@ public final class ReikoGigaAmManager {
             if (t.isEmpty() || t.startsWith("#")) continue;
             if (t.charAt(0) == '\uFEFF') t = t.substring(1).trim();
             if (t.isEmpty()) continue;
+            int eq = t.indexOf('=');
+            if (eq > 0) t = t.substring(eq + 1).trim();
+            if (t.isEmpty()) continue;
             if (!isHotwordAlphabetValid(t, allowedChars)) continue;
             sb.append(t).append('\n');
             count++;

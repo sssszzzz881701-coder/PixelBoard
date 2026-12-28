@@ -79,12 +79,20 @@ public final class ReikoLocalLlmEngine {
     private static volatile long lastUsedUptimeMs;
     private static volatile Context lastAppCtx;
 
+    private static long resolveIdleUnloadMs() {
+        int mins = lastAppCtx != null ? GboardVoiceSelectorSettings.getModelIdleUnloadMin(lastAppCtx) : 5;
+        if (mins <= 0) return 0L;
+        return mins * 60_000L;
+    }
+
     private static final Runnable IDLE_UNLOAD_RUNNABLE = new Runnable() {
         @Override
         public void run() {
+            long limitMs = resolveIdleUnloadMs();
+            if (limitMs <= 0L) return;
             long idle = SystemClock.uptimeMillis() - lastUsedUptimeMs;
-            if (loadedNativeModel != null && idle >= IDLE_UNLOAD_MS - 1000L) {
-                unloadAsync("idle_timeout_150s");
+            if (loadedNativeModel != null && idle >= limitMs - 1000L) {
+                unloadAsync("idle_timeout_" + (limitMs / 60_000L) + "m");
             }
         }
     };
@@ -357,7 +365,10 @@ public final class ReikoLocalLlmEngine {
     private static void bumpIdleUnloadTimer() {
         lastUsedUptimeMs = SystemClock.uptimeMillis();
         MAIN.removeCallbacks(IDLE_UNLOAD_RUNNABLE);
-        MAIN.postDelayed(IDLE_UNLOAD_RUNNABLE, IDLE_UNLOAD_MS);
+        long limitMs = resolveIdleUnloadMs();
+        if (limitMs > 0L) {
+            MAIN.postDelayed(IDLE_UNLOAD_RUNNABLE, limitMs);
+        }
     }
 
     public static void rewriteAsync(
@@ -442,6 +453,8 @@ public final class ReikoLocalLlmEngine {
                 return baseGuard + " Приведи к аккуратному стилю с правильной пунктуацией.";
             case ReikoTextCorrector.MODE_LIGHT:
                 return baseGuard + " Исправь только явные оговорки, опечатки и пунктуацию.";
+            case ReikoTextCorrector.MODE_SHORTER:
+                return baseGuard + " Сократи текст, убери повторы и лишние слова, сохранив точный смысл.";
             case ReikoTextCorrector.MODE_FIX:
             default:
                 return baseGuard + " Исправь ошибки распознавания, оговорки, орфографию и пунктуацию.";

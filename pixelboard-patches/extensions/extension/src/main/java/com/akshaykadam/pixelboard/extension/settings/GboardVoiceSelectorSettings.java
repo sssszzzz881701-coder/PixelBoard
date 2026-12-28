@@ -834,7 +834,7 @@ public final class GboardVoiceSelectorSettings {
 
     public static void setVadMinSilenceSec(Context context, float sec) {
         if (context == null) return;
-        float safe = Math.max(0.35f, Math.min(1.50f, sec));
+        float safe = Math.max(0.35f, Math.min(2.00f, sec));
         SharedPreferences p = prefs(context);
         if (p != null) p.edit().putFloat(PREF_VAD_MIN_SILENCE_S, safe).commit();
     }
@@ -887,5 +887,187 @@ public final class GboardVoiceSelectorSettings {
         if (context == null) return;
         SharedPreferences p = prefs(context);
         if (p != null) p.edit().putBoolean(PREF_LLM_AUTO_SELF_CORRECT, enabled).commit();
+    }
+
+    // === 29.17: Govorun-parity & punctuation/RAM/overlay prefs ===
+    public static final String PREF_PUNCT_MODE = "reiko_punct_mode";
+    public static final String PUNCT_STANDARD = "standard";
+    public static final String PUNCT_NO_PERIODS = "no_periods";
+
+    public static final String PREF_MODEL_IDLE_UNLOAD_MIN = "reiko_model_idle_unload_min";
+    public static final String PREF_KEEP_LAST_VOICE_IN_RAM = "reiko_keep_last_voice_in_ram";
+    public static final String PREF_VOICE_TEXT_MARK_MODE = "reiko_voice_text_mark_mode";
+    public static final String VOICE_MARK_NONE = "none";
+    public static final String VOICE_MARK_SHORT = "short";
+    public static final String VOICE_MARK_DETAILED = "detailed";
+
+    public static final String PREF_KEEP_SCREEN_ON_DICTATION = "reiko_keep_screen_on_dictation";
+    public static final String PREF_DICTATION_VIBRATION = "reiko_dictation_vibration";
+    public static final String PREF_CLOUD_ACCENT_COLOR = "reiko_cloud_accent_color";
+    public static final int DEFAULT_CLOUD_ACCENT_COLOR = 0xFF9B72CB;
+
+    public static final String PREF_LLM_DEFAULT_STYLE = "reiko_llm_default_style";
+    public static final String LLM_STYLE_COHERENT = "coherent";
+    public static final String LLM_STYLE_LIGHT = "light";
+    public static final String LLM_STYLE_SHORTER = "shorter";
+
+    public static final String PREF_LLM_AUTO_IMPROVE = "reiko_llm_auto_improve";
+    public static final String PREF_LLM_HOLD_BEHAVIOR = "reiko_llm_hold_behavior";
+    public static final String HOLD_BEHAVIOR_AI = "ai_improve";
+    public static final String HOLD_BEHAVIOR_DICTATE = "dictate_only";
+
+    public static String getPunctMode(Context context) {
+        if (context == null) return PUNCT_STANDARD;
+        SharedPreferences p = prefs(context);
+        String v = p == null ? PUNCT_STANDARD : p.getString(PREF_PUNCT_MODE, PUNCT_STANDARD);
+        return PUNCT_NO_PERIODS.equals(v) ? PUNCT_NO_PERIODS : PUNCT_STANDARD;
+    }
+
+    public static void setPunctMode(Context context, String mode) {
+        if (context == null) return;
+        String safe = PUNCT_NO_PERIODS.equals(mode) ? PUNCT_NO_PERIODS : PUNCT_STANDARD;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putString(PREF_PUNCT_MODE, safe).commit();
+    }
+
+    public static boolean isNoPeriodsPunctMode(Context context) {
+        return PUNCT_NO_PERIODS.equals(getPunctMode(context));
+    }
+
+    public static int getModelIdleUnloadMin(Context context) {
+        if (context == null) return 5;
+        SharedPreferences p = prefs(context);
+        int v = p == null ? 5 : p.getInt(PREF_MODEL_IDLE_UNLOAD_MIN, 5);
+        if (v < 0) return 0;
+        if (v > 60) return 60;
+        return v;
+    }
+
+    public static void setModelIdleUnloadMin(Context context, int minutes) {
+        if (context == null) return;
+        int safe = Math.max(0, Math.min(60, minutes));
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putInt(PREF_MODEL_IDLE_UNLOAD_MIN, safe).commit();
+    }
+
+    public static String describeModelIdleUnload(int minutes) {
+        if (minutes <= 0) return "Никогда";
+        return minutes + " мин";
+    }
+
+    public static boolean isKeepLastVoiceInRam(Context context) {
+        if (context == null) return true;
+        SharedPreferences p = prefs(context);
+        return p == null || p.getBoolean(PREF_KEEP_LAST_VOICE_IN_RAM, true);
+    }
+
+    public static void setKeepLastVoiceInRam(Context context, boolean enabled) {
+        if (context == null) return;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putBoolean(PREF_KEEP_LAST_VOICE_IN_RAM, enabled).commit();
+    }
+
+    public static String getVoiceTextMarkMode(Context context) {
+        if (context == null) return VOICE_MARK_NONE;
+        SharedPreferences p = prefs(context);
+        String v = p == null ? VOICE_MARK_NONE : p.getString(PREF_VOICE_TEXT_MARK_MODE, VOICE_MARK_NONE);
+        if (VOICE_MARK_SHORT.equals(v) || VOICE_MARK_DETAILED.equals(v)) return v;
+        return VOICE_MARK_NONE;
+    }
+
+    public static void setVoiceTextMarkMode(Context context, String mode) {
+        if (context == null) return;
+        String safe = (VOICE_MARK_SHORT.equals(mode) || VOICE_MARK_DETAILED.equals(mode)) ? mode : VOICE_MARK_NONE;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putString(PREF_VOICE_TEXT_MARK_MODE, safe).commit();
+    }
+
+    public static String describeVoiceTextMarkMode(String mode) {
+        if (VOICE_MARK_SHORT.equals(mode)) return "Краткий (🎙 в начале)";
+        if (VOICE_MARK_DETAILED.equals(mode)) return "Подробный (строка в конце)";
+        return "Не помечать";
+    }
+
+    public static boolean isKeepScreenOnDictation(Context context) {
+        if (context == null) return true;
+        SharedPreferences p = prefs(context);
+        return p == null || p.getBoolean(PREF_KEEP_SCREEN_ON_DICTATION, true);
+    }
+
+    public static void setKeepScreenOnDictation(Context context, boolean enabled) {
+        if (context == null) return;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putBoolean(PREF_KEEP_SCREEN_ON_DICTATION, enabled).commit();
+    }
+
+    public static boolean isDictationVibrationEnabled(Context context) {
+        if (context == null) return true;
+        SharedPreferences p = prefs(context);
+        return p == null || p.getBoolean(PREF_DICTATION_VIBRATION, true);
+    }
+
+    public static void setDictationVibrationEnabled(Context context, boolean enabled) {
+        if (context == null) return;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putBoolean(PREF_DICTATION_VIBRATION, enabled).commit();
+    }
+
+    public static int getCloudAccentColor(Context context) {
+        if (context == null) return DEFAULT_CLOUD_ACCENT_COLOR;
+        SharedPreferences p = prefs(context);
+        return p == null ? DEFAULT_CLOUD_ACCENT_COLOR : p.getInt(PREF_CLOUD_ACCENT_COLOR, DEFAULT_CLOUD_ACCENT_COLOR);
+    }
+
+    public static void setCloudAccentColor(Context context, int argb) {
+        if (context == null) return;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putInt(PREF_CLOUD_ACCENT_COLOR, argb).commit();
+    }
+
+    public static String getLlmDefaultStyle(Context context) {
+        if (context == null) return LLM_STYLE_COHERENT;
+        SharedPreferences p = prefs(context);
+        String v = p == null ? LLM_STYLE_COHERENT : p.getString(PREF_LLM_DEFAULT_STYLE, LLM_STYLE_COHERENT);
+        if (LLM_STYLE_LIGHT.equals(v) || LLM_STYLE_SHORTER.equals(v)) return v;
+        return LLM_STYLE_COHERENT;
+    }
+
+    public static void setLlmDefaultStyle(Context context, String style) {
+        if (context == null) return;
+        String safe = (LLM_STYLE_LIGHT.equals(style) || LLM_STYLE_SHORTER.equals(style)) ? style : LLM_STYLE_COHERENT;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putString(PREF_LLM_DEFAULT_STYLE, safe).commit();
+    }
+
+    public static String describeLlmDefaultStyle(String style) {
+        if (LLM_STYLE_LIGHT.equals(style)) return "Лёгкая правка";
+        if (LLM_STYLE_SHORTER.equals(style)) return "Короче";
+        return "Связно";
+    }
+
+    public static boolean isLlmAutoImproveEnabled(Context context) {
+        if (context == null) return false;
+        SharedPreferences p = prefs(context);
+        return p != null && p.getBoolean(PREF_LLM_AUTO_IMPROVE, false);
+    }
+
+    public static void setLlmAutoImproveEnabled(Context context, boolean enabled) {
+        if (context == null) return;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putBoolean(PREF_LLM_AUTO_IMPROVE, enabled).commit();
+    }
+
+    public static String getLlmHoldBehavior(Context context) {
+        if (context == null) return HOLD_BEHAVIOR_AI;
+        SharedPreferences p = prefs(context);
+        String v = p == null ? HOLD_BEHAVIOR_AI : p.getString(PREF_LLM_HOLD_BEHAVIOR, HOLD_BEHAVIOR_AI);
+        return HOLD_BEHAVIOR_DICTATE.equals(v) ? HOLD_BEHAVIOR_DICTATE : HOLD_BEHAVIOR_AI;
+    }
+
+    public static void setLlmHoldBehavior(Context context, String behavior) {
+        if (context == null) return;
+        String safe = HOLD_BEHAVIOR_DICTATE.equals(behavior) ? HOLD_BEHAVIOR_DICTATE : HOLD_BEHAVIOR_AI;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putString(PREF_LLM_HOLD_BEHAVIOR, safe).commit();
     }
 }

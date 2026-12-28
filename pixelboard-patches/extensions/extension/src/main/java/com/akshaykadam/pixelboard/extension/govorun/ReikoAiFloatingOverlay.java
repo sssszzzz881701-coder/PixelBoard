@@ -44,7 +44,7 @@ import com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings
 public final class ReikoAiFloatingOverlay {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final String TAG_SWIPE_LEFT = "reiko_swipe_left_cancel_0925_24";
-    private static final long UNDO_TTL_MS = 12000L;
+    private static final long UNDO_TTL_MS = 7000L;
 
     private static ViewGroup currentHost;
 
@@ -200,17 +200,21 @@ public final class ReikoAiFloatingOverlay {
                 stopAiProcessingPulse();
                 undoOriginalText = rawText;
                 undoReplacedText = improvedText;
-                // Keep last dictated phrase selectable so tapping И✦ right after swipe-up can re-style it!
-                currentSelectedText = improvedText;
-                undoAvailable = true;
-                MAIN.removeCallbacks(HIDE_UNDO_RUNNABLE);
-                MAIN.postDelayed(HIDE_UNDO_RUNNABLE, UNDO_TTL_MS);
-                ensureClusterAttached(ime, true, true);
+                // 29.17: Never stick floating И✦ after dictation; only show compact ↺ undo pill briefly
+                currentSelectedText = null;
                 boolean changed = !improvedText.equals(rawText);
+                undoAvailable = changed;
+                MAIN.removeCallbacks(HIDE_UNDO_RUNNABLE);
+                if (changed) {
+                    MAIN.postDelayed(HIDE_UNDO_RUNNABLE, UNDO_TTL_MS);
+                    ensureClusterAttached(ime, false, true);
+                } else {
+                    removeClusterAndMenu();
+                }
                 String msg = changed
-                        ? ("✓ " + ReikoTextCorrector.getShortModeLabel(mode) + " · можно откатить ↺")
-                        : "✓ Готово (без правок) · И✦ активна";
-                showStatusPill(ime, msg, true, 2400L);
+                        ? ("✓ " + ReikoTextCorrector.getShortModeLabel(mode) + " · откат ↺")
+                        : "✓ Готово (без правок)";
+                showStatusPill(ime, msg, true, 2000L);
             }
         });
     }
@@ -240,6 +244,26 @@ public final class ReikoAiFloatingOverlay {
                 removeClusterAndMenu();
                 removeGestureOverlaysInternal();
                 removeMicPulseOnly();
+                removeStatusPillOnly();
+            }
+        });
+    }
+
+    /**
+     * 29.17: Hides floating И✦/undo/gestures when dictation cloud opens,
+     * intentionally preserving the purple mic pulse overlay for tap-to-toggle mode.
+     */
+    public static void hideClusterAndGestures() {
+        MAIN.post(new Runnable() {
+            @Override
+            public void run() {
+                MAIN.removeCallbacks(HIDE_UNDO_RUNNABLE);
+                currentSelectedText = null;
+                undoAvailable = false;
+                undoOriginalText = null;
+                undoReplacedText = null;
+                removeClusterAndMenu();
+                removeGestureOverlaysInternal();
                 removeStatusPillOnly();
             }
         });
@@ -568,9 +592,10 @@ public final class ReikoAiFloatingOverlay {
         int aiLeft = micScreen[0] - aiSz / 2;
         int clusterLeft = aiLeft - undoExtra;
         clusterLeft = Math.max(Math.round(8f * d), Math.min(clusterLeft, screenW - clusterW - Math.round(8f * d)));
-        // 0925-27: Compact И✦ positioned directly above the mic button (~28dp above mic top)
-        int topPx = Math.max(Math.round(24f * d), micScreen[2] - aiSz - Math.round(28f * d));
-        return new int[] { clusterLeft, topPx };
+        // 29.17: Keep compact ↺/И✦ tightly docked near toolbar (~10dp above mic top) so it never covers app Send buttons
+        int shiftedLeft = hasUndo ? Math.max(Math.round(8f * d), clusterLeft - Math.round(22f * d)) : clusterLeft;
+        int topPx = Math.max(Math.round(16f * d), micScreen[2] - aiSz - Math.round(10f * d));
+        return new int[] { shiftedLeft, topPx };
     }
 
     private static void toggleAiMenu(final InputMethodService ime) {
@@ -597,44 +622,56 @@ public final class ReikoAiFloatingOverlay {
         }
 
         final float d = ime.getResources().getDisplayMetrics().density;
-        FrameLayout menuHost = new FrameLayout(ime);
-        menuHost.setClipChildren(false);
-        menuHost.setClipToPadding(false);
-
-        GlassCloudMenuBgView cloudBg = new GlassCloudMenuBgView(ime);
-        menuHost.addView(cloudBg, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
         LinearLayout menu = new LinearLayout(ime);
         menu.setOrientation(LinearLayout.VERTICAL);
         int padH = Math.round(10f * d);
         int padV = Math.round(10f * d);
         menu.setPadding(padH, padV, padH, padV);
 
+        // 29.17: Apply compact rounded glass background directly on LinearLayout (never stretches over keyboard)
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setCornerRadius(16f * d);
+        cardBg.setColor(Color.argb(242, 22, 18, 34));
+        cardBg.setStroke(Math.max(1, Math.round(1f * d)), Color.argb(95, 168, 85, 247));
+        menu.setBackground(cardBg);
+
         final int[] modes = new int[] {
                 ReikoTextCorrector.MODE_FIX,
-                ReikoTextCorrector.MODE_STYLE,
                 ReikoTextCorrector.MODE_SMOOTH,
-                ReikoTextCorrector.MODE_LIGHT
+                ReikoTextCorrector.MODE_LIGHT,
+                ReikoTextCorrector.MODE_SHORTER,
+                ReikoTextCorrector.MODE_STYLE
         };
         int activeDefault = getSwipeUpDefaultMode(ime);
         for (int i = 0; i < modes.length; i++) {
             final int mode = modes[i];
-            TextView item = new TextView(ime);
-            item.setText(ReikoTextCorrector.getModeLabel(mode));
-            item.setTextColor(Color.parseColor("#FAF5FF"));
-            item.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-            item.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-            item.setPadding(Math.round(13f * d), Math.round(10f * d), Math.round(13f * d), Math.round(10f * d));
+            LinearLayout row = new LinearLayout(ime);
+            row.setOrientation(LinearLayout.VERTICAL);
+            row.setPadding(Math.round(12f * d), Math.round(8f * d), Math.round(12f * d), Math.round(8f * d));
 
             GradientDrawable rowBg = new GradientDrawable();
-            rowBg.setCornerRadius(12f * d);
+            rowBg.setCornerRadius(11f * d);
             rowBg.setColor(mode == activeDefault
-                    ? Color.parseColor("#40A855F7")
-                    : Color.parseColor("#1DFFFFFF"));
-            item.setBackground(rowBg);
+                    ? Color.parseColor("#44A855F7")
+                    : Color.parseColor("#18FFFFFF"));
+            row.setBackground(rowBg);
 
-            item.setOnClickListener(new View.OnClickListener() {
+            TextView title = new TextView(ime);
+            title.setText(ReikoTextCorrector.getModeLabel(mode));
+            title.setTextColor(Color.parseColor("#FAF5FF"));
+            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+            title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+            row.addView(title);
+
+            TextView desc = new TextView(ime);
+            desc.setText(ReikoTextCorrector.getModeDescription(mode));
+            desc.setTextColor(Color.argb(185, 226, 232, 240));
+            desc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+            desc.setSingleLine(true);
+            desc.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            row.addView(desc);
+
+            row.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
                     setSwipeUpDefaultMode(ime, mode);
@@ -644,23 +681,24 @@ public final class ReikoAiFloatingOverlay {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             if (i < modes.length - 1) {
-                lp.bottomMargin = Math.round(6f * d);
+                lp.bottomMargin = Math.round(5f * d);
             }
-            menu.addView(item, lp);
+            menu.addView(row, lp);
         }
 
-        menuHost.addView(menu, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        int menuW = Math.round(238f * d);
-        int menuEstH = Math.round(202f * d);
+        int menuW = Math.round(258f * d);
+        menu.measure(
+                View.MeasureSpec.makeMeasureSpec(menuW, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        int measuredH = menu.getMeasuredHeight();
         int[] micScreen = resolveMicAnchorOnScreen(ime, decor, -1f, -1f);
         int screenW = ime.getResources().getDisplayMetrics().widthPixels;
         int leftPx = Math.max(Math.round(8f * d),
                 Math.min(micScreen[0] - menuW + Math.round(26f * d), screenW - menuW - Math.round(8f * d)));
-        int topPx = Math.max(Math.round(24f * d), micScreen[2] - Math.round(82f * d) - menuEstH);
+        // Strictly anchor ABOVE keyboard toolbar (never overlaps keys below)
+        int topPx = Math.max(Math.round(20f * d), micScreen[2] - measuredH - Math.round(12f * d));
 
-        PopupWindow popup = new PopupWindow(menuHost, menuW, ViewGroup.LayoutParams.WRAP_CONTENT, true);
+        PopupWindow popup = new PopupWindow(menu, menuW, measuredH, true);
         configureMenuPopup(popup, d);
         popup.setOnDismissListener(new PopupWindow.OnDismissListener() {
             @Override
@@ -670,9 +708,9 @@ public final class ReikoAiFloatingOverlay {
         });
         try {
             popup.showAtLocation(decor, Gravity.TOP | Gravity.START, leftPx, topPx);
-            menuHost.setAlpha(0f);
-            menuHost.setTranslationY(8f * d);
-            menuHost.animate().alpha(1f).translationY(0f).setDuration(140L).start();
+            menu.setAlpha(0f);
+            menu.setTranslationY(8f * d);
+            menu.animate().alpha(1f).translationY(0f).setDuration(140L).start();
             aiMenuPopup = popup;
         } catch (Throwable ignored) {}
     }

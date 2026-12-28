@@ -28,6 +28,53 @@ public final class ReikoGigaAmEngine {
     private static final java.util.concurrent.locks.ReentrantLock DECODE_LOCK =
             new java.util.concurrent.locks.ReentrantLock(true);
 
+    private static final android.os.Handler IDLE_MAIN = new android.os.Handler(android.os.Looper.getMainLooper());
+    private static volatile long lastDecodeUptimeMs = 0L;
+    private static volatile Context lastEngineAppCtx = null;
+    private static final Runnable GIGAAM_IDLE_UNLOAD = new Runnable() {
+        @Override
+        public void run() {
+            final Context ctx = lastEngineAppCtx;
+            final int mins = ctx != null ? GboardVoiceSelectorSettings.getModelIdleUnloadMin(ctx) : 5;
+            if (mins <= 0) return;
+            long limitMs = mins * 60_000L;
+            if (android.os.SystemClock.uptimeMillis() - lastDecodeUptimeMs < limitMs - 1000L) return;
+            Thread t = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    if (!DECODE_LOCK.tryLock()) return;
+                    try {
+                        if (cachedRecognizer != null) {
+                            Object old = cachedRecognizer;
+                            cachedRecognizer = null;
+                            cachedConfigKey = null;
+                            releaseQuietly(old);
+                            try {
+                                if (ctx != null) {
+                                    ReikoVoiceLogger.log(ctx, "GIGAAM", "unloaded_ram idle_min=" + mins);
+                                }
+                            } catch (Throwable ignored) {}
+                        }
+                    } finally {
+                        DECODE_LOCK.unlock();
+                    }
+                }
+            }, "ReikoGigaAmUnload");
+            t.setDaemon(true);
+            t.start();
+        }
+    };
+
+    public static void scheduleIdleUnload(Context ctx) {
+        if (ctx != null) lastEngineAppCtx = ctx.getApplicationContext();
+        lastDecodeUptimeMs = android.os.SystemClock.uptimeMillis();
+        IDLE_MAIN.removeCallbacks(GIGAAM_IDLE_UNLOAD);
+        int mins = lastEngineAppCtx != null ? GboardVoiceSelectorSettings.getModelIdleUnloadMin(lastEngineAppCtx) : 5;
+        if (mins > 0) {
+            IDLE_MAIN.postDelayed(GIGAAM_IDLE_UNLOAD, mins * 60_000L);
+        }
+    }
+
     public static boolean isDecodeBusy() {
         return DECODE_LOCK.isLocked();
     }
@@ -440,6 +487,7 @@ public final class ReikoGigaAmEngine {
             }
         } finally {
             DECODE_LOCK.unlock();
+            scheduleIdleUnload(ctx);
         }
     }
 
