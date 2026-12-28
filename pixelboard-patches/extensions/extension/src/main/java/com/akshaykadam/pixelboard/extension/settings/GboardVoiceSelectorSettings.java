@@ -850,9 +850,9 @@ public final class GboardVoiceSelectorSettings {
     }
 
     public static boolean isLocalLlmEnabled(Context context) {
-        if (context == null) return false;
+        if (context == null) return true;
         SharedPreferences p = prefs(context);
-        return p != null && p.getBoolean(PREF_LOCAL_LLM_ENABLED, false);
+        return p == null || p.getBoolean(PREF_LOCAL_LLM_ENABLED, true);
     }
 
     public static void setLocalLlmEnabled(Context context, boolean enabled) {
@@ -1042,11 +1042,11 @@ public final class GboardVoiceSelectorSettings {
     }
 
     public static String getLlmDefaultStyle(Context context) {
-        if (context == null) return LLM_STYLE_COHERENT;
+        if (context == null) return LLM_STYLE_LIGHT;
         SharedPreferences p = prefs(context);
-        String v = p == null ? LLM_STYLE_COHERENT : p.getString(PREF_LLM_DEFAULT_STYLE, LLM_STYLE_COHERENT);
-        if (LLM_STYLE_LIGHT.equals(v) || LLM_STYLE_SHORTER.equals(v)) return v;
-        return LLM_STYLE_COHERENT;
+        String v = p == null ? LLM_STYLE_LIGHT : p.getString(PREF_LLM_DEFAULT_STYLE, LLM_STYLE_LIGHT);
+        if (LLM_STYLE_COHERENT.equals(v) || LLM_STYLE_SHORTER.equals(v)) return v;
+        return LLM_STYLE_LIGHT;
     }
 
     public static void setLlmDefaultStyle(Context context, String style) {
@@ -1063,9 +1063,9 @@ public final class GboardVoiceSelectorSettings {
     }
 
     public static boolean isLlmAutoImproveEnabled(Context context) {
-        if (context == null) return false;
+        if (context == null) return true;
         SharedPreferences p = prefs(context);
-        return p != null && p.getBoolean(PREF_LLM_AUTO_IMPROVE, false);
+        return p == null || p.getBoolean(PREF_LLM_AUTO_IMPROVE, true);
     }
 
     public static void setLlmAutoImproveEnabled(Context context, boolean enabled) {

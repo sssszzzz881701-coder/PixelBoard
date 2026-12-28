@@ -51,7 +51,7 @@ private fun applyManifestPackageOverride() = with(context) {
                 )
                 applyGboardApplicationDisplayName(
                     manifestDocument = manifestDocument,
-                    displayName = "Рэйко 29.22 Чистая",
+                    displayName = "Рэйко 29.22 LLM",
                 )
             }
         }
@@ -660,6 +660,6 @@ private data class SettingsIdentity(
 )
 
 private const val DOUBLE_PREFIX =
-    "com.rpixlboard.com.rpixlboard.keyboard"
+    "com.rpixlboard.com.rpixlboard.keyboard.llm"
 
 private const val REQUIRED_SPLITS_METADATA = "com.android.vending.splits.required"
