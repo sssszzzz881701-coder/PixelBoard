@@ -2897,10 +2897,10 @@ public final class GboardPatchesSettingsActivity extends Activity
 
         final String curTab = GboardVoiceSelectorSettings.getSettingsTab(this);
         final String[][] tabs = new String[][] {
+                { "general", "⚙️ Общие" },
                 { "voice", "🎤 Голос и ИИ" },
-                { "appearance", "☁️ Вид и облачко" },
-                { "general", "⌨️ Клавиатура" },
-                { "logs", "🛠 Система" }
+                { "appearance", "🎨 Внешний вид" },
+                { "logs", "📊 Логи" }
         };
         for (int i = 0; i < tabs.length; i++) {
             final String key = tabs[i][0];
@@ -3342,7 +3342,7 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> ramblerRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
 
-        // 29.19_fortest: Removed legacy Pixel Rambler advanced voice toggle (GigaAM-v4 is sole engine).
+        // 29.19: Removed legacy Pixel Rambler advanced voice toggle (GigaAM-v4 is sole engine).
 
         GboardVoiceSelectorSettings.ensureSyncedToDeviceStorage(context);
         boolean gigaReadyMain = ReikoGigaAmManager.isModelReady(context);
@@ -4611,10 +4611,10 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> aboutRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Версия сборки: (261228-0925-29.19_fortest) Рэйко",
+                "Версия сборки: (261228-0925-29.20) Рэйко",
                 "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
                 true,
-                () -> Toast.makeText(context, "Рэйко 261228-0925-29.19_fortest • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+                () -> Toast.makeText(context, "Рэйко 261228-0925-29.20 • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
 
         // 0925-20: Clean thematic grouping + live 3-variant menu switcher (Табы / Хаб 2×2 / Аккордеон)
         String curLayout = GboardVoiceSelectorSettings.getSettingsLayout(context);
@@ -5087,7 +5087,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                 }
             }
             tabVoiceCore.addAll(engineVoiceRows);
-            // 29.19_fortest: ramblerRows: [0]=duplicate GigaAM label (skip); [1..2]=live text & indicator mode -> Appearance
+            // 29.19: ramblerRows: [0]=duplicate GigaAM label (skip); [1..2]=live text & indicator mode -> Appearance
             for (int ri = 0; ri < ramblerRows.size(); ri++) {
                 GboardPatchesSettingsContract.Row r = ramblerRows.get(ri);
                 if (ri >= 1) {
@@ -5116,7 +5116,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                 sections.add(new GboardPatchesSettingsContract.Section("Облачко и индикация", tabAppearanceCloud));
                 sections.add(new GboardPatchesSettingsContract.Section("Оформление клавиатуры", tabAppearanceLook));
             } else if ("logs".equals(curTab)) {
-                sections.add(new GboardPatchesSettingsContract.Section("Система и диагностика", tabLogsExport));
+                sections.add(new GboardPatchesSettingsContract.Section("Диагностика и экспорт", tabLogsExport));
                 sections.add(new GboardPatchesSettingsContract.Section("Черновики и тесты", tabLogsTools));
             } else {
                 sections.add(new GboardPatchesSettingsContract.Section(
@@ -7095,22 +7095,22 @@ public final class GboardPatchesSettingsActivity extends Activity
             // Рэйко v1.5: фиксированная тёмная пыльно-розовая палитра только для меню настроек.
             // Сама клавиатура остаётся в чистом стиле Google Pixel Material You.
             return new Palette(
-                    Color.parseColor("#141013"), // windowBackground (deep OLED plum-charcoal)
-                    Color.parseColor("#141013"), // surface
-                    Color.parseColor("#201A1E"), // surfaceAlt (elevated card)
-                    Color.parseColor("#33292E"), // surfaceStroke (subtle 1dp outline)
-                    Color.parseColor("#2B2026"), // infoContainer
-                    Color.parseColor("#3B2822"), // warningContainer
-                    Color.parseColor("#201A1E"), // advancedContainer
-                    Color.parseColor("#F5EDF0"), // textPrimary
-                    Color.parseColor("#B8A3AA"), // textSecondary
-                    Color.parseColor("#7D6B71"), // textDisabled
-                    Color.parseColor("#D89AA8"), // accent (dusty rose Expressive)
-                    Color.parseColor("#33D89AA8"), // pressedOverlay
-                    Color.parseColor("#141013"), // onPrimary
-                    Color.parseColor("#362C31"), // switchTrackUnchecked
-                    Color.parseColor("#B8A3AA"), // switchThumbUnchecked
-                    Color.parseColor("#2C2227")); // backButtonBackground
+                    Color.parseColor("#1A1618"), // windowBackground
+                    Color.parseColor("#1A1618"), // surface
+                    Color.parseColor("#251F22"), // surfaceAlt (карточки)
+                    0,                           // surfaceStroke
+                    Color.parseColor("#2F2429"), // infoContainer
+                    Color.parseColor("#3A2A24"), // warningContainer
+                    Color.parseColor("#251F22"), // advancedContainer
+                    Color.parseColor("#F2E9EC"), // textPrimary
+                    Color.parseColor("#B09DA3"), // textSecondary
+                    Color.parseColor("#7A6A70"), // textDisabled
+                    Color.parseColor("#C98E9B"), // accent (пыльная роза)
+                    Color.parseColor("#2ED4A0AB"), // pressedOverlay
+                    Color.parseColor("#1A1618"), // onPrimary
+                    Color.parseColor("#352C30"), // switchTrackUnchecked
+                    Color.parseColor("#B09DA3"), // switchThumbUnchecked
+                    Color.parseColor("#2F2429")); // backButtonBackground
         }
 
         private static int resolveSystemColor(Context context, String name, int fallback) {

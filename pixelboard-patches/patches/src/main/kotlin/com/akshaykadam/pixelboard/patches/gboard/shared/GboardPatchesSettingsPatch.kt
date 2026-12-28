@@ -156,50 +156,6 @@ private fun applyPatchesSettingsPatch(includeUpdater: Boolean) = with(context) {
     } catch (_: Throwable) {
     }
 
-    // 29.19_fortest: Recolor native Gboard settings to match Reiko dusty-rose OLED palette
-    val reikoNightColorsPath = "res/values-night/colors.xml"
-    val reikoNightColorsFile = get(reikoNightColorsPath, false)
-    reikoNightColorsFile.parentFile?.mkdirs()
-    val reikoColorOverrides = mapOf(
-        "material_dynamic_neutral10" to "#141013",
-        "material_dynamic_neutral12" to "#201A1E",
-        "material_dynamic_neutral17" to "#261F23",
-        "material_dynamic_neutral20" to "#2C2227",
-        "material_dynamic_neutral22" to "#33292E",
-        "material_dynamic_neutral_variant20" to "#261F23",
-        "material_dynamic_neutral_variant30" to "#362C31",
-        "material_dynamic_neutral_variant80" to "#B8A3AA",
-        "material_dynamic_neutral90" to "#F5EDF0",
-        "material_dynamic_primary80" to "#D89AA8",
-        "material_dynamic_primary90" to "#F3D3DB",
-        "material_dynamic_primary30" to "#5E3843",
-    )
-    if (!reikoNightColorsFile.exists()) {
-        val xml = buildString {
-            append("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<resources>\n")
-            for ((k, v) in reikoColorOverrides) {
-                append("    <color name=\"$k\">$v</color>\n")
-            }
-            append("</resources>\n")
-        }
-        reikoNightColorsFile.writeText(xml)
-    } else {
-        document(reikoNightColorsPath).use { cDoc ->
-            val root = cDoc.documentElement
-            for ((k, v) in reikoColorOverrides) {
-                val existing = root.childElements("color").firstOrNull { it.getAttribute("name") == k }
-                if (existing != null) {
-                    existing.textContent = v
-                } else {
-                    val el = cDoc.createElement("color")
-                    el.setAttribute("name", k)
-                    el.textContent = v
-                    root.appendChild(el)
-                }
-            }
-        }
-    }
-
     val settingsStringValues = document("res/values/strings.xml").use { stringsDocument ->
         enableSimplifiedExpressionKeyboard(stringsDocument)
         readGboardSettingsStringValues(stringsDocument)
@@ -341,7 +297,18 @@ internal fun applyGboardPatchesSettings(
         // Resolve the preference keys because resource IDs move between Gboard versions.
         candidateEntries.forEach { entry ->
             val key = resolveGboardSettingsKey(entry.androidAttribute("key"), stringValues)
-            if (entry.tagName == RATE_US_PREFERENCE_TAG || key in HIDDEN_SETTINGS_KEYS) {
+            val keyLower = key?.lowercase().orEmpty()
+            val fragmentLower = entry.androidAttribute("fragment")?.lowercase().orEmpty()
+            val rawTitle = entry.androidAttribute("title").orEmpty()
+            val resolvedTitle = resolveGboardSettingsKey(rawTitle, stringValues)?.lowercase().orEmpty()
+            val isVoiceTypingEntry =
+                keyLower.contains("voice_typing") ||
+                    keyLower.contains("voice_input") ||
+                    keyLower.contains("dictation") ||
+                    fragmentLower.contains("voice") ||
+                    resolvedTitle.contains("voice typing") ||
+                    resolvedTitle.contains("голосовой ввод")
+            if (entry.tagName == RATE_US_PREFERENCE_TAG || key in HIDDEN_SETTINGS_KEYS || isVoiceTypingEntry) {
                 entry.parentNode?.removeChild(entry)
             }
         }
@@ -771,7 +738,7 @@ internal fun Element.setAndroidAttribute(localName: String, value: String) {
     }
 }
 
-internal const val PIXELBOARD_SETTINGS_TITLE = "Настройки (261228-0925-29.19_fortest) Рэйко"
+internal const val PIXELBOARD_SETTINGS_TITLE = "Настройки (261228-0925-29.20) Рэйко"
 internal const val PIXELBOARD_SPELL_CHECKER_LABEL = "Проверка орфографии Рэйко"
 internal const val PIXELBOARD_SPELL_CHECKER_SETTINGS_LABEL = "Настройки проверки орфографии Рэйко"
 internal const val GBOARD_SETTINGS_ACTIVITY_CLASS =

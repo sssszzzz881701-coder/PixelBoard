@@ -1444,9 +1444,15 @@ public final class ReikoVoiceRouter {
                                 tailSegs.clear();
                                 pendingFinalDecodes.incrementAndGet();
                                 decodeQueue.offer(new AudioSegment(null, tailRaw, false, "vad_flush_recovery"));
-                            }
-                            for (float[] segSamples : tailSegs) {
-                                pendingFinalDecodes.incrementAndGet(); decodeQueue.offer(new AudioSegment(segSamples, null, false, "silero_flush"));
+                            } else if (!tailSegs.isEmpty()) {
+                                for (float[] segSamples : tailSegs) {
+                                    pendingFinalDecodes.incrementAndGet();
+                                    decodeQueue.offer(new AudioSegment(segSamples, null, false, "silero_flush"));
+                                }
+                            } else if (tailRaw.length >= 6400) {
+                                // 29.20: Rescue trailing PCM (>=0.2s) when Silero VAD flush drops the final words on stop.
+                                pendingFinalDecodes.incrementAndGet();
+                                decodeQueue.offer(new AudioSegment(null, tailRaw, false, "vad_tail_rescue"));
                             }
                         } else if (tailRaw.length >= 3200) {
                             pendingFinalDecodes.incrementAndGet(); decodeQueue.offer(new AudioSegment(null, tailRaw, false, "rms_tail"));
