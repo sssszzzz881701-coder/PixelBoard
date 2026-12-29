@@ -446,6 +446,7 @@ public final class ReikoVoiceRouter {
     private static final AtomicBoolean IMPROVE_NEXT_COMMIT = new AtomicBoolean(false);
     private static final AtomicBoolean STOP_REQUESTED = new AtomicBoolean(false);
     private static final AtomicBoolean HOLD_SMART_MODE = new AtomicBoolean(false);
+    private static final AtomicBoolean SUPPRESS_NEXT_START_CUE = new AtomicBoolean(false);
     private static volatile long vibMuteUntilUptimeMs = 0L;
     private static final AtomicBoolean DOWNLOADING_MODEL = new AtomicBoolean(false);
     private static volatile long lastPermRequestUptimeMs = 0L;
@@ -660,6 +661,7 @@ public final class ReikoVoiceRouter {
     }
 
     private static void playCueBeep(Context ctx, boolean isStart) {
+        if (isStart && SUPPRESS_NEXT_START_CUE.getAndSet(false)) return;
         if (ctx == null || !GboardVoiceSelectorSettings.isBeepEnabled(ctx)) return;
         try {
             AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
@@ -2396,6 +2398,7 @@ public final class ReikoVoiceRouter {
                             HOLD_SMART_MODE.set(false);
                             ReikoVoicePillOverlay.hide();
                         }
+                        SUPPRESS_NEXT_START_CUE.set(true);
                         MAIN.post(() -> startInAppGigaAmDictation(context, isHoldSmart));
                         return;
                     }

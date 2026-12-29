@@ -148,14 +148,34 @@ public final class ReikoLocalLlmEngine {
         return f.exists() && f.length() > 100L * 1024L * 1024L;
     }
 
+    private static volatile String lastLlamaInitError = "";
+
+    public static String getLastLlamaInitError() {
+        return lastLlamaInitError == null ? "" : lastLlamaInitError;
+    }
+
+    public static boolean isDownloading() {
+        return DOWNLOADING.get();
+    }
+
     private static String resolveLlamaPackage() {
         String[] pkgs = new String[] { "net.ladenthin.llama", "de.kherud.llama" };
+        StringBuilder errs = new StringBuilder();
+        ClassLoader cl = ReikoLocalLlmEngine.class.getClassLoader();
         for (String pkg : pkgs) {
             try {
-                Class.forName(pkg + ".LlamaModel");
+                Class.forName(pkg + ".LlamaModel", false, cl);
+                lastLlamaInitError = "";
                 return pkg;
-            } catch (Throwable ignored) {}
+            } catch (Throwable t) {
+                if (errs.length() > 0) errs.append("; ");
+                errs.append(pkg).append(": ").append(t.getClass().getSimpleName());
+                if (t.getMessage() != null && !t.getMessage().isEmpty()) {
+                    errs.append("(").append(t.getMessage()).append(")");
+                }
+            }
         }
+        lastLlamaInitError = errs.toString();
         return null;
     }
 

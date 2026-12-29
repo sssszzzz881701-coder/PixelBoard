@@ -19,7 +19,7 @@ import java.util.zip.GZIPInputStream;
 public final class ReikoTinyAsrManager {
     public static final String MODEL_DIR_NAME = "models/tinyasr";
     public static final String ASR_FILENAME = "en-ru-uk.tzf";
-    public static final String VAD_FILENAME = "silero_vad.onnx";
+    public static final String VAD_FILENAME = "silero_vad_v5.onnx";
 
     public static final String ASR_URL =
             "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/en-ru-uk.tzf.gz";
@@ -27,7 +27,7 @@ public final class ReikoTinyAsrManager {
             "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/silero_vad.onnx.gz";
 
     private static final long MIN_ASR_BYTES = 20L * 1024L * 1024L;
-    private static final long MIN_VAD_BYTES = 200L * 1024L;
+    private static final long MIN_VAD_BYTES = 1000L * 1024L;
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final AtomicBoolean DOWNLOADING = new AtomicBoolean(false);
@@ -52,15 +52,8 @@ public final class ReikoTinyAsrManager {
     }
 
     public static File getVadFile(Context ctx) {
-        File ownVad = new File(getModelDir(ctx), VAD_FILENAME);
-        if (ownVad.exists() && ownVad.length() >= MIN_VAD_BYTES) {
-            return ownVad;
-        }
-        File sharedVad = ReikoGigaAmManager.getVadFile(ctx);
-        if (sharedVad != null && sharedVad.exists() && sharedVad.length() >= MIN_VAD_BYTES) {
-            return sharedVad;
-        }
-        return ownVad;
+        // 29.26: TinyASR strictly requires Silero VAD v5/v6 (~2.2 MB), never GigaAM's v4 (~629 KB).
+        return new File(getModelDir(ctx), VAD_FILENAME);
     }
 
     public static boolean isModelReady(Context ctx) {
@@ -157,7 +150,7 @@ public final class ReikoTinyAsrManager {
             conn.setInstanceFollowRedirects(true);
             conn.setConnectTimeout(20000);
             conn.setReadTimeout(45000);
-            conn.setRequestProperty("User-Agent", "ReiPixelBoard/29.25");
+            conn.setRequestProperty("User-Agent", "ReiPixelBoard/29.26");
             int code = conn.getResponseCode();
             if (code >= 300 && code < 400) {
                 String loc = conn.getHeaderField("Location");
