@@ -1670,7 +1670,7 @@ public final class ReikoVoiceRouter {
                 && (wantImprove || ReikoLocalLlmEngine.hasSelfCorrectionTrigger(origTrimmed));
         if (autoSelfCorrect) {
             final int llmMode = wantImprove ? defaultStyleMode : ReikoTextCorrector.MODE_FIX;
-            ReikoAiFloatingOverlay.showProcessingStatus(appCtx, "✨ Обрабатываю текст…");
+            ReikoAiFloatingOverlay.showProcessingStatus(GboardTrackpadRuntime.getCurrentIme(), llmMode);
             ReikoLocalLlmEngine.rewriteAsync(appCtx, origTrimmed, llmMode, new ReikoLocalLlmEngine.RewriteCallback() {
                 @Override
                 public void onResult(String rewritten, boolean usedLlm, long elapsedMs) {
@@ -2140,7 +2140,7 @@ public final class ReikoVoiceRouter {
         }
         if (ctx != null && statusMsg != null) {
             ReikoVoiceLogger.log(ctx, "STOP",
-                    "wasListening=" + wasListening + " cancel=" + immediateCancel + " oneshot=" + activeOneShotMode + " engine=" + GboardVoiceSelectorSettings.getActiveEngine(appCtx) + " gigaam=" + (activeInAppGigaAm && GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(GboardVoiceSelectorSettings.getActiveEngine(appCtx))) + " msg=" + statusMsg);
+                    "wasListening=" + wasListening + " cancel=" + immediateCancel + " oneshot=" + activeOneShotMode + " engine=" + GboardVoiceSelectorSettings.getActiveEngine(ctx) + " gigaam=" + (activeInAppGigaAm && GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(GboardVoiceSelectorSettings.getActiveEngine(ctx))) + " msg=" + statusMsg);
         }
         if (immediateCancel || !activeInAppGigaAm) {
             ReikoVoicePillOverlay.hide();
