@@ -424,11 +424,8 @@ public final class GboardTrackpadRuntime {
         }
 
         private boolean shouldInterceptGovorunMic(Context ctx) {
-            if (ReikoVoiceRouter.isGovorunListening()) return true;
-            String engine = GboardVoiceSelectorSettings.getActiveEngine(ctx);
-            return GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(engine)
-                    || GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(engine)
-                    || GboardVoiceSelectorSettings.ENGINE_TINYASR.equals(engine);
+            // 29.35: Hard-block Google Voice Input pass-through — always route mic touches to ReiPixelBoard.
+            return true;
         }
 
         private View findToolbarMicView(View root, View inputArea, int[] decorLoc, int areaTop, int areaHeight) {

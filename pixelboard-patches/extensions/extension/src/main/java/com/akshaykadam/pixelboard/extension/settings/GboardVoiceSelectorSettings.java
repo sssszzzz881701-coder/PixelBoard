@@ -949,7 +949,10 @@ public final class GboardVoiceSelectorSettings {
     public static void setLocalLlmEnabled(Context context, boolean enabled) {
         if (context == null) return;
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putBoolean(PREF_LOCAL_LLM_ENABLED, enabled).commit();
+        if (p != null) p.edit()
+                .putBoolean(PREF_LOCAL_LLM_ENABLED, enabled)
+                .putBoolean("pref_llm_auto_disabled_2934", true)
+                .commit();
     }
 
     public static String getLocalLlmModel(Context context) {

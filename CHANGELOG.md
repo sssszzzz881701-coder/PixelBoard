@@ -1,4 +1,4 @@
-## 1.4.2-voice-step4-eva14-1935-29.34 (2026-12-29)
+## 1.4.2-voice-step4-eva14-1945-29.35 (2026-12-29)
 - **P0 (Фильтр длины LLM для всех стилей):** порог `minRatio = 0.65` расширен на `MODE_SMOOTH` («Связно») и `MODE_STYLE` (помимо `MODE_FIX` и `MODE_LIGHT`), чтобы модель не выбрасывала целые предложения; `0.22` оставлено только для `MODE_SHORTER` («Короче»).
 - **P0 (Защита от `<think>` и повторов Qwen3):** добавлена блокировка незакрытых тегов `<think>` в `stripFormattingTags()` и `isSafeLlmRewrite()`, а `repeatPenalty` в in-process `llama.cpp` включён на `1.15f` (вместо `1.0f`).
 - **P0 (Чистый сброс очереди LLM при закрытии/откате):** `ReikoAiFloatingOverlay.hideAll()` и `performUndo()` теперь сбрасывают `llmRequestInFlight`, инкрементируют `llmRequestSeq`, снимают watchdog `RESET_LLM_IN_FLIGHT` и гасят пульсацию.

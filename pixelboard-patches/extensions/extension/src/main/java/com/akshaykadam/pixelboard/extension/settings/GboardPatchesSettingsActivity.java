@@ -3353,14 +3353,19 @@ public final class GboardPatchesSettingsActivity extends Activity
                                 "Удалить файлы TinyASR",
                                 "Освободит ~33 МБ на диске. При удалении активным станет GigaAM-v4.",
                                 true,
-                                () -> {
-                                    com.akshaykadam.pixelboard.extension.govorun.ReikoTinyAsrManager.deleteModel(ctx);
-                                    if (GboardVoiceSelectorSettings.ENGINE_TINYASR.equals(GboardVoiceSelectorSettings.getActiveEngine(ctx))) {
-                                        GboardVoiceSelectorSettings.setActiveEngine(ctx, GboardVoiceSelectorSettings.ENGINE_GIGAAM);
-                                    }
-                                    Toast.makeText(ctx, "Файлы TinyASR удалены", Toast.LENGTH_SHORT).show();
-                                    renderCurrentScreenSafely();
-                                }));
+                                () -> new AlertDialog.Builder(ctx)
+                                        .setTitle("Удалить файлы TinyASR?")
+                                        .setMessage("Освободит ~33 МБ. Активным движком станет GigaAM-v4.")
+                                        .setPositiveButton("Удалить", (d, w) -> {
+                                            com.akshaykadam.pixelboard.extension.govorun.ReikoTinyAsrManager.deleteModel(ctx);
+                                            if (GboardVoiceSelectorSettings.ENGINE_TINYASR.equals(GboardVoiceSelectorSettings.getActiveEngine(ctx))) {
+                                                GboardVoiceSelectorSettings.setActiveEngine(ctx, GboardVoiceSelectorSettings.ENGINE_GIGAAM);
+                                            }
+                                            Toast.makeText(ctx, "Файлы TinyASR удалены", Toast.LENGTH_SHORT).show();
+                                            renderCurrentScreenSafely();
+                                        })
+                                        .setNegativeButton("Отмена", null)
+                                        .show()));
                     }
                     dlRows.add(new GboardPatchesSettingsContract.CommandRow(
                             gigaReady ? "GigaAM-v4 (248 МБ): скачана ✓" : "Скачать GigaAM-v4 (~248 МБ)",
@@ -3590,13 +3595,18 @@ public final class GboardPatchesSettingsActivity extends Activity
                                 "Удалить скачанные GGUF-модели (" + dlList.size() + ")",
                                 "Освободить место во внутренней памяти телефона.",
                                 true,
-                                () -> {
-                                    for (String did : dlList) {
-                                        ReikoLocalLlmEngine.deleteModelById(ctx, did);
-                                    }
-                                    Toast.makeText(ctx, "Скачанные GGUF-модели удалены", Toast.LENGTH_SHORT).show();
-                                    renderCurrentScreenSafely();
-                                }));
+                                () -> new AlertDialog.Builder(ctx)
+                                        .setTitle("Удалить скачанные GGUF-модели?")
+                                        .setMessage("Будут удалены " + dlList.size() + " файл(а) локальной LLM из памяти телефона.")
+                                        .setPositiveButton("Удалить", (d, w) -> {
+                                            for (String did : dlList) {
+                                                ReikoLocalLlmEngine.deleteModelById(ctx, did);
+                                            }
+                                            Toast.makeText(ctx, "Скачанные GGUF-модели удалены", Toast.LENGTH_SHORT).show();
+                                            renderCurrentScreenSafely();
+                                        })
+                                        .setNegativeButton("Отмена", null)
+                                        .show()));
                     }
 
                     List<GboardPatchesSettingsContract.Row> autoRows = new ArrayList<GboardPatchesSettingsContract.Row>();
@@ -3708,7 +3718,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                 .setPositiveButton("Сохранить", (d, w) -> {
                     String u = et.getText() == null ? "" : et.getText().toString().trim();
                     GboardVoiceSelectorSettings.setLocalLlmEndpoint(ctx, u);
-                    GboardVoiceSelectorSettings.setLocalLlmEnabled(ctx, !u.isEmpty());
+                    if (u.isEmpty()) { GboardVoiceSelectorSettings.setLocalLlmEnabled(ctx, false); } else { showHeavyLlmWarningDialog(ctx, () -> GboardVoiceSelectorSettings.setLocalLlmEnabled(ctx, true)); }
                     renderCurrentScreenSafely();
                 })
                 .setNegativeButton("Отмена", null)
@@ -5253,10 +5263,10 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> aboutRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Версия сборки: (261229-1935-29.34-TINY) Рэйко",
+                "Версия сборки: (261229-1945-29.35-TINY) Рэйко",
                 "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
                 true,
-                () -> Toast.makeText(context, "Рэйко 261229-1935-29.34-TINY • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+                () -> Toast.makeText(context, "Рэйко 261229-1945-29.35-TINY • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
 
         // 0925-20: Clean thematic grouping + live 3-variant menu switcher (Табы / Хаб 2×2 / Аккордеон)
         String curLayout = GboardVoiceSelectorSettings.getSettingsLayout(context);
@@ -5530,7 +5540,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                             .setView(sv)
                             .setPositiveButton("Сохранить", (d1, w1) -> {
                                 int engId = rgEngine.getCheckedRadioButtonId();
-                                GboardVoiceSelectorSettings.setLocalLlmEnabled(context, engId != 101);
+                                if (engId == 101) { GboardVoiceSelectorSettings.setLocalLlmEnabled(context, false); } else { showHeavyLlmWarningDialog(context, () -> GboardVoiceSelectorSettings.setLocalLlmEnabled(context, true)); }
                                 if (engId == 103) {
                                     GboardVoiceSelectorSettings.setLocalLlmEndpoint(context, epEt.getText() == null ? "" : epEt.getText().toString().trim());
                                 } else {

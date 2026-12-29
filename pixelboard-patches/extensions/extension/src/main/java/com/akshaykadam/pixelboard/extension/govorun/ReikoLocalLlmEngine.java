@@ -35,7 +35,7 @@ import java.util.regex.Pattern;
  *   Qwen3.5-2B Q4_0 (~1.21 GB, stronger Russian morphology), or Gemma 3 1B (~806 MB).
  * - Anti-hallucination <transcript> prompt + /no_think + temperature=0.0 + Java safety guard.
  * - Smart-Gating self-correction detector ("ой нет", "точнее", "вернее", "стоп нет", "в смысле").
- * - Strict 2.5-minute (150 s) idle RAM auto-unload timer + instant 0-ms fallback to ReikoTextCorrector.
+ * - Strict 5-minute (300 s) idle RAM auto-unload timer + instant 0-ms fallback to ReikoTextCorrector.
  */
 public final class ReikoLocalLlmEngine {
     public static final String MODEL_DIR_NAME = "models/llm";
@@ -458,7 +458,7 @@ public final class ReikoLocalLlmEngine {
         int inLen = Math.max(1, input.trim().length());
         int outLen = output.length();
         // 29.33: Protect sentences across FIX / LIGHT / SMOOTH / STYLE (0.65x..1.50x); only MODE_SHORTER allows 0.22x
-        double minRatio = (mode == ReikoTextCorrector.MODE_SHORTER) ? 0.22 : 0.65;
+        double minRatio = (mode == ReikoTextCorrector.MODE_SHORTER) ? 0.45 : 0.65;
         double ratio = outLen / (double) inLen;
         if (ratio < minRatio || ratio > 1.50) return false;
         // If input had Cyrillic, output must preserve Cyrillic (prevents language drift)

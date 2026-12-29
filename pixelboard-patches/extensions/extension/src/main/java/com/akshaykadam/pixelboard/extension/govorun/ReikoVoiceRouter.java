@@ -1647,7 +1647,6 @@ public final class ReikoVoiceRouter {
             ReikoAiFloatingOverlay.removeStatusPillOnly();
             return;
         }
-        ReikoVoicePillOverlay.haptic(appCtx, ReikoVoicePillOverlay.HAPTIC_DONE);
         final boolean shouldImprove = IMPROVE_NEXT_COMMIT.getAndSet(false);
         final String prefStyle = GboardVoiceSelectorSettings.getLlmDefaultStyle(appCtx);
         final int defaultStyleMode = GboardVoiceSelectorSettings.LLM_STYLE_LIGHT.equals(prefStyle)
@@ -1658,7 +1657,8 @@ public final class ReikoVoiceRouter {
         final int swipeMode = shouldImprove ? defaultStyleMode : ReikoAiFloatingOverlay.getSwipeUpDefaultMode(appCtx);
         final String origTrimmed = text.trim();
         final String rawTrimmed = ReikoTextCorrector.applyPunctuationMode(appCtx, origTrimmed);
-        final boolean backupOnHide = keyboardHiddenDuringSession;
+        final boolean backupOnHideBefore = keyboardHiddenDuringSession;
+        final InputConnection expectedIc = GboardTrackpadRuntime.getCurrentInputConnection();
         final boolean llmEnabled = GboardVoiceSelectorSettings.isLocalLlmEnabled(appCtx);
         final boolean autoImproveByLen = llmEnabled
                 && GboardVoiceSelectorSettings.isLlmAutoImproveEnabled(appCtx)
@@ -1670,19 +1670,28 @@ public final class ReikoVoiceRouter {
                 && (wantImprove || ReikoLocalLlmEngine.hasSelfCorrectionTrigger(origTrimmed));
         if (autoSelfCorrect) {
             final int llmMode = wantImprove ? defaultStyleMode : ReikoTextCorrector.MODE_FIX;
+            ReikoAiFloatingOverlay.showProcessingStatus(appCtx, "✨ Обрабатываю текст…");
             ReikoLocalLlmEngine.rewriteAsync(appCtx, origTrimmed, llmMode, new ReikoLocalLlmEngine.RewriteCallback() {
                 @Override
                 public void onResult(String rewritten, boolean usedLlm, long elapsedMs) {
+                    ReikoAiFloatingOverlay.removeStatusPillOnly();
                     String out = (rewritten != null && !rewritten.trim().isEmpty()) ? rewritten.trim() : rawTrimmed;
                     out = ReikoTextCorrector.applyPunctuationMode(appCtx, out);
-                    commitFinalTextToIc(appCtx, rawTrimmed, out, usedLlm || wantImprove, llmMode, backupOnHide);
+                    boolean liveBackupOnHide = backupOnHideBefore || keyboardHiddenDuringSession;
+                    InputConnection nowIc = GboardTrackpadRuntime.getCurrentInputConnection();
+                    if (expectedIc != null && nowIc != expectedIc) {
+                        copyMissedTextToClipboard(appCtx, out);
+                        ReikoVoicePillOverlay.haptic(appCtx, ReikoVoicePillOverlay.HAPTIC_DONE);
+                        return;
+                    }
+                    commitFinalTextToIc(appCtx, rawTrimmed, out, usedLlm || wantImprove, llmMode, liveBackupOnHide);
                 }
             });
             return;
         }
         final String trimmed = ReikoTextCorrector.applyPunctuationMode(appCtx,
                 wantImprove ? ReikoTextCorrector.correct(origTrimmed, defaultStyleMode) : rawTrimmed);
-        commitFinalTextToIc(appCtx, rawTrimmed, trimmed, wantImprove, defaultStyleMode, backupOnHide);
+        commitFinalTextToIc(appCtx, rawTrimmed, trimmed, wantImprove, defaultStyleMode, backupOnHideBefore);
     }
 
     private static void commitFinalTextToIc(
@@ -1695,6 +1704,7 @@ public final class ReikoVoiceRouter {
         MAIN.post(new Runnable() {
             @Override
             public void run() {
+                ReikoVoicePillOverlay.haptic(appCtx, ReikoVoicePillOverlay.HAPTIC_DONE);
                 InputConnection ic = GboardTrackpadRuntime.getCurrentInputConnection();
                 if (ic != null) {
                     if (INLINE_COMPOSING.getAndSet(false)) {
@@ -2130,7 +2140,7 @@ public final class ReikoVoiceRouter {
         }
         if (ctx != null && statusMsg != null) {
             ReikoVoiceLogger.log(ctx, "STOP",
-                    "wasListening=" + wasListening + " cancel=" + immediateCancel + " oneshot=" + activeOneShotMode + " gigaam=" + activeInAppGigaAm + " msg=" + statusMsg);
+                    "wasListening=" + wasListening + " cancel=" + immediateCancel + " oneshot=" + activeOneShotMode + " engine=" + GboardVoiceSelectorSettings.getActiveEngine(appCtx) + " gigaam=" + (activeInAppGigaAm && GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(GboardVoiceSelectorSettings.getActiveEngine(appCtx))) + " msg=" + statusMsg);
         }
         if (immediateCancel || !activeInAppGigaAm) {
             ReikoVoicePillOverlay.hide();
