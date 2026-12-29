@@ -185,8 +185,10 @@ public final class ReikoTinyAsrEngine {
                     }
                 }
                 if (changed && listener != null) {
-                    String settled = joinWords(committed.toString().trim(), lastOpen);
-                    listener.onLiveText(settled, lastTail);
+                    // 29.29: Keep committed as settled white; treat open + tail as active live tail for glowing shimmer
+                    String settled = committed.toString().trim();
+                    String activeTail = joinWords(lastOpen, lastTail);
+                    listener.onLiveText(settled, activeTail);
                 }
             } catch (Throwable err) {
                 android.util.Log.w("ReikoTinyAsr", "json_parse_err: " + err.getMessage());
