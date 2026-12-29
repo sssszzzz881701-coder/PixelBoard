@@ -73,8 +73,8 @@ public final class ReikoMicBadgeFactory {
             if (cachedShader == null || cachedW != w || cachedH != h) {
                 cachedW = w;
                 cachedH = h;
-                int cStart = active ? Color.parseColor("#FFFBCFE8") : Color.parseColor("#FFF9A8D4");
-                int cEnd = active ? Color.parseColor("#FFFF7AD9") : Color.parseColor("#FFF472B6");
+                int cStart = active ? Color.parseColor("#FFE879F9") : Color.parseColor("#FFC084FC");
+                int cEnd = active ? Color.parseColor("#FFF43F5E") : Color.parseColor("#FFEC4899");
                 cachedShader = new LinearGradient(
                         0f, h * 0.10f, w, h * 0.90f,
                         new int[] { cStart, cEnd },
@@ -95,18 +95,12 @@ public final class ReikoMicBadgeFactory {
             float s = Math.min(w, h);
 
             boolean isPurpleEngine = GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(engine)
-                    || GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(engine)
-                    || GboardVoiceSelectorSettings.ENGINE_TINYASR.equals(engine);
+                    || GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(engine);
 
-            if (isPurpleEngine) {
+            if (active) {
                 paint.setShader(null);
                 paint.setStyle(Paint.Style.FILL);
-                paint.setColor(active ? Color.parseColor("#8867E8F9") : Color.parseColor("#5567E8F9"));
-                canvas.drawCircle(cx, cy, s * 0.48f, paint);
-            } else if (active) {
-                paint.setShader(null);
-                paint.setStyle(Paint.Style.FILL);
-                paint.setColor(Color.parseColor("#448AB4F8"));
+                paint.setColor(isPurpleEngine ? Color.parseColor("#66E879F9") : Color.parseColor("#448AB4F8"));
                 canvas.drawCircle(cx, cy, s * 0.48f, paint);
             }
 

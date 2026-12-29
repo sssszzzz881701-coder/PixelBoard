@@ -305,12 +305,7 @@ public final class GboardTrackpadRuntime {
         ReikoVoiceLogger.incWinHook();
         try {
             ReikoVoiceLogger.logEvent(service, "WIN_HOOK", "attached", new JSONObject().put("ime", service.getClass().getSimpleName()));
-            String activeEng = com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings.getActiveEngine(service);
-            if (com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(activeEng)
-                    || (com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings.ENGINE_TINYASR.equals(activeEng)
-                            && com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings.isTinyAsrTwoPassEnabled(service))) {
-                ReikoGigaAmEngine.prewarmAsync(service);
-            }
+            ReikoGigaAmEngine.prewarmAsync(service);
         } catch (Throwable ignored) {}
         return true;
     }
@@ -428,8 +423,7 @@ public final class GboardTrackpadRuntime {
             if (ReikoVoiceRouter.isGovorunListening()) return true;
             String engine = GboardVoiceSelectorSettings.getActiveEngine(ctx);
             return GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(engine)
-                    || GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(engine)
-                    || GboardVoiceSelectorSettings.ENGINE_TINYASR.equals(engine);
+                    || GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(engine);
         }
 
         private View findToolbarMicView(View root, View inputArea, int[] decorLoc, int areaTop, int areaHeight) {
@@ -580,8 +574,7 @@ public final class GboardTrackpadRuntime {
                 if (iv == null) return;
                 String engine = GboardVoiceSelectorSettings.getActiveEngine(ctx);
                 if (!GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(engine)
-                        && !GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(engine)
-                        && !GboardVoiceSelectorSettings.ENGINE_TINYASR.equals(engine)) {
+                        && !GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(engine)) {
                     stopMicPulseAnimation();
                     ReikoAiFloatingOverlay.setMicPulseOverlayVisible(getCurrentIme(), false);
                     return;

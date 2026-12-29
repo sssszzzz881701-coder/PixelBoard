@@ -344,7 +344,7 @@ public final class PixelBoardUpdateFeature implements GboardPatchesSettingsContr
                 true));
         infoRows.add(new GboardPatchesSettingsContract.DetailRow(
                 GboardSettingsText.get(context, R.string.gboard_patches_update_info_package_name),
-                context != null ? context.getPackageName() : "com.rpixlboard.keyboard.tiny",
+                context != null ? context.getPackageName() : "com.rpixlboard.keyboard",
                 true));
         infoRows.add(new GboardPatchesSettingsContract.DetailRow(
                 GboardSettingsText.get(context, R.string.gboard_patches_update_info_author),

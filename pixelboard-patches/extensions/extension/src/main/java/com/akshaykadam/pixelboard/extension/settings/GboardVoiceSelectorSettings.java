@@ -101,17 +101,8 @@ public final class GboardVoiceSelectorSettings {
     public static final String LEGACY_PREF_GOVORUN = "pref_govorun_voice_enabled";
     private static final String ENGINE_MIRROR_FILE = "reiko_voice_engine.txt";
 
-    public static final String ENGINE_TINYASR = "tinyasr";
     public static final String ENGINE_GIGAAM = "gigaam";
     public static final String ENGINE_GOVORUN = "govorun";
-    public static final String PREF_CLOUD_TELEGRAM_MODE = "pref_reiko_cloud_telegram_3line";
-    public static final String PREF_CLOUD_LIVE_TAIL_ACCENT = "pref_reiko_cloud_live_tail_accent";
-    public static final String PREF_CLOUD_ROLLER_LINES = "pref_reiko_cloud_roller_lines";
-    public static final String PREF_TINYASR_TWO_PASS_ENABLED = "pref_reiko_tinyasr_two_pass_enabled";
-    public static final String PREF_TINYASR_TWO_PASS_MIN_SEC = "pref_reiko_tinyasr_two_pass_min_sec";
-    public static final boolean DEFAULT_TINYASR_TWO_PASS = true;
-    public static final String ACCENT_TELEGRAM_BLUE = "blue";
-    public static final String ACCENT_NEON_PINK = "pink";
     public static final String ENGINE_RAMBLER = "rambler";
     public static final String ENGINE_STANDARD = "standard";
 
@@ -163,8 +154,7 @@ public final class GboardVoiceSelectorSettings {
     }
 
     private static boolean isValidEngine(String value) {
-        return ENGINE_TINYASR.equals(value)
-                || ENGINE_GOVORUN.equals(value)
+        return ENGINE_GOVORUN.equals(value)
                 || ENGINE_GIGAAM.equals(value)
                 || ENGINE_RAMBLER.equals(value)
                 || ENGINE_STANDARD.equals(value);
@@ -217,67 +207,33 @@ public final class GboardVoiceSelectorSettings {
         }
     }
 
-    public static final String DEFAULT_VOICE_ENGINE = ENGINE_TINYASR;
-    public static final boolean DEFAULT_CLOUD_TELEGRAM_3LINE = true;
-
     public static void ensureSyncedToDeviceStorage(Context context) {
         if (context == null) return;
         String mirror = readMirrorEngine(context);
-        if (!ENGINE_GIGAAM.equals(mirror) && !ENGINE_TINYASR.equals(mirror)) {
-            setActiveEngine(context, DEFAULT_VOICE_ENGINE);
+        if (!ENGINE_GIGAAM.equals(mirror)) {
+            setActiveEngine(context, ENGINE_GIGAAM);
         }
-    }
-
-    public static boolean isCloudTelegram3LineMode(Context context) {
-        if (context == null) return DEFAULT_CLOUD_TELEGRAM_3LINE;
-        SharedPreferences p = prefs(context);
-        return p == null ? DEFAULT_CLOUD_TELEGRAM_3LINE : p.getBoolean(PREF_CLOUD_TELEGRAM_MODE, DEFAULT_CLOUD_TELEGRAM_3LINE);
-    }
-
-    public static void setCloudTelegram3LineMode(Context context, boolean enabled) {
-        if (context == null) return;
-        SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putBoolean(PREF_CLOUD_TELEGRAM_MODE, enabled).commit();
-    }
-
-    public static String getCloudLiveTailAccent(Context context) {
-        if (context == null) return ACCENT_TELEGRAM_BLUE;
-        SharedPreferences p = prefs(context);
-        String v = p == null ? ACCENT_TELEGRAM_BLUE : p.getString(PREF_CLOUD_LIVE_TAIL_ACCENT, ACCENT_TELEGRAM_BLUE);
-        return ACCENT_NEON_PINK.equals(v) ? ACCENT_NEON_PINK : ACCENT_TELEGRAM_BLUE;
-    }
-
-    public static void setCloudLiveTailAccent(Context context, String color) {
-        if (context == null) return;
-        String safe = ACCENT_NEON_PINK.equals(color) ? ACCENT_NEON_PINK : ACCENT_TELEGRAM_BLUE;
-        SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putString(PREF_CLOUD_LIVE_TAIL_ACCENT, safe).commit();
     }
 
     public static String getActiveEngine(Context context) {
-        if (context == null) return DEFAULT_VOICE_ENGINE;
+        if (context == null) return ENGINE_GIGAAM;
         String mirror = readMirrorEngine(context);
-        if (ENGINE_TINYASR.equals(mirror) || ENGINE_GIGAAM.equals(mirror)) {
-            return mirror;
+        if (!ENGINE_GIGAAM.equals(mirror)) {
+            setActiveEngine(context, ENGINE_GIGAAM);
         }
-        SharedPreferences p = prefs(context);
-        String prefVal = p != null ? p.getString(PREF_VOICE_ENGINE, null) : null;
-        String resolved = ENGINE_TINYASR.equals(prefVal)
-                ? ENGINE_TINYASR
-                : (ENGINE_GIGAAM.equals(prefVal) ? ENGINE_GIGAAM : DEFAULT_VOICE_ENGINE);
-        setActiveEngine(context, resolved);
-        return resolved;
+        return ENGINE_GIGAAM;
     }
 
     public static void setActiveEngine(Context context, String engine) {
         if (context == null) return;
-        String safe = ENGINE_TINYASR.equals(engine) ? ENGINE_TINYASR : ENGINE_GIGAAM;
+        // 29.1: Reiko offline GigaAM-v4 is the sole voice engine on the native mic button.
+        String safe = ENGINE_GIGAAM;
         writeMirrorEngine(context, safe);
         SharedPreferences p = prefs(context);
         if (p != null) {
             p.edit()
                     .putString(PREF_VOICE_ENGINE, safe)
-                    .putBoolean(LEGACY_PREF_GOVORUN, ENGINE_GOVORUN.equals(safe) || ENGINE_GIGAAM.equals(safe) || ENGINE_TINYASR.equals(safe))
+                    .putBoolean(LEGACY_PREF_GOVORUN, ENGINE_GOVORUN.equals(safe) || ENGINE_GIGAAM.equals(safe))
                     .commit();
         }
     }
@@ -298,7 +254,7 @@ public final class GboardVoiceSelectorSettings {
     }
 
     public static Set<String> getEnabledEngines(Context context) {
-        Set<String> def = new HashSet<String>(Arrays.asList(ENGINE_TINYASR, ENGINE_GIGAAM, ENGINE_GOVORUN, ENGINE_RAMBLER));
+        Set<String> def = new HashSet<String>(Arrays.asList(ENGINE_GIGAAM, ENGINE_GOVORUN, ENGINE_RAMBLER));
         if (context == null) return def;
         SharedPreferences p = prefs(context);
         Set<String> stored = p == null ? null : p.getStringSet(PREF_ENABLED_ENGINES, null);
@@ -561,9 +517,9 @@ public final class GboardVoiceSelectorSettings {
     }
 
     public static int getCloudOpacity(Context context) {
-        if (context == null) return 80;
+        if (context == null) return 51;
         SharedPreferences p = prefs(context);
-        int v = p == null ? 80 : p.getInt(PREF_CLOUD_OPACITY, 80);
+        int v = p == null ? 51 : p.getInt(PREF_CLOUD_OPACITY, 51);
         return Math.max(10, Math.min(96, v));
     }
 
@@ -1189,48 +1145,5 @@ public final class GboardVoiceSelectorSettings {
                     .putBoolean(PREF_AI_BIRD_LOCKED, false)
                     .commit();
         }
-    }
-
-    // --- 29.27: Roller lines (3 / 4) & Smart 2-Pass (TinyASR -> GigaAM-v4) ---
-
-    public static int getCloudRollerLines(Context context) {
-        if (context == null) return 3;
-        SharedPreferences p = prefs(context);
-        int v = p == null ? 3 : p.getInt(PREF_CLOUD_ROLLER_LINES, 3);
-        return (v == 4) ? 4 : 3;
-    }
-
-    public static void setCloudRollerLines(Context context, int lines) {
-        if (context == null) return;
-        int safe = (lines == 4) ? 4 : 3;
-        SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putInt(PREF_CLOUD_ROLLER_LINES, safe).commit();
-    }
-
-    public static boolean isTinyAsrTwoPassEnabled(Context context) {
-        if (context == null) return DEFAULT_TINYASR_TWO_PASS;
-        SharedPreferences p = prefs(context);
-        return p == null ? DEFAULT_TINYASR_TWO_PASS : p.getBoolean(PREF_TINYASR_TWO_PASS_ENABLED, DEFAULT_TINYASR_TWO_PASS);
-    }
-
-    public static void setTinyAsrTwoPassEnabled(Context context, boolean enabled) {
-        if (context == null) return;
-        SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putBoolean(PREF_TINYASR_TWO_PASS_ENABLED, enabled).commit();
-    }
-
-    public static int getTinyAsrTwoPassMinSec(Context context) {
-        if (context == null) return 6;
-        SharedPreferences p = prefs(context);
-        int v = p == null ? 6 : p.getInt(PREF_TINYASR_TWO_PASS_MIN_SEC, 6);
-        if (v == 0 || v == 6 || v == 10) return v;
-        return 6;
-    }
-
-    public static void setTinyAsrTwoPassMinSec(Context context, int sec) {
-        if (context == null) return;
-        int safe = (sec == 0 || sec == 6 || sec == 10) ? sec : 6;
-        SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putInt(PREF_TINYASR_TWO_PASS_MIN_SEC, safe).commit();
     }
 }

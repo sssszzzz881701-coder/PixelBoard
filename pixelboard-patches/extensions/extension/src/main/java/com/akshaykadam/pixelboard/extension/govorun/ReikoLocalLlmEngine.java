@@ -148,34 +148,14 @@ public final class ReikoLocalLlmEngine {
         return f.exists() && f.length() > 100L * 1024L * 1024L;
     }
 
-    private static volatile String lastLlamaInitError = "";
-
-    public static String getLastLlamaInitError() {
-        return lastLlamaInitError == null ? "" : lastLlamaInitError;
-    }
-
-    public static boolean isDownloading() {
-        return DOWNLOADING.get();
-    }
-
     private static String resolveLlamaPackage() {
         String[] pkgs = new String[] { "net.ladenthin.llama", "de.kherud.llama" };
-        StringBuilder errs = new StringBuilder();
-        ClassLoader cl = ReikoLocalLlmEngine.class.getClassLoader();
         for (String pkg : pkgs) {
             try {
-                Class.forName(pkg + ".LlamaModel", false, cl);
-                lastLlamaInitError = "";
+                Class.forName(pkg + ".LlamaModel");
                 return pkg;
-            } catch (Throwable t) {
-                if (errs.length() > 0) errs.append("; ");
-                errs.append(pkg).append(": ").append(t.getClass().getSimpleName());
-                if (t.getMessage() != null && !t.getMessage().isEmpty()) {
-                    errs.append("(").append(t.getMessage()).append(")");
-                }
-            }
+            } catch (Throwable ignored) {}
         }
-        lastLlamaInitError = errs.toString();
         return null;
     }
 
@@ -206,10 +186,8 @@ public final class ReikoLocalLlmEngine {
         String modelLabel = describeModel(GboardVoiceSelectorSettings.getLocalLlmModel(ctx));
         if (isModelDownloaded(ctx)) {
             long mb = Math.max(1L, getActiveModelFile(ctx).length() / (1024L * 1024L));
-            String rt = isNativeLlamaRuntimeAvailable() ? "llama.cpp OK" : "нет встроенного llama.cpp (нужен HTTP-сервер)";
-            int unloadMin = GboardVoiceSelectorSettings.getModelIdleUnloadMin(ctx);
-            String unloadDesc = unloadMin <= 0 ? "без выгрузки" : ("выгрузка " + unloadMin + " мин");
-            String ram = isLoadedInRam() ? ("в RAM · " + unloadDesc) : "на диске (0 МБ RAM)";
+            String rt = isNativeLlamaRuntimeAvailable() ? "llama.cpp OK" : "нужен llama-сервер";
+            String ram = isLoadedInRam() ? "в RAM · автовыгрузка 2.5 мин" : "на диске (0 МБ RAM)";
             return modelLabel + " · " + mb + " МБ · " + rt + " · " + ram;
         }
         if (isLocalEndpointConfigured(ctx)) {
@@ -544,24 +522,15 @@ public final class ReikoLocalLlmEngine {
         return null;
     }
 
-
-    private static Class<?> resolveLlamaClass(String pkg, String simpleName) throws ClassNotFoundException {
-        try {
-            return Class.forName(pkg + ".parameters." + simpleName);
-        } catch (ClassNotFoundException ignored) {
-            return Class.forName(pkg + "." + simpleName);
-        }
-    }
-
     private static String callInProcessLlama(Context app, String userText, int mode) throws Exception {
         File modelFile = getActiveModelFile(app);
         if (!modelFile.exists()) return null;
         String path = modelFile.getAbsolutePath();
         String pkg = resolveLlamaPackage();
         if (pkg == null) throw new IllegalStateException("llama-android runtime not bundled");
-        Class<?> paramsCls = resolveLlamaClass(pkg, "ModelParameters");
+        Class<?> paramsCls = Class.forName(pkg + ".ModelParameters");
         Class<?> modelCls = Class.forName(pkg + ".LlamaModel");
-        Class<?> inferCls = resolveLlamaClass(pkg, "InferenceParameters");
+        Class<?> inferCls = Class.forName(pkg + ".InferenceParameters");
 
         synchronized (MODEL_LOCK) {
             if (loadedNativeModel == null || !path.equals(loadedModelPath)) {
