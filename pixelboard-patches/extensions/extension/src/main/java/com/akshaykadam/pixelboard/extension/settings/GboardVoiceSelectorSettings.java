@@ -110,6 +110,7 @@ public final class GboardVoiceSelectorSettings {
     public static final String PREF_TINYASR_TWO_PASS_ENABLED = "pref_reiko_tinyasr_two_pass_enabled";
     public static final String PREF_TINYASR_TWO_PASS_MIN_SEC = "pref_reiko_tinyasr_two_pass_min_sec";
     public static final String PREF_MIGRATED_2928 = "pref_reiko_2928_cold_conveyor_migrated";
+    public static final String PREF_MIGRATED_2931 = "pref_reiko_2931_min55_migrated";
     public static final boolean DEFAULT_TINYASR_TWO_PASS = true;
     public static final String ACCENT_TELEGRAM_BLUE = "blue";
     public static final String ACCENT_NEON_PINK = "pink";
@@ -149,6 +150,7 @@ public final class GboardVoiceSelectorSettings {
     }
 
     private static volatile boolean migrated2928Checked = false;
+    private static volatile boolean migrated2931Checked = false;
 
     private static SharedPreferences prefs(Context context) {
         if (context == null) return null;
@@ -171,6 +173,19 @@ public final class GboardVoiceSelectorSettings {
                         ed.putInt(PREF_TINYASR_TWO_PASS_MIN_SEC, 45);
                     }
                     ed.putBoolean(PREF_MIGRATED_2928, true);
+                    ed.commit();
+                }
+            } catch (Throwable ignored) {}
+        }
+        if (p != null && !migrated2931Checked) {
+            migrated2931Checked = true;
+            try {
+                if (!p.getBoolean(PREF_MIGRATED_2931, false)) {
+                    SharedPreferences.Editor ed = p.edit();
+                    if (p.getInt(PREF_TINYASR_TWO_PASS_MIN_SEC, 55) == 45) {
+                        ed.putInt(PREF_TINYASR_TWO_PASS_MIN_SEC, 55);
+                    }
+                    ed.putBoolean(PREF_MIGRATED_2931, true);
                     ed.commit();
                 }
             } catch (Throwable ignored) {}

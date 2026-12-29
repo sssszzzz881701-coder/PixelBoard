@@ -888,11 +888,11 @@ public final class ReikoVoiceRouter {
         TAP_TOGGLE_MODE.set(false);
         ReikoAiFloatingOverlay.setMicPulseOverlayVisible(GboardTrackpadRuntime.getCurrentIme(), false);
         ReikoVoiceLogger.log(appCtx, "TOGGLE", "hold_smart_start");
-        String activeEngine = GboardVoiceSelectorSettings.getActiveEngine(appCtx);
-        if (GboardVoiceSelectorSettings.ENGINE_TINYASR.equals(activeEngine)) {
-            startInAppTinyAsrDictation(context, true);
-        } else {
+        // 29.31: Hold-to-Talk always runs GigaAM-v4 directly when ready (no auto-download on hold).
+        if (ReikoGigaAmEngine.isRuntimeAvailable() && ReikoGigaAmManager.isModelReady(appCtx)) {
             startInAppGigaAmDictation(context, true);
+        } else {
+            startInAppTinyAsrDictation(context, true);
         }
     }
 
@@ -1202,7 +1202,7 @@ public final class ReikoVoiceRouter {
                                 }
                                 if (elapsedMs >= 60000L) {
                                     ReikoVoiceLogger.log(appCtx, "HOLD_SMART", "auto_stop_60s");
-                                    stopGovorunDictationAndImprove();
+                                    stopHoldToTalkSmartDictation();
                                     break;
                                 }
                             }
@@ -1554,6 +1554,12 @@ public final class ReikoVoiceRouter {
                         decodeQueue.offer(new AudioSegment(null, null, true, "finally"));
                         try { decoderThread.join(1500L); } catch (Throwable ignored) {}
                     }
+                    // 29.31: Prevent RAM leak when Hold-to-Talk/tap is cancelled before any decode finishes
+                    try {
+                        if (ReikoGigaAmEngine.isLoaded()) {
+                            ReikoGigaAmEngine.scheduleIdleUnload(appCtx);
+                        }
+                    } catch (Throwable ignored) {}
                     try { if (sileroVad != null) sileroVad.release(); } catch (Throwable ignored) {}
                     try { if (ns != null) ns.release(); } catch (Throwable ignored) {}
                     try { if (rec != null) { rec.stop(); rec.release(); } } catch (Throwable ignored) {}
@@ -2399,15 +2405,20 @@ public final class ReikoVoiceRouter {
                 final boolean twoPassEnabled = GboardVoiceSelectorSettings.isTinyAsrTwoPassEnabled(appCtx);
                 final int twoPassMinSec = GboardVoiceSelectorSettings.getTinyAsrTwoPassMinSec(appCtx);
                 final boolean debugWavOn = ReikoAudioDebugStore.isEnabled(appCtx);
-                final int maxTwoPassPcmBytes = 5760000; // 180s @ 16kHz PCM16 mono
-                final java.io.ByteArrayOutputStream pcmCapture = (twoPassEnabled || debugWavOn)
+                final int maxDebugWavBytes = 5760000; // 180s @ 16kHz PCM16 mono (debug WAV only)
+                final java.io.ByteArrayOutputStream debugWavCapture = debugWavOn
                         ? new java.io.ByteArrayOutputStream(65536) : null;
+                final java.io.ByteArrayOutputStream conveyorPendingPcm = twoPassEnabled
+                        ? new java.io.ByteArrayOutputStream(65536) : null;
+                final java.util.concurrent.atomic.AtomicInteger conveyorDecodeErrors =
+                        new java.util.concurrent.atomic.AtomicInteger(0);
+                long conveyorSubmittedBytes = 0L;
+                long conveyorDroppedBytes = 0L;
                 long pcmBytesTotal = 0L;
                 long totalSumSq = 0L;
                 long totalSamples = 0L;
                 boolean gigaPrewarmed = false;
                 boolean conveyorActive = false;
-                int conveyorDecodedOffset = 0;
                 int quietFrames = 0;
                 // 29.30: For 55s threshold -> quiet prewarm at 40s (15s headroom); for 45s -> 35s
                 final int prewarmSec = (twoPassMinSec >= 55)
@@ -2468,9 +2479,17 @@ public final class ReikoVoiceRouter {
                         int read = rec.read(chunk, 0, chunk.length);
                         if (read <= 0) continue;
                         pcmBytesTotal += read;
-                        if (pcmCapture != null && pcmCapture.size() < maxTwoPassPcmBytes) {
-                            int toWrite = Math.min(read, maxTwoPassPcmBytes - pcmCapture.size());
-                            if (toWrite > 0) pcmCapture.write(chunk, 0, toWrite);
+                        if (debugWavCapture != null && debugWavCapture.size() < maxDebugWavBytes) {
+                            int toWrite = Math.min(read, maxDebugWavBytes - debugWavCapture.size());
+                            if (toWrite > 0) debugWavCapture.write(chunk, 0, toWrite);
+                        }
+                        if (conveyorPendingPcm != null) {
+                            // 29.31: No 180s truncation on live conveyor; guard against pathological >24s single-chunk leak
+                            if (conveyorPendingPcm.size() < 960000 || !conveyorActive) {
+                                conveyorPendingPcm.write(chunk, 0, read);
+                            } else {
+                                conveyorDroppedBytes += read;
+                            }
                         }
                         long sumSq = 0L;
                         int samples = read / 2;
@@ -2488,8 +2507,8 @@ public final class ReikoVoiceRouter {
                             quietFrames = 0;
                         }
 
-                        // 29.28 Cold Conveyor: quietly prewarm GigaAM-v4 before threshold, then decode segments in background!
-                        if (gigaAvail && pcmCapture != null) {
+                        // 29.28/29.31 Cold Conveyor: quietly prewarm GigaAM-v4 before threshold, then decode segments in background!
+                        if (gigaAvail && conveyorPendingPcm != null) {
                             double elapsedSec = pcmBytesTotal / 32000.0;
                             if (!gigaPrewarmed && twoPassMinSec > 0 && elapsedSec >= prewarmSec) {
                                 gigaPrewarmed = true;
@@ -2499,7 +2518,7 @@ public final class ReikoVoiceRouter {
                                             new org.json.JSONObject().put("sec", Math.round(elapsedSec * 10.0) / 10.0));
                                 } catch (Throwable ignored) {}
                             }
-                            if (!conveyorActive && twoPassMinSec > 0 && elapsedSec >= twoPassMinSec) {
+                            if (!conveyorActive && (twoPassMinSec <= 0 || elapsedSec >= twoPassMinSec)) {
                                 conveyorActive = true;
                                 ReikoVoicePillOverlay.setConveyorBadgeVisible(true);
                                 ReikoFluidCloudController.updateLiveStats(appCtx, -1, "Tiny+Giga");
@@ -2510,24 +2529,31 @@ public final class ReikoVoiceRouter {
                                 });
                             }
                             if (conveyorActive && conveyorExec != null) {
-                                int pendingBytes = pcmCapture.size() - conveyorDecodedOffset;
+                                int pendingBytes = conveyorPendingPcm.size();
                                 boolean pauseCut = (pendingBytes >= 320000 && quietFrames >= 12); // >=10s + 240ms pause
                                 boolean hardCut = (pendingBytes >= 704000); // >=22s max chunk
                                 if (pauseCut || hardCut) {
-                                    byte[] fullSnap = pcmCapture.toByteArray();
-                                    final int segLen = fullSnap.length - conveyorDecodedOffset;
-                                    if (segLen >= 3200) {
-                                        final byte[] segPcm = java.util.Arrays.copyOfRange(fullSnap, conveyorDecodedOffset, fullSnap.length);
-                                        conveyorDecodedOffset = fullSnap.length;
+                                    if (pendingBytes >= 3200) {
+                                        final byte[] allPending = conveyorPendingPcm.toByteArray();
+                                        conveyorPendingPcm.reset();
                                         quietFrames = 0;
-                                        conveyorFutures.add(conveyorExec.submit(() -> {
-                                            try {
-                                                String dec = ReikoGigaAmEngine.decodePcm16(appCtx, segPcm, segPcm.length);
-                                                return dec == null ? "" : dec.trim();
-                                            } catch (Throwable ignored) {
-                                                return "";
-                                            }
-                                        }));
+                                        final int maxSegBytes = 704000;
+                                        for (int off = 0; off < allPending.length; off += maxSegBytes) {
+                                            int end = Math.min(allPending.length, off + maxSegBytes);
+                                            final byte[] segPcm = (off == 0 && end == allPending.length)
+                                                    ? allPending
+                                                    : java.util.Arrays.copyOfRange(allPending, off, end);
+                                            conveyorSubmittedBytes += segPcm.length;
+                                            conveyorFutures.add(conveyorExec.submit(() -> {
+                                                try {
+                                                    String dec = ReikoGigaAmEngine.decodePcm16(appCtx, segPcm, segPcm.length);
+                                                    return dec == null ? "" : dec.trim();
+                                                } catch (Throwable decErr) {
+                                                    conveyorDecodeErrors.incrementAndGet();
+                                                    return "";
+                                                }
+                                            }));
+                                        }
                                     }
                                 }
                             }
@@ -2562,8 +2588,8 @@ public final class ReikoVoiceRouter {
                     int avgRms = totalSamples > 0 ? (int) Math.sqrt((double) totalSumSq / totalSamples) : 0;
                     if (CANCELLED.get()) {
                         session.closeQuietly();
-                        if (debugWavOn && pcmCapture != null && pcmCapture.size() > 0) {
-                            byte[] rawCancel = pcmCapture.toByteArray();
+                        if (debugWavOn && debugWavCapture != null && debugWavCapture.size() > 0) {
+                            byte[] rawCancel = debugWavCapture.toByteArray();
                             ReikoAudioDebugStore.saveSample(appCtx, rawCancel, rawCancel.length, durMs, avgRms, "", true);
                         }
                         IMPROVE_NEXT_COMMIT.set(false);
@@ -2576,28 +2602,34 @@ public final class ReikoVoiceRouter {
                     if (!finalText.isEmpty()) {
                         if (twoPassEnabled && !keyboardHiddenDuringSession) {
                             boolean meetsDur = (twoPassMinSec <= 0 || durSec >= twoPassMinSec);
-                            if (meetsDur && gigaAvail && pcmCapture != null && pcmCapture.size() > 3200) {
+                            boolean hasPendingOrSubmitted = (conveyorPendingPcm != null && conveyorPendingPcm.size() > 3200) || conveyorSubmittedBytes > 0L;
+                            if (meetsDur && gigaAvail && hasPendingOrSubmitted) {
                                 ReikoVoicePillOverlay.showTwoPassRefining(appCtx);
                                 long t0 = SystemClock.uptimeMillis();
                                 try {
                                     String refined;
                                     int segCount = 0;
                                     if (!conveyorFutures.isEmpty() && conveyorExec != null) {
-                                        byte[] fullSnap = pcmCapture.toByteArray();
-                                        if (fullSnap.length - conveyorDecodedOffset >= 3200) {
-                                            final byte[] tailPcm = java.util.Arrays.copyOfRange(fullSnap, conveyorDecodedOffset, fullSnap.length);
+                                        if (conveyorPendingPcm != null && conveyorPendingPcm.size() >= 3200) {
+                                            final byte[] tailPcm = conveyorPendingPcm.toByteArray();
+                                            conveyorPendingPcm.reset();
+                                            conveyorSubmittedBytes += tailPcm.length;
                                             conveyorFutures.add(conveyorExec.submit(() -> {
                                                 try {
                                                     String dec = ReikoGigaAmEngine.decodePcm16(appCtx, tailPcm, tailPcm.length);
                                                     return dec == null ? "" : dec.trim();
-                                                } catch (Throwable ignored) {
+                                                } catch (Throwable decErr) {
+                                                    conveyorDecodeErrors.incrementAndGet();
                                                     return "";
                                                 }
                                             }));
                                         }
+                                        // 29.31: Overall deadline timeout across all queued conveyor segments
+                                        long deadlineMs = SystemClock.uptimeMillis() + Math.max(20000L, conveyorFutures.size() * 6000L);
                                         StringBuilder joined = new StringBuilder();
                                         for (java.util.concurrent.Future<String> fut : conveyorFutures) {
-                                            String part = fut.get(15L, java.util.concurrent.TimeUnit.SECONDS);
+                                            long remainMs = Math.max(500L, deadlineMs - SystemClock.uptimeMillis());
+                                            String part = fut.get(remainMs, java.util.concurrent.TimeUnit.MILLISECONDS);
                                             if (part != null && !part.trim().isEmpty()) {
                                                 if (joined.length() > 0) joined.append(' ');
                                                 joined.append(part.trim());
@@ -2606,21 +2638,27 @@ public final class ReikoVoiceRouter {
                                         }
                                         refined = joined.toString();
                                     } else {
-                                        byte[] pcmSnap = pcmCapture.toByteArray();
+                                        byte[] pcmSnap = conveyorPendingPcm != null ? conveyorPendingPcm.toByteArray() : new byte[0];
+                                        if (conveyorPendingPcm != null) conveyorPendingPcm.reset();
+                                        conveyorSubmittedBytes += pcmSnap.length;
                                         refined = ReikoGigaAmEngine.decodePcm16(appCtx, pcmSnap, pcmSnap.length);
                                         segCount = 1;
                                     }
-                                    ReikoGigaAmEngine.scheduleIdleUnload(appCtx);
                                     long dtMs = Math.max(1L, SystemClock.uptimeMillis() - t0);
                                     String rTrim = refined == null ? "" : refined.trim();
                                     String tTrim = finalText.trim();
-                                    boolean changed = !rTrim.isEmpty() && !rTrim.equals(tTrim);
+                                    // 29.31: Hard safety guard — never overwrite TinyASR if any audio was dropped, errored, or truncated
+                                    boolean guardBlocked = (conveyorDroppedBytes > 0L)
+                                            || (conveyorDecodeErrors.get() > 0)
+                                            || (conveyorSubmittedBytes < pcmBytesTotal - 3200L)
+                                            || (tTrim.length() >= 80 && rTrim.length() < Math.round(tTrim.length() * 0.55));
+                                    boolean changed = !guardBlocked && !rTrim.isEmpty() && !rTrim.equals(tTrim);
                                     if (changed) {
                                         finalText = rTrim;
                                     }
                                     try {
-                                        String tLog = tTrim.length() > 2500 ? tTrim.substring(0, 2500) : tTrim;
-                                        String gLog = rTrim.length() > 2500 ? rTrim.substring(0, 2500) : rTrim;
+                                        String tLog = tTrim.length() > 6000 ? tTrim.substring(0, 6000) : tTrim;
+                                        String gLog = rTrim.length() > 6000 ? rTrim.substring(0, 6000) : rTrim;
                                         org.json.JSONObject d2p = new org.json.JSONObject()
                                                 .put("durSec", Math.round(durSec * 10.0) / 10.0)
                                                 .put("minSec", twoPassMinSec)
@@ -2628,6 +2666,11 @@ public final class ReikoVoiceRouter {
                                                 .put("segments", segCount)
                                                 .put("tinyLen", tTrim.length())
                                                 .put("gigaLen", rTrim.length())
+                                                .put("submittedBytes", conveyorSubmittedBytes)
+                                                .put("pcmBytesTotal", pcmBytesTotal)
+                                                .put("droppedBytes", conveyorDroppedBytes)
+                                                .put("decodeErrors", conveyorDecodeErrors.get())
+                                                .put("guardBlocked", guardBlocked)
                                                 .put("changed", changed)
                                                 .put("tinyText", tLog)
                                                 .put("gigaText", gLog);
@@ -2646,6 +2689,8 @@ public final class ReikoVoiceRouter {
                                                 .put("err", gErr.getClass().getSimpleName());
                                         ReikoVoiceLogger.logEvent(appCtx, "2PASS", "skipped", dErr);
                                     } catch (Throwable ignored) {}
+                                } finally {
+                                    try { ReikoGigaAmEngine.scheduleIdleUnload(appCtx); } catch (Throwable ignored) {}
                                 }
                             } else {
                                 String reason = !meetsDur ? "too_short"
@@ -2670,8 +2715,8 @@ public final class ReikoVoiceRouter {
                     if (GboardVoiceSelectorSettings.isPostFilterEnabled(appCtx)) {
                         finalText = ReikoTextCorrector.applyPostFilter(appCtx, finalText);
                     }
-                    if (debugWavOn && pcmCapture != null && pcmCapture.size() > 0) {
-                        byte[] rawFinal = pcmCapture.toByteArray();
+                    if (debugWavOn && debugWavCapture != null && debugWavCapture.size() > 0) {
+                        byte[] rawFinal = debugWavCapture.toByteArray();
                         ReikoAudioDebugStore.saveSample(appCtx, rawFinal, rawFinal.length, durMs, avgRms, finalText, false);
                     }
                     if (!sessionId.equals(activeSessionId)) {
