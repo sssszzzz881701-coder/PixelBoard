@@ -61,6 +61,16 @@ public final class ReikoAiFloatingOverlay {
     private static PopupWindow aiMenuPopup;
     private static PopupWindow statusPillPopup;
     private static ValueAnimator aiProcessingAnim;
+    // 29.33: Prevent rapid-fire queued LLM calls & stale duplicate inserts
+    private static volatile boolean llmRequestInFlight = false;
+    private static long llmRequestSeq = 0L;
+    private static final Runnable RESET_LLM_IN_FLIGHT = new Runnable() {
+        @Override
+        public void run() {
+            llmRequestInFlight = false;
+            stopAiProcessingPulse();
+        }
+    };
 
     // Unclipped wide neon pulse rings centered on mic button during active recording
     private static PopupWindow micPulsePopup;
@@ -253,6 +263,10 @@ public final class ReikoAiFloatingOverlay {
             @Override
             public void run() {
                 MAIN.removeCallbacks(HIDE_UNDO_RUNNABLE);
+                MAIN.removeCallbacks(RESET_LLM_IN_FLIGHT);
+                llmRequestInFlight = false;
+                llmRequestSeq++;
+                stopAiProcessingPulse();
                 currentSelectedText = null;
                 undoAvailable = false;
                 undoOriginalText = null;
@@ -274,6 +288,10 @@ public final class ReikoAiFloatingOverlay {
             @Override
             public void run() {
                 MAIN.removeCallbacks(HIDE_UNDO_RUNNABLE);
+                MAIN.removeCallbacks(RESET_LLM_IN_FLIGHT);
+                llmRequestInFlight = false;
+                llmRequestSeq++;
+                stopAiProcessingPulse();
                 currentSelectedText = null;
                 undoAvailable = false;
                 undoOriginalText = null;
@@ -978,16 +996,33 @@ public final class ReikoAiFloatingOverlay {
         final String finalSrc = src;
 
         if (ReikoLocalLlmEngine.isReadyForInference(ime)) {
+            if (llmRequestInFlight) {
+                showStatusPill(ime, "⏳ Подожди, LLM ещё отвечает…", false, 1500L);
+                return;
+            }
+            llmRequestInFlight = true;
+            final long mySeq = ++llmRequestSeq;
+            MAIN.removeCallbacks(RESET_LLM_IN_FLIGHT);
+            MAIN.postDelayed(RESET_LLM_IN_FLIGHT, 15000L);
             startAiProcessingPulse();
             showStatusPill(ime, "✨ LLM: " + ReikoTextCorrector.getShortModeLabel(mode) + "…", false, 12000L);
-            ReikoLocalLlmEngine.rewriteAsync(ime, finalSrc, mode, new ReikoLocalLlmEngine.RewriteCallback() {
-                @Override
-                public void onResult(String rewritten, boolean usedLlm, long elapsedMs) {
-                    stopAiProcessingPulse();
-                    String out = ReikoTextCorrector.applyPunctuationMode(ime, rewritten);
-                    commitCorrectedSelection(ime, finalSrc, out, mode, usedLlm);
-                }
-            });
+            try {
+                ReikoLocalLlmEngine.rewriteAsync(ime, finalSrc, mode, new ReikoLocalLlmEngine.RewriteCallback() {
+                    @Override
+                    public void onResult(String rewritten, boolean usedLlm, long elapsedMs) {
+                        MAIN.removeCallbacks(RESET_LLM_IN_FLIGHT);
+                        if (mySeq == llmRequestSeq) llmRequestInFlight = false;
+                        stopAiProcessingPulse();
+                        if (mySeq != llmRequestSeq) return;
+                        String out = ReikoTextCorrector.applyPunctuationMode(ime, rewritten);
+                        commitCorrectedSelection(ime, finalSrc, out, mode, usedLlm);
+                    }
+                });
+            } catch (Throwable ignored) {
+                MAIN.removeCallbacks(RESET_LLM_IN_FLIGHT);
+                if (mySeq == llmRequestSeq) llmRequestInFlight = false;
+                stopAiProcessingPulse();
+            }
             return;
         }
 
@@ -1001,14 +1036,30 @@ public final class ReikoAiFloatingOverlay {
         InputConnection ic = ime.getCurrentInputConnection();
         if (ic == null) return;
         try {
+            boolean canReplace = false;
+            boolean needDeleteBefore = false;
             CharSequence liveCheck = ic.getSelectedText(0);
-            if (liveCheck == null || liveCheck.length() == 0) {
+            if (liveCheck != null && liveCheck.length() > 0 && liveCheck.toString().equals(src)) {
+                canReplace = true;
+            } else {
                 CharSequence before = ic.getTextBeforeCursor(src.length() + 4, 0);
                 if (before != null && before.toString().endsWith(src)) {
-                    ic.deleteSurroundingText(src.length(), 0);
+                    canReplace = true;
+                    needDeleteBefore = true;
                 }
             }
-            ic.commitText(improved, 1);
+            if (!canReplace) {
+                ReikoVoiceLogger.log(ime, "AI_SKIP", "stale_src len=" + src.length());
+                return;
+            }
+            ic.finishComposingText();
+            ic.beginBatchEdit();
+            try {
+                if (needDeleteBefore) ic.deleteSurroundingText(src.length(), 0);
+                ic.commitText(improved, 1);
+            } finally {
+                ic.endBatchEdit();
+            }
             ReikoVoicePillOverlay.haptic(ime, ReikoVoicePillOverlay.HAPTIC_DONE);
             ReikoVoiceLogger.log(ime, usedLlm ? "AI_LLM" : "AI_FIX",
                     "mode=" + mode + " in=" + src.length() + " out=" + improved.length());
@@ -1036,19 +1087,25 @@ public final class ReikoAiFloatingOverlay {
         if (ic == null) return;
         try {
             boolean restored = false;
-            CharSequence sel = ic.getSelectedText(0);
-            if (sel != null && sel.toString().equals(undoReplacedText)) {
-                restored = ic.commitText(undoOriginalText, 1);
-            } else {
-                int len = undoReplacedText.length();
-                CharSequence before = ic.getTextBeforeCursor(len + 4, 0);
-                if (before != null) {
-                    String bStr = before.toString();
-                    if (bStr.endsWith(undoReplacedText)) {
-                        ic.deleteSurroundingText(len, 0);
-                        restored = ic.commitText(undoOriginalText, 1);
+            ic.finishComposingText();
+            ic.beginBatchEdit();
+            try {
+                CharSequence sel = ic.getSelectedText(0);
+                if (sel != null && sel.toString().equals(undoReplacedText)) {
+                    restored = ic.commitText(undoOriginalText, 1);
+                } else {
+                    int len = undoReplacedText.length();
+                    CharSequence before = ic.getTextBeforeCursor(len + 4, 0);
+                    if (before != null) {
+                        String bStr = before.toString();
+                        if (bStr.endsWith(undoReplacedText)) {
+                            ic.deleteSurroundingText(len, 0);
+                            restored = ic.commitText(undoOriginalText, 1);
+                        }
                     }
                 }
+            } finally {
+                ic.endBatchEdit();
             }
             if (restored) {
                 ReikoVoicePillOverlay.haptic(ime, ReikoVoicePillOverlay.HAPTIC_STOP);
@@ -1056,6 +1113,10 @@ public final class ReikoAiFloatingOverlay {
             }
         } catch (Throwable ignored) {}
         MAIN.removeCallbacks(HIDE_UNDO_RUNNABLE);
+        MAIN.removeCallbacks(RESET_LLM_IN_FLIGHT);
+        llmRequestInFlight = false;
+        llmRequestSeq++;
+        stopAiProcessingPulse();
         undoAvailable = false;
         undoOriginalText = null;
         undoReplacedText = null;

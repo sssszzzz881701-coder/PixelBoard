@@ -267,6 +267,7 @@ public final class ReikoAudioDebugStore {
                     try {
                         StringBuilder tl = new StringBuilder();
                         int uttIdx = 0;
+                        boolean uttOpenFromToggle = false;
                         String[] tLines = telemetry.split("\n");
                         for (String line : tLines) {
                             String trimmed = line.trim();
@@ -280,8 +281,13 @@ public final class ReikoAudioDebugStore {
                                     String fn = sp > 6 ? msg.substring(6, sp) : msg.substring(6);
                                     obj.put("ref", "shots/" + fn);
                                 }
-                                if ("AUDIO".equals(obj.optString("tag")) && "started".equals(msg)) {
+                                String evTag = obj.optString("tag");
+                                if ("TOGGLE".equals(evTag) && ("start".equals(msg) || "hold_smart_start".equals(msg))) {
                                     uttIdx++;
+                                    uttOpenFromToggle = true;
+                                } else if ("AUDIO".equals(evTag) && "started".equals(msg)) {
+                                    if (!uttOpenFromToggle) uttIdx++;
+                                    uttOpenFromToggle = false;
                                 }
                                 if (uttIdx > 0) obj.put("utterance_id", "u_" + uttIdx);
                                 tl.append(obj.toString()).append("\n");

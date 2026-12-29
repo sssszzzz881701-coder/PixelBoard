@@ -1384,6 +1384,12 @@ public final class ReikoVoicePillOverlay {
                 } catch (Throwable ignored) {}
                 orbMode = true;
                 attachOrb(fallbackCtx);
+                // 29.33: Restore GigaAM flags after removeCurrentPill() inside attachOrb()
+                directGigaSessionActive = isGigaHold;
+                if (isGigaHold) conveyorBadgeActive = true;
+                if (currentGigaBadge != null) {
+                    currentGigaBadge.setGigaMode(conveyorBadgeActive || twoPassRefiningMode || directGigaSessionActive);
+                }
                 if (currentRoot != null) {
                     collapsePillToCompactWaveform();
                     startFrameLoop();
@@ -1391,8 +1397,11 @@ public final class ReikoVoicePillOverlay {
                 }
                 orbMode = false;
                 attachAndStyle(fallbackCtx);
+                // 29.33: Restore GigaAM flags after removeCurrentPill() inside fallback attachAndStyle()
+                directGigaSessionActive = isGigaHold;
+                if (isGigaHold) conveyorBadgeActive = true;
                 if (currentTimerView != null) {
-                    currentTimerView.setText("И✨");
+                    currentTimerView.setText(isGigaHold ? "G✦" : "И✨");
                 }
                 startFrameLoop();
             }
@@ -1654,6 +1663,7 @@ public final class ReikoVoicePillOverlay {
         twoPassRefiningMode = false;
         conveyorBadgeActive = false;
         directGigaSessionActive = false;
+        currentGigaBadge = null;
         currentMarqueeViewport = null;
         currentLeftFade = null;
         marqueeTargetTx = 0f;
@@ -1734,6 +1744,7 @@ public final class ReikoVoicePillOverlay {
         twoPassRefiningMode = false;
         conveyorBadgeActive = false;
         directGigaSessionActive = false;
+        currentGigaBadge = null;
         currentMarqueeViewport = null;
         currentLeftFade = null;
         marqueeTargetTx = 0f;
@@ -1812,6 +1823,7 @@ public final class ReikoVoicePillOverlay {
         badgeLp.rightMargin = -Math.round(4f * d);
         badgeLp.bottomMargin = -Math.round(2f * d);
         gigaBadge.setLayoutParams(badgeLp);
+        currentGigaBadge = gigaBadge;
         gigaBadge.setGigaMode(conveyorBadgeActive || twoPassRefiningMode || directGigaSessionActive);
         gigaBadge.setVisibility(View.VISIBLE);
         orbSlot.addView(gigaBadge);
@@ -3009,7 +3021,7 @@ public final class ReikoVoicePillOverlay {
         }
     }
 
-    /** 29.31: Floating Gemini-style shimmering ✦ (TinyASR) -> G✦ (GigaAM-v4) badge (no circle, dark contour). */
+    /** 29.33: Floating Gemini-style shimmering ✦ (TinyASR) -> G✦ (GigaAM-v4) badge (no circle, dark contour). */
     private static final class GigaAmAiBadgeView extends View {
         private final float density;
         private final Paint letterOutlinePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -3088,7 +3100,7 @@ public final class ReikoVoicePillOverlay {
             shaderMatrix.setTranslate(-shimmerPhase * w * 2f, 0f);
             shimmerShader.setLocalMatrix(shaderMatrix);
 
-            // 29.31: Clean tiny shimmering ✦ for TinyASR; crisp G✦ for GigaAM-v4 (zero T crossbar collision)
+            // 29.33: Clean tiny shimmering ✦ for TinyASR; crisp G✦ for GigaAM-v4 (zero T crossbar collision)
             if (gigaMode) {
                 float textSize = r * 1.46f;
                 letterOutlinePaint.setTextSize(textSize);

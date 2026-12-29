@@ -888,7 +888,7 @@ public final class ReikoVoiceRouter {
         TAP_TOGGLE_MODE.set(false);
         ReikoAiFloatingOverlay.setMicPulseOverlayVisible(GboardTrackpadRuntime.getCurrentIme(), false);
         ReikoVoiceLogger.log(appCtx, "TOGGLE", "hold_smart_start");
-        // 29.31: Hold-to-Talk always runs GigaAM-v4 directly when ready (no auto-download on hold).
+        // 29.33: Hold-to-Talk always runs GigaAM-v4 directly when ready (no auto-download on hold).
         if (ReikoGigaAmEngine.isRuntimeAvailable() && ReikoGigaAmManager.isModelReady(appCtx)) {
             startInAppGigaAmDictation(context, true);
         } else {
@@ -1554,7 +1554,7 @@ public final class ReikoVoiceRouter {
                         decodeQueue.offer(new AudioSegment(null, null, true, "finally"));
                         try { decoderThread.join(1500L); } catch (Throwable ignored) {}
                     }
-                    // 29.31: Prevent RAM leak when Hold-to-Talk/tap is cancelled before any decode finishes
+                    // 29.33: Prevent RAM leak when Hold-to-Talk/tap is cancelled before any decode finishes
                     try {
                         if (ReikoGigaAmEngine.isLoaded()) {
                             ReikoGigaAmEngine.scheduleIdleUnload(appCtx);
@@ -1665,7 +1665,7 @@ public final class ReikoVoiceRouter {
                 && origTrimmed.length() >= 60 && origTrimmed.length() <= 10000;
         final boolean wantImprove = shouldImprove || autoImproveByLen;
         final boolean autoSelfCorrect = llmEnabled
-                && (GboardVoiceSelectorSettings.isLlmAutoSelfCorrectEnabled(appCtx) || autoImproveByLen)
+                && (shouldImprove || GboardVoiceSelectorSettings.isLlmAutoSelfCorrectEnabled(appCtx) || autoImproveByLen)
                 && ReikoLocalLlmEngine.isReadyForInference(appCtx)
                 && (wantImprove || ReikoLocalLlmEngine.hasSelfCorrectionTrigger(origTrimmed));
         if (autoSelfCorrect) {
@@ -2484,7 +2484,7 @@ public final class ReikoVoiceRouter {
                             if (toWrite > 0) debugWavCapture.write(chunk, 0, toWrite);
                         }
                         if (conveyorPendingPcm != null) {
-                            // 29.31: No 180s truncation on live conveyor; guard against pathological >24s single-chunk leak
+                            // 29.33: No 180s truncation on live conveyor; guard against pathological >24s single-chunk leak
                             if (conveyorPendingPcm.size() < 960000 || !conveyorActive) {
                                 conveyorPendingPcm.write(chunk, 0, read);
                             } else {
@@ -2507,7 +2507,7 @@ public final class ReikoVoiceRouter {
                             quietFrames = 0;
                         }
 
-                        // 29.28/29.31 Cold Conveyor: quietly prewarm GigaAM-v4 before threshold, then decode segments in background!
+                        // 29.28/29.33 Cold Conveyor: quietly prewarm GigaAM-v4 before threshold, then decode segments in background!
                         if (gigaAvail && conveyorPendingPcm != null) {
                             double elapsedSec = pcmBytesTotal / 32000.0;
                             if (!gigaPrewarmed && twoPassMinSec > 0 && elapsedSec >= prewarmSec) {
@@ -2624,7 +2624,7 @@ public final class ReikoVoiceRouter {
                                                 }
                                             }));
                                         }
-                                        // 29.31: Overall deadline timeout across all queued conveyor segments
+                                        // 29.33: Overall deadline timeout across all queued conveyor segments
                                         long deadlineMs = SystemClock.uptimeMillis() + Math.max(20000L, conveyorFutures.size() * 6000L);
                                         StringBuilder joined = new StringBuilder();
                                         for (java.util.concurrent.Future<String> fut : conveyorFutures) {
@@ -2647,7 +2647,7 @@ public final class ReikoVoiceRouter {
                                     long dtMs = Math.max(1L, SystemClock.uptimeMillis() - t0);
                                     String rTrim = refined == null ? "" : refined.trim();
                                     String tTrim = finalText.trim();
-                                    // 29.31: Hard safety guard — never overwrite TinyASR if any audio was dropped, errored, or truncated
+                                    // 29.33: Hard safety guard — never overwrite TinyASR if any audio was dropped, errored, or truncated
                                     boolean guardBlocked = (conveyorDroppedBytes > 0L)
                                             || (conveyorDecodeErrors.get() > 0)
                                             || (conveyorSubmittedBytes < pcmBytesTotal - 3200L)

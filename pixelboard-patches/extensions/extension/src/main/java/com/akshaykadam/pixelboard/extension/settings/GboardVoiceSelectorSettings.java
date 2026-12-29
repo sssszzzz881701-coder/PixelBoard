@@ -1034,9 +1034,10 @@ public final class GboardVoiceSelectorSettings {
     }
 
     public static int getModelIdleUnloadMin(Context context) {
-        if (context == null) return 25;
+        // 29.33: Default idle unload reduced from 25 to 5 min (safer vs Android LMK; shared by GigaAM-v4 & local LLM)
+        if (context == null) return 5;
         SharedPreferences p = prefs(context);
-        int v = p == null ? 25 : p.getInt(PREF_MODEL_IDLE_UNLOAD_MIN, 25);
+        int v = p == null ? 5 : p.getInt(PREF_MODEL_IDLE_UNLOAD_MIN, 5);
         if (v < 0) return 0;
         if (v > 60) return 60;
         return v;

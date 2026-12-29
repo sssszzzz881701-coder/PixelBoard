@@ -31,7 +31,11 @@ public final class ReikoTextCorrector {
             + "рейко = Рэйко\n"
             + "фичер реквест = фичер-реквест\n"
             + "гига ам = GigaAM\n"
-            + "говорум = Говорун";
+            + "говорум = Говорун\n"
+            + "display of download = Display off download\n"
+            + "дисплей офф даунлоад = Display off download\n"
+            + "гигачат = GigaChat\n"
+            + "gigachat = GigaChat";
 
     private static final Locale RU = new Locale("ru", "RU");
 

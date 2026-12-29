@@ -3432,14 +3432,21 @@ public final class GboardPatchesSettingsActivity extends Activity
                             }));
                     twoPassRows.add(new GboardPatchesSettingsContract.ActionRow(
                             "Порог включения конвейера",
-                            "Сейчас: " + minSecLabel + " (нажми для смены: От 45 сек / От 55 сек / От 1 мин / От 2 мин / Всегда)",
+                            "Сейчас: " + minSecLabel + " (нажми, чтобы выбрать значение)",
                             twoPassOn,
-                            () -> {
-                                int cur = GboardVoiceSelectorSettings.getTinyAsrTwoPassMinSec(ctx);
-                                int next = (cur == 45) ? 55 : (cur == 55 ? 60 : (cur == 60 ? 120 : (cur == 120 ? 0 : 45)));
-                                GboardVoiceSelectorSettings.setTinyAsrTwoPassMinSec(ctx, next);
-                                renderCurrentScreenSafely();
-                            }));
+                            () -> showChoiceDialog(
+                                    "Порог включения конвейера",
+                                    new String[] { "От 45 сек", "От 55 сек (рекомендуется)", "От 1 мин", "От 2 мин", "Всегда (любая фраза)" },
+                                    new String[] { "45", "55", "60", "120", "0" },
+                                    String.valueOf(GboardVoiceSelectorSettings.getTinyAsrTwoPassMinSec(ctx)),
+                                    null,
+                                    null,
+                                    val -> {
+                                        try {
+                                            GboardVoiceSelectorSettings.setTinyAsrTwoPassMinSec(ctx, Integer.parseInt(val));
+                                        } catch (Throwable ignored) {}
+                                        renderCurrentScreenSafely();
+                                    })));
 
                     List<GboardPatchesSettingsContract.Section> secs = new ArrayList<GboardPatchesSettingsContract.Section>();
                     secs.add(new GboardPatchesSettingsContract.Section("Выбор активного движка (тумблеры)", choiceRows));
@@ -3665,7 +3672,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                             true,
                             () -> showChoiceDialog(
                                     "Выгрузка моделей из памяти",
-                                    new String[] { "Никогда", "Через 2 мин", "Через 5 мин", "Через 10 мин", "Через 15 мин", "Через 25 мин (по умолч.)", "Через 60 мин" },
+                                    new String[] { "Никогда", "Через 2 мин", "Через 5 мин (по умолч.)", "Через 10 мин", "Через 15 мин", "Через 25 мин", "Через 60 мин" },
                                     new String[] { "0", "2", "5", "10", "15", "25", "60" },
                                     String.valueOf(curUnload), null, null,
                                     sel -> {
@@ -4423,7 +4430,7 @@ public final class GboardPatchesSettingsActivity extends Activity
         String llmStatus = com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.getStatusSummary(context);
         engineVoiceRows.add(new GboardPatchesSettingsContract.ToggleRow(
                 "Локальная LLM (кнопка И✦ и оговорки)",
-                "Автовыгрузка из RAM через 2.5 мин простоя. Статус: " + llmStatus,
+                "Автовыгрузка из RAM: " + GboardVoiceSelectorSettings.describeModelIdleUnload(GboardVoiceSelectorSettings.getModelIdleUnloadMin(context)) + ". Статус: " + llmStatus,
                 true,
                 llmOn,
                 value -> {
@@ -5210,10 +5217,10 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> aboutRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Версия сборки: (261228-0925-29.31-TINY) Рэйко",
+                "Версия сборки: (261228-0925-29.33-TINY) Рэйко",
                 "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
                 true,
-                () -> Toast.makeText(context, "Рэйко 261228-0925-29.31-TINY • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+                () -> Toast.makeText(context, "Рэйко 261228-0925-29.33-TINY • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
 
         // 0925-20: Clean thematic grouping + live 3-variant menu switcher (Табы / Хаб 2×2 / Аккордеон)
         String curLayout = GboardVoiceSelectorSettings.getSettingsLayout(context);
@@ -5554,7 +5561,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                 true,
                 () -> showChoiceDialog(
                         "Выгрузка моделей из памяти",
-                        new String[] { "Никогда", "Через 2 мин", "Через 5 мин", "Через 10 мин", "Через 15 мин", "Через 25 мин (по умолч.)", "Через 60 мин" },
+                        new String[] { "Никогда", "Через 2 мин", "Через 5 мин (по умолч.)", "Через 10 мин", "Через 15 мин", "Через 25 мин", "Через 60 мин" },
                         new String[] { "0", "2", "5", "10", "15", "25", "60" },
                         String.valueOf(curUnloadMin),
                         null,

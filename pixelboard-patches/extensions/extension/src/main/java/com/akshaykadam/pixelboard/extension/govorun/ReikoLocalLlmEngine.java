@@ -56,7 +56,7 @@ public final class ReikoLocalLlmEngine {
     public static final String GEMMA3_URL =
             "https://huggingface.co/unsloth/gemma-3-1b-it-GGUF/resolve/main/gemma-3-1b-it-Q4_K_M.gguf";
 
-    public static final long IDLE_UNLOAD_MS = 150_000L;
+    public static final long IDLE_UNLOAD_MS = 300_000L;
 
     private static final Pattern SELF_CORRECTION_TRIGGER = Pattern.compile(
             "(?iu)(?<![\\p{L}])(ой[,\\s]+нет|ой[,\\s]+то\\s+есть|то\\s+есть|а[,\\s]+нет|нет[,\\s]+погоди|нет[,\\s]+подожди|нет[,\\s]+стоп|стоп[,\\s]+нет|точнее|вернее|в\\s+смысле|не\\s+то[,\\s]+а|извини[,\\s]+нет|короче[,\\s]+не)(?![\\p{L}])");
@@ -425,7 +425,7 @@ public final class ReikoLocalLlmEngine {
             if (result != null && !result.trim().isEmpty()) {
                 bumpIdleUnloadTimer();
                 final String cleaned = stripFormattingTags(result.trim());
-                if (isSafeLlmRewrite(input, cleaned)) {
+                if (isSafeLlmRewrite(input, cleaned, mode)) {
                     try {
                         ReikoVoiceLogger.logEvent(app, "LLM", "rewritten",
                                 new JSONObject().put("mode", mode).put("ms", ms).put("out_len", cleaned.length()));
@@ -443,18 +443,24 @@ public final class ReikoLocalLlmEngine {
     }
 
     private static boolean isSafeLlmRewrite(String input, String output) {
+        return isSafeLlmRewrite(input, output, ReikoTextCorrector.MODE_SHORTER);
+    }
+
+    private static boolean isSafeLlmRewrite(String input, String output, int mode) {
         if (output == null || output.isEmpty()) return false;
         if (output.contains("<|im_start|>") || output.contains("<|im_end|>")
                 || output.contains("<|assistant>") || output.contains("<start_of_turn>")
-                || output.contains("<end_of_turn>") || output.contains("<eos>")) {
+                || output.contains("<end_of_turn>") || output.contains("<eos>")
+                || output.contains("<think>") || output.contains("</think>")) {
             return false;
         }
         if (BAD_ASSISTANT_PREFIX.matcher(output).matches()) return false;
         int inLen = Math.max(1, input.trim().length());
         int outLen = output.length();
-        // Self-corrections can shorten text ("завтра ой нет послезавтра" -> "послезавтра"), allow 0.25x..1.45x
+        // 29.33: Protect sentences across FIX / LIGHT / SMOOTH / STYLE (0.65x..1.50x); only MODE_SHORTER allows 0.22x
+        double minRatio = (mode == ReikoTextCorrector.MODE_SHORTER) ? 0.22 : 0.65;
         double ratio = outLen / (double) inLen;
-        if (ratio < 0.22 || ratio > 1.50) return false;
+        if (ratio < minRatio || ratio > 1.50) return false;
         // If input had Cyrillic, output must preserve Cyrillic (prevents language drift)
         boolean inCyr = hasCyrillic(input);
         if (inCyr && !hasCyrillic(output)) return false;
@@ -493,6 +499,8 @@ public final class ReikoLocalLlmEngine {
         int endThink = raw.indexOf("</think>");
         if (endThink >= 0) {
             raw = raw.substring(endThink + 8).trim();
+        } else if (raw.contains("<think>")) {
+            return "";
         }
         raw = raw.replace("<transcript>", "").replace("</transcript>", "")
                 .replace("<|im_start|>", "").replace("<|im_end|>", "")
@@ -629,7 +637,7 @@ public final class ReikoLocalLlmEngine {
             ip = applyInferParam(inferCls, ip, "withTemperature", "setTemperature", float.class, 0.1f);
             ip = applyInferParam(inferCls, ip, "withNPredict", "setNPredict", int.class, maxTokens);
             ip = applyInferParam(inferCls, ip, "withTopK", "setTopK", int.class, 64);
-            ip = applyInferParam(inferCls, ip, "withRepeatPenalty", "setRepeatPenalty", float.class, 1.0f);
+            ip = applyInferParam(inferCls, ip, "withRepeatPenalty", "setRepeatPenalty", float.class, 1.15f);
             Object ipStops = applyInferParam(inferCls, ip, "withStopStrings", "setStopStrings", String[].class, stopStrings);
             if (ipStops == ip) {
                 ipStops = applyInferParam(inferCls, ip, "withStopStrings", "setStopStrings", java.util.Collection.class, java.util.Arrays.asList(stopStrings));
