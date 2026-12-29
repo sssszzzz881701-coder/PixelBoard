@@ -62,7 +62,7 @@ public final class ReikoLocalLlmEngine {
             "(?iu)(?<![\\p{L}])(ой[,\\s]+нет|ой[,\\s]+то\\s+есть|то\\s+есть|а[,\\s]+нет|нет[,\\s]+погоди|нет[,\\s]+подожди|нет[,\\s]+стоп|стоп[,\\s]+нет|точнее|вернее|в\\s+смысле|не\\s+то[,\\s]+а|извини[,\\s]+нет|короче[,\\s]+не)(?![\\p{L}])");
 
     private static final Pattern BAD_ASSISTANT_PREFIX = Pattern.compile(
-            "(?iu)^(конечно|вот\\s+исправленн|исправленный\\s+текст|я\\s+могу|как\\s+ии|привет[!,.]|хорошо[,!.]|sure[,!]|here\\s+is)\\b.*");
+            "(?iu)^(конечно|обязательно|разумеется|без\\s+проблем|готово|извините|не\\s+могу|да,\\s*конечно|вот\\s+исправленн|исправленный\\s+текст|я\\s+могу|как\\s+ии|привет[!,.]|хорошо[,!.]|sure[,!]|here\\s+is)\\b.*");
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final ExecutorService LLM_EXEC = Executors.newSingleThreadExecutor(r -> {
@@ -148,14 +148,34 @@ public final class ReikoLocalLlmEngine {
         return f.exists() && f.length() > 100L * 1024L * 1024L;
     }
 
+    private static volatile String lastLlamaInitError = "";
+
+    public static String getLastLlamaInitError() {
+        return lastLlamaInitError == null ? "" : lastLlamaInitError;
+    }
+
+    public static boolean isDownloading() {
+        return DOWNLOADING.get();
+    }
+
     private static String resolveLlamaPackage() {
         String[] pkgs = new String[] { "net.ladenthin.llama", "de.kherud.llama" };
+        StringBuilder errs = new StringBuilder();
+        ClassLoader cl = ReikoLocalLlmEngine.class.getClassLoader();
         for (String pkg : pkgs) {
             try {
-                Class.forName(pkg + ".LlamaModel");
+                Class.forName(pkg + ".LlamaModel", false, cl);
+                lastLlamaInitError = "";
                 return pkg;
-            } catch (Throwable ignored) {}
+            } catch (Throwable t) {
+                if (errs.length() > 0) errs.append("; ");
+                errs.append(pkg).append(": ").append(t.getClass().getSimpleName());
+                if (t.getMessage() != null && !t.getMessage().isEmpty()) {
+                    errs.append("(").append(t.getMessage()).append(")");
+                }
+            }
         }
+        lastLlamaInitError = errs.toString();
         return null;
     }
 
@@ -186,8 +206,10 @@ public final class ReikoLocalLlmEngine {
         String modelLabel = describeModel(GboardVoiceSelectorSettings.getLocalLlmModel(ctx));
         if (isModelDownloaded(ctx)) {
             long mb = Math.max(1L, getActiveModelFile(ctx).length() / (1024L * 1024L));
-            String rt = isNativeLlamaRuntimeAvailable() ? "llama.cpp OK" : "нужен llama-сервер";
-            String ram = isLoadedInRam() ? "в RAM · автовыгрузка 2.5 мин" : "на диске (0 МБ RAM)";
+            String rt = isNativeLlamaRuntimeAvailable() ? "llama.cpp OK" : "нет встроенного llama.cpp (нужен HTTP-сервер)";
+            int unloadMin = GboardVoiceSelectorSettings.getModelIdleUnloadMin(ctx);
+            String unloadDesc = unloadMin <= 0 ? "без выгрузки" : ("выгрузка " + unloadMin + " мин");
+            String ram = isLoadedInRam() ? ("в RAM · " + unloadDesc) : "на диске (0 МБ RAM)";
             return modelLabel + " · " + mb + " МБ · " + rt + " · " + ram;
         }
         if (isLocalEndpointConfigured(ctx)) {
@@ -422,6 +444,11 @@ public final class ReikoLocalLlmEngine {
 
     private static boolean isSafeLlmRewrite(String input, String output) {
         if (output == null || output.isEmpty()) return false;
+        if (output.contains("<|im_start|>") || output.contains("<|im_end|>")
+                || output.contains("<|assistant>") || output.contains("<start_of_turn>")
+                || output.contains("<end_of_turn>") || output.contains("<eos>")) {
+            return false;
+        }
         if (BAD_ASSISTANT_PREFIX.matcher(output).matches()) return false;
         int inLen = Math.max(1, input.trim().length());
         int outLen = output.length();
@@ -467,7 +494,14 @@ public final class ReikoLocalLlmEngine {
         if (endThink >= 0) {
             raw = raw.substring(endThink + 8).trim();
         }
-        raw = raw.replace("<transcript>", "").replace("</transcript>", "").trim();
+        raw = raw.replace("<transcript>", "").replace("</transcript>", "")
+                .replace("<|im_start|>", "").replace("<|im_end|>", "")
+                .replace("<|assistant>", "").replace("</|end>", "")
+                .replace("<start_of_turn>", "").replace("<end_of_turn>", "")
+                .replace("<eos>", "").replace("<bos>", "").trim();
+        if (raw.startsWith("model\n")) {
+            raw = raw.substring(6).trim();
+        }
         if (raw.startsWith("\"") && raw.endsWith("\"") && raw.length() >= 2) {
             raw = raw.substring(1, raw.length() - 1).trim();
         }
@@ -522,15 +556,43 @@ public final class ReikoLocalLlmEngine {
         return null;
     }
 
+
+    private static Class<?> resolveLlamaClass(String pkg, String simpleName) throws ClassNotFoundException {
+        ClassLoader cl = ReikoLocalLlmEngine.class.getClassLoader();
+        try {
+            return Class.forName(pkg + ".parameters." + simpleName, true, cl);
+        } catch (ClassNotFoundException ignored) {
+            return Class.forName(pkg + "." + simpleName, true, cl);
+        }
+    }
+
+    private static Object applyInferParam(Class<?> inferCls, Object ip, String withName, String setName, Class<?> argType, Object val) {
+        try {
+            Object updated = inferCls.getMethod(withName, argType).invoke(ip, val);
+            return updated != null ? updated : ip;
+        } catch (Throwable ignored) {
+            try {
+                Object updated = inferCls.getMethod(setName, argType).invoke(ip, val);
+                return updated != null ? updated : ip;
+            } catch (Throwable ignored2) {
+                return ip;
+            }
+        }
+    }
+
     private static String callInProcessLlama(Context app, String userText, int mode) throws Exception {
         File modelFile = getActiveModelFile(app);
         if (!modelFile.exists()) return null;
         String path = modelFile.getAbsolutePath();
+        String activeModelId = GboardVoiceSelectorSettings.getLocalLlmModel(app);
+        boolean isGemma3 = MODEL_GEMMA3_1B.equals(activeModelId)
+                || path.toLowerCase(Locale.US).contains("gemma");
         String pkg = resolveLlamaPackage();
         if (pkg == null) throw new IllegalStateException("llama-android runtime not bundled");
-        Class<?> paramsCls = Class.forName(pkg + ".ModelParameters");
-        Class<?> modelCls = Class.forName(pkg + ".LlamaModel");
-        Class<?> inferCls = Class.forName(pkg + ".InferenceParameters");
+        ClassLoader cl = ReikoLocalLlmEngine.class.getClassLoader();
+        Class<?> paramsCls = resolveLlamaClass(pkg, "ModelParameters");
+        Class<?> modelCls = Class.forName(pkg + ".LlamaModel", true, cl);
+        Class<?> inferCls = resolveLlamaClass(pkg, "InferenceParameters");
 
         synchronized (MODEL_LOCK) {
             if (loadedNativeModel == null || !path.equals(loadedModelPath)) {
@@ -542,16 +604,37 @@ public final class ReikoLocalLlmEngine {
                 paramsCls.getMethod("setModel", String.class).invoke(mp, path);
                 try { paramsCls.getMethod("setCtxSize", int.class).invoke(mp, 1024); } catch (Throwable ignored) {}
                 try { paramsCls.getMethod("setThreads", int.class).invoke(mp, 4); } catch (Throwable ignored) {}
+                try { paramsCls.getMethod("setThreadsBatch", int.class).invoke(mp, 4); } catch (Throwable ignored) {}
                 Constructor<?> ctor = modelCls.getConstructor(paramsCls);
                 loadedNativeModel = ctor.newInstance(mp);
                 loadedModelPath = path;
             }
-            String prompt = "<|im_start|>system\n" + buildSystemPrompt(mode)
-                    + "<|im_end|>\n<|im_start|>user\n/no_think\n<transcript>" + userText
-                    + "</transcript><|im_end|>\n<|im_start|>assistant\n";
+            String prompt;
+            String[] stopStrings;
+            if (isGemma3) {
+                // 29.28: Official Gemma 3 instruction template (no system role, dual EOS)
+                prompt = "<bos><start_of_turn>user\n" + buildSystemPrompt(mode)
+                        + "\n\n<transcript>" + userText
+                        + "</transcript><end_of_turn>\n<start_of_turn>model\n";
+                stopStrings = new String[] { "<end_of_turn>", "<eos>", "<start_of_turn>" };
+            } else {
+                prompt = "<|im_start|>system\n" + buildSystemPrompt(mode)
+                        + "<|im_end|>\n<|im_start|>user\n/no_think\n<transcript>" + userText
+                        + "</transcript><|im_end|>\n<|im_start|>assistant\n";
+                stopStrings = new String[] { "<|im_end|>", "<|im_start|>" };
+            }
             Object ip = inferCls.getConstructor(String.class).newInstance(prompt);
-            try { inferCls.getMethod("setTemperature", float.class).invoke(ip, 0.0f); } catch (Throwable ignored) {}
-            try { inferCls.getMethod("setNPredict", int.class).invoke(ip, Math.max(64, Math.min(384, (int) Math.ceil(userText.length() * 1.25) + 24))); } catch (Throwable ignored) {}
+            int maxTokens = Math.max(48, Math.min(320, (int) Math.ceil(userText.length() * 1.25) + 24));
+            // 29.28: llama.cpp 6.0.0 InferenceParameters is immutable (with* returns new instance!)
+            ip = applyInferParam(inferCls, ip, "withTemperature", "setTemperature", float.class, 0.1f);
+            ip = applyInferParam(inferCls, ip, "withNPredict", "setNPredict", int.class, maxTokens);
+            ip = applyInferParam(inferCls, ip, "withTopK", "setTopK", int.class, 64);
+            ip = applyInferParam(inferCls, ip, "withRepeatPenalty", "setRepeatPenalty", float.class, 1.0f);
+            Object ipStops = applyInferParam(inferCls, ip, "withStopStrings", "setStopStrings", String[].class, stopStrings);
+            if (ipStops == ip) {
+                ipStops = applyInferParam(inferCls, ip, "withStopStrings", "setStopStrings", java.util.Collection.class, java.util.Arrays.asList(stopStrings));
+            }
+            ip = ipStops;
             Object out = modelCls.getMethod("complete", inferCls).invoke(loadedNativeModel, ip);
             return out instanceof String ? (String) out : null;
         }

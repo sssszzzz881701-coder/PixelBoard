@@ -9,7 +9,7 @@ on:
       release_tag:
         description: "Release tag (e.g. v1.4.2-voice-step4-eva14-0925-29.21)"
         required: true
-        default: "v1.4.2-voice-step4-eva14-0925-29.21"
+        default: "v1.4.2-voice-step4-eva14-0925-29.28-tiny"
 permissions:
   contents: write
   packages: read
@@ -30,9 +30,9 @@ jobs:
         uses: actions/checkout@v4
       - name: Resolve Release Tag & APK Filename
         run: |
-          BUILD_CODE="261228-0925-29.21"
+          BUILD_CODE="261228-0925-29.28-TINY"
           PATCH_VERSION="$(grep -E '^version\s*=' pixelboard-patches/gradle.properties | cut -d'=' -f2 | tr -d ' ')"
-          APK_FILENAME="(${BUILD_CODE}) Reiko.apk"
+          APK_FILENAME="29.28_TINYASR_TEST_261228-0925_Reiko.apk"
           echo "BUILD_CODE=$BUILD_CODE" >> "$GITHUB_ENV"
           echo "PATCH_VERSION=$PATCH_VERSION" >> "$GITHUB_ENV"
           echo "APK_FILENAME=$APK_FILENAME" >> "$GITHUB_ENV"
@@ -87,33 +87,68 @@ jobs:
           else
             echo "::warning::sherpa-onnx AAR could not be downloaded; GigaAM-v4 runtime will be unavailable."
           fi
-      - name: Download llama-android 6.0.0 AAR (arm64-v8a llama.cpp for Qwen3-1.7B / Qwen3.5-2B)
-        timeout-minutes: 4
+      - name: Download llama-android 6.0.0 AAR + llama-6.0.0 core JAR + Jackson (arm64-v8a llama.cpp)
+        timeout-minutes: 5
         run: |
+          set -e
           mkdir -p pixelboard-patches/extensions/extension/libs work/llama-extract work/llama-jni/lib/arm64-v8a
           LLAMA_AAR="pixelboard-patches/extensions/extension/libs/llama-android-6.0.0.aar"
-          if curl --retry 3 -fsSL -o "$LLAMA_AAR" "https://repo1.maven.org/maven2/net/ladenthin/llama-android/6.0.0/llama-android-6.0.0.aar"; then
-            test -s "$LLAMA_AAR"
-            unzip -tq "$LLAMA_AAR" classes.jar 'jni/arm64-v8a/*.so'
-            unzip -o "$LLAMA_AAR" classes.jar -d work/llama-extract
-            if [ -s work/llama-extract/classes.jar ]; then
-              cp work/llama-extract/classes.jar pixelboard-patches/extensions/extension/libs/llama-android-classes.jar
+          curl --retry 3 -fsSL -o "$LLAMA_AAR" "https://repo1.maven.org/maven2/net/ladenthin/llama-android/6.0.0/llama-android-6.0.0.aar"
+          test -s "$LLAMA_AAR"
+          unzip -o "$LLAMA_AAR" classes.jar -d work/llama-extract || true
+          HAS_LLAMA_MODEL=0
+          if [ -s work/llama-extract/classes.jar ]; then
+            cp work/llama-extract/classes.jar pixelboard-patches/extensions/extension/libs/llama-android-classes.jar
+            if unzip -l work/llama-extract/classes.jar | grep -q "LlamaModel.class"; then
+              HAS_LLAMA_MODEL=1
+              echo "LlamaModel.class found inside llama-android-classes.jar"
             fi
-            unzip -o -j "$LLAMA_AAR" "jni/arm64-v8a/*.so" -d work/llama-jni/lib/arm64-v8a || true
-            if ls work/llama-jni/lib/arm64-v8a/*.so >/dev/null 2>&1; then
-              (cd work/llama-jni && zip -u -0 -r "$GITHUB_WORKSPACE/work/gboard-merged.apk" lib/arm64-v8a/*.so)
-              echo "Injected llama-android arm64-v8a native libs into gboard-merged.apk:"
-              ls -lh work/llama-jni/lib/arm64-v8a/
-            fi
-          else
-            echo "::warning::llama-android AAR could not be downloaded; local LLM will use loopback endpoint or 0ms fallback."
           fi
-          # 29.18-fix1: llama-android-classes.jar already bundles net.ladenthin.llama.*; pull only slf4j-api
-          if curl --retry 3 -fsSL -o "pixelboard-patches/extensions/extension/libs/slf4j-api.jar" "https://repo1.maven.org/maven2/org/slf4j/slf4j-api/2.0.16/slf4j-api-2.0.16.jar"; then
-            echo "Downloaded slf4j-api-2.0.16.jar ($(du -h pixelboard-patches/extensions/extension/libs/slf4j-api.jar | cut -f1))"
-          else
-            rm -f "pixelboard-patches/extensions/extension/libs/slf4j-api.jar"
+          if [ "$HAS_LLAMA_MODEL" -eq 0 ]; then
+            echo "LlamaModel.class not in AAR classes.jar; downloading net.ladenthin:llama:6.0.0 JAR..."
+            curl --retry 3 -fsSL -o "pixelboard-patches/extensions/extension/libs/llama-core.jar"               "https://repo1.maven.org/maven2/net/ladenthin/llama/6.0.0/llama-6.0.0.jar"
+            unzip -l pixelboard-patches/extensions/extension/libs/llama-core.jar | grep -q "LlamaModel.class"
+            echo "Verified LlamaModel.class inside llama-core.jar!"
           fi
+          unzip -o -j "$LLAMA_AAR" "jni/arm64-v8a/*.so" -d work/llama-jni/lib/arm64-v8a
+          ls -lh work/llama-jni/lib/arm64-v8a/
+          (cd work/llama-jni && zip -u -0 -r "$GITHUB_WORKSPACE/work/gboard-merged.apk" lib/arm64-v8a/*.so)
+          # Runtime deps of net.ladenthin:llama:6.0.0 (Jackson 2.18.2 Java-8 + slf4j-api)
+          curl --retry 3 -fsSL -o "pixelboard-patches/extensions/extension/libs/jackson-databind.jar"             "https://repo1.maven.org/maven2/com/fasterxml/jackson/core/jackson-databind/2.18.2/jackson-databind-2.18.2.jar"
+          curl --retry 3 -fsSL -o "pixelboard-patches/extensions/extension/libs/jackson-core.jar"             "https://repo1.maven.org/maven2/com/fasterxml/jackson/core/jackson-core/2.18.2/jackson-core-2.18.2.jar"
+          curl --retry 3 -fsSL -o "pixelboard-patches/extensions/extension/libs/jackson-annotations.jar"             "https://repo1.maven.org/maven2/com/fasterxml/jackson/core/jackson-annotations/2.18.2/jackson-annotations-2.18.2.jar"
+          curl --retry 3 -fsSL -o "pixelboard-patches/extensions/extension/libs/slf4j-api.jar"             "https://repo1.maven.org/maven2/org/slf4j/slf4j-api/2.0.16/slf4j-api-2.0.16.jar"
+          ls -lh pixelboard-patches/extensions/extension/libs/*.jar
+      - name: Build & inject Telegram TinyASR native libtinyasr_jni.so (arm64-v8a)
+        timeout-minutes: 8
+        run: |
+          set -e
+          mkdir -p work/tinyasr-jni/lib/arm64-v8a
+          if ! command -v cargo >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup target add aarch64-linux-android
+          NDK_DIR="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}"
+          if [ -z "$NDK_DIR" ] || [ ! -d "$NDK_DIR" ]; then
+            NDK_DIR="$(ls -d "${ANDROID_SDK_ROOT:-$ANDROID_HOME}"/ndk/* 2>/dev/null | sort -V | tail -n 1 || true)"
+          fi
+          if [ -z "$NDK_DIR" ] || [ ! -d "$NDK_DIR" ]; then
+            sdkmanager --install "ndk;27.2.12479018"
+            NDK_DIR="${ANDROID_SDK_ROOT:-$ANDROID_HOME}/ndk/27.2.12479018"
+          fi
+          TOOLCHAIN="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          CC="$TOOLCHAIN/aarch64-linux-android26-clang"
+          AR="$TOOLCHAIN/llvm-ar"
+          git clone --depth 1 https://github.com/dkaraush/tinyasr.git work/tinyasr
+          (
+            cd work/tinyasr
+            CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC"             CARGO_TARGET_AARCH64_LINUX_ANDROID_AR="$AR"             RUSTFLAGS="-C target-feature=+neon"             cargo build --release --target aarch64-linux-android --features c-api
+          )
+          "$CC" -shared -fPIC -O3 -Iwork/tinyasr/include             tools/tinyasr_jni.c             work/tinyasr/target/aarch64-linux-android/release/libtinyasr.a             -Wl,--gc-sections -Wl,-z,max-page-size=16384 -llog -lm -ldl             -o work/tinyasr-jni/lib/arm64-v8a/libtinyasr_jni.so
+          "$TOOLCHAIN/llvm-strip" --strip-unneeded work/tinyasr-jni/lib/arm64-v8a/libtinyasr_jni.so || true
+          (cd work/tinyasr-jni && zip -u -0 -r "$GITHUB_WORKSPACE/work/gboard-merged.apk" lib/arm64-v8a/libtinyasr_jni.so)
+          ls -lh work/tinyasr-jni/lib/arm64-v8a/libtinyasr_jni.so
       - name: Clean unused denoiser file from overlay branch
         run: |
           rm -f pixelboard-patches/extensions/extension/src/main/java/com/akshaykadam/pixelboard/extension/govorun/ReikoSpeechDenoiser.java

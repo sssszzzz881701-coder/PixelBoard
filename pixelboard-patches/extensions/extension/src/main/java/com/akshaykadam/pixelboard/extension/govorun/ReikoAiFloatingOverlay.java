@@ -146,7 +146,7 @@ public final class ReikoAiFloatingOverlay {
         try {
             SharedPreferences sp = ctx.getSharedPreferences(PREF_AI_OVERLAY, Context.MODE_PRIVATE);
             int m = sp.getInt(KEY_SWIPE_UP_MODE, ReikoTextCorrector.MODE_FIX);
-            if (m < ReikoTextCorrector.MODE_FIX || m > ReikoTextCorrector.MODE_LIGHT) {
+            if (m < ReikoTextCorrector.MODE_FIX || m > ReikoTextCorrector.MODE_SHORTER) {
                 return ReikoTextCorrector.MODE_FIX;
             }
             return m;
@@ -984,13 +984,14 @@ public final class ReikoAiFloatingOverlay {
                 @Override
                 public void onResult(String rewritten, boolean usedLlm, long elapsedMs) {
                     stopAiProcessingPulse();
-                    commitCorrectedSelection(ime, finalSrc, rewritten, mode, usedLlm);
+                    String out = ReikoTextCorrector.applyPunctuationMode(ime, rewritten);
+                    commitCorrectedSelection(ime, finalSrc, out, mode, usedLlm);
                 }
             });
             return;
         }
 
-        String improved = ReikoTextCorrector.correct(finalSrc, mode);
+        String improved = ReikoTextCorrector.applyPunctuationMode(ime, ReikoTextCorrector.correct(finalSrc, mode));
         commitCorrectedSelection(ime, finalSrc, improved, mode, false);
     }
 
@@ -1306,7 +1307,7 @@ public final class ReikoAiFloatingOverlay {
         micLinkPopup = null;
     }
 
-    private static void removeStatusPillOnly() {
+    public static void removeStatusPillOnly() {
         MAIN.removeCallbacks(HIDE_STATUS_PILL_RUNNABLE);
         try {
             if (statusPillPopup != null && statusPillPopup.isShowing()) {
@@ -1731,9 +1732,10 @@ public final class ReikoAiFloatingOverlay {
                 float r = minR + (maxR - minR) * p;
                 int alpha = Math.round(225f * (1f - p));
                 if (alpha > 4) {
+                    // 29.28: Pure pink (#F472B6) + red-pink (#F43F5E) ripple rings (no turquoise)
                     ringPaint.setColor(i == 0
-                            ? Color.argb(alpha, 217, 70, 239)
-                            : Color.argb(alpha, 236, 72, 153));
+                            ? Color.argb(alpha, 244, 114, 182)
+                            : Color.argb(alpha, 244, 63, 94));
                     canvas.drawCircle(cx, cy, r, ringPaint);
                 }
             }

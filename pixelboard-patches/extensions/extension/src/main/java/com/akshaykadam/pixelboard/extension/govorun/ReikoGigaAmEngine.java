@@ -78,6 +78,39 @@ public final class ReikoGigaAmEngine {
     public static boolean isDecodeBusy() {
         return DECODE_LOCK.isLocked();
     }
+
+    public static boolean isLoaded() {
+        return cachedRecognizer != null;
+    }
+
+    /** 29.28: Immediately free GigaAM-v4 (~740 MB) from RAM when user disables 2-Pass/Conveyor. */
+    public static void unloadNow(final Context ctx) {
+        IDLE_MAIN.removeCallbacks(GIGAAM_IDLE_UNLOAD);
+        final Context app = ctx != null ? ctx.getApplicationContext() : lastEngineAppCtx;
+        Thread t = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                if (!DECODE_LOCK.tryLock()) return;
+                try {
+                    if (cachedRecognizer != null) {
+                        Object old = cachedRecognizer;
+                        cachedRecognizer = null;
+                        cachedConfigKey = null;
+                        releaseQuietly(old);
+                        try {
+                            if (app != null) {
+                                ReikoVoiceLogger.log(app, "GIGAAM", "unloaded_ram manual_toggle");
+                            }
+                        } catch (Throwable ignored) {}
+                    }
+                } finally {
+                    DECODE_LOCK.unlock();
+                }
+            }
+        }, "ReikoGigaAmUnloadNow");
+        t.setDaemon(true);
+        t.start();
+    }
     private static final AtomicInteger INIT_COUNT = new AtomicInteger(0);
     private static final AtomicBoolean PREWARMING = new AtomicBoolean(false);
 

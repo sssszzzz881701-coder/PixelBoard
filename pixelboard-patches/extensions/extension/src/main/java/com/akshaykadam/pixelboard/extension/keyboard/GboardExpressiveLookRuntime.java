@@ -143,7 +143,7 @@ public final class GboardExpressiveLookRuntime {
                         View childMenu = findShownViewByIdName(child, MENU_KEY_ID);
                         View childMic = findShownViewByIdName(child, MIC_KEY_ID);
                         styleSunburst(childMenu);
-                        styleSunburst(childMic);
+                        styleMicSunburst(childMic);
                         applyReikoMicBadge(childMic);
                         if (childMenu != null) {
                             menu = childMenu;
@@ -158,7 +158,7 @@ public final class GboardExpressiveLookRuntime {
                     menu = menuKey.get();
                     mic = micKey.get();
                     styleSunburst(menu);
-                    styleSunburst(mic);
+                    styleMicSunburst(mic);
                     applyReikoMicBadge(mic);
                 }
                 hideTopDivider(emojiRow.get());
@@ -982,7 +982,8 @@ public final class GboardExpressiveLookRuntime {
                 String eng = GboardVoiceSelectorSettings.getActiveEngine(ctx);
                 boolean intercept = ReikoVoiceRouter.isGovorunListening()
                         || GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(eng)
-                        || GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(eng);
+                        || GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(eng)
+                        || GboardVoiceSelectorSettings.ENGINE_TINYASR.equals(eng);
                 int action = event.getActionMasked();
                 if (action == MotionEvent.ACTION_DOWN) {
                     com.akshaykadam.pixelboard.extension.govorun.ReikoVoiceLogger.startTrace("view");
@@ -1119,6 +1120,38 @@ public final class GboardExpressiveLookRuntime {
             }
         }
         return null;
+    }
+
+    /** 29.27: Layer 1 Vaporwave deep pastel turquoise sunburst ONLY for the mic button (never touches left menu or shared cache). */
+    private static void styleMicSunburst(View button) {
+        if (button == null || !button.isAttachedToWindow()
+                || button.getVisibility() != View.VISIBLE) {
+            return;
+        }
+        String eng = GboardVoiceSelectorSettings.getActiveEngine(button.getContext());
+        boolean isReikoEng = GboardVoiceSelectorSettings.ENGINE_TINYASR.equals(eng)
+                || GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(eng)
+                || GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(eng);
+        if (!isReikoEng) {
+            styleSunburst(button, false);
+            return;
+        }
+        // 29.28: Pure pink mic button without turquoise backdrop
+        boolean active = ReikoVoiceRouter.isGovorunListening();
+        int fillColor = active ? 0xFF5A1E46 : 0xFF3A1630;
+        int iconColor = active ? 0xFFFF78C4 : 0xFFFF66B2;
+        Drawable existingBg = button.getBackground();
+        if (existingBg instanceof SunburstRipple) {
+            ((SunburstRipple) existingBg).updateColors(fillColor, iconColor);
+        } else {
+            button.setBackground(new SunburstRipple(fillColor, iconColor, button, false));
+        }
+        if (button instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) button;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                clearDecoration(group.getChildAt(i), iconColor, false);
+            }
+        }
     }
 
     private static void styleSunburst(View button) {

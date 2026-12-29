@@ -1,6 +1,10 @@
 package com.akshaykadam.pixelboard.extension.govorun;
 
+import android.animation.ArgbEvaluator;
+import android.animation.ValueAnimator;
 import android.app.Dialog;
+import android.text.Editable;
+import android.widget.ScrollView;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -100,6 +104,19 @@ public final class ReikoVoicePillOverlay {
     private static final float TW_DISSOLVE_DURATION_SEC = 0.32f;
     private static final int TW_PAGE_SOFT_LIMIT = 46;
     private static boolean twoLineMode = false;
+    private static boolean telegram3LineMode = true;
+    private static int liveTailAccentColor = 0xFF5EB8FF;
+    private static LiveRollerScrollView currentRollerScroll;
+    private static VerticalFadeScrollContainer currentRollerFadeContainer;
+    private static GigaAmAiBadgeView currentGigaBadge;
+    private static float rollerCurrentY = 0f;
+    private static float rollerTargetY = 0f;
+    private static boolean rollerLerpActive = false;
+    private static String lastRollerSettled = "";
+    private static String lastRollerTail = "";
+    private static ForegroundColorSpan liveTailSpan;
+    private static volatile boolean twoPassRefiningMode = false;
+    private static volatile boolean conveyorBadgeActive = false;
     private static long lastFrameNanos = 0L;
     private static java.lang.reflect.Method cachedSetFrameRateMethod = null;
     private static String lastMistChunk = "";
@@ -164,25 +181,41 @@ public final class ReikoVoicePillOverlay {
                 if (currentOrbPulse != null) {
                     currentOrbPulse.stepAndInvalidate(smoothedEnergy, decodingMode);
                 }
+                if (currentGigaBadge != null && currentGigaBadge.getVisibility() == View.VISIBLE) {
+                    currentGigaBadge.stepAndInvalidate(dtSec);
+                }
                 if (currentCloudBg != null) {
-                    // Scale ONLY the background cloud layer on GPU — text stays crisp and steady!
+                    // 29.28: Keep borderless cloud steady during normal dictation (zero distracting breathing);
+                    // keep warning red pulse strictly gated to near-limit warning.
                     long upMs = SystemClock.uptimeMillis();
                     if (warningFlickerMode && !decodingMode) {
                         float flash = 0.5f + 0.5f * (float) Math.sin(upMs * 0.016);
-                        float scale = 1.02f + flash * 0.09f + smoothedEnergy * BREATH_AMP;
+                        float scale = 1.01f + flash * 0.05f;
                         currentCloudBg.setScaleX(scale);
-                        currentCloudBg.setScaleY(scale * (1.0f + flash * 0.04f));
-                        currentCloudBg.setAlpha(0.70f + flash * 0.30f);
+                        currentCloudBg.setScaleY(scale);
+                        currentCloudBg.setAlpha(0.76f + flash * 0.24f);
                         currentCloudBg.setWarningRed(true);
                     } else {
-                        float idleBreath = 0.018f * (float) Math.sin(upMs / 420.0);
-                        float scale = 1.0f + idleBreath + smoothedEnergy * BREATH_AMP;
-                        currentCloudBg.setScaleX(scale);
-                        currentCloudBg.setScaleY(scale * (1.0f + smoothedEnergy * 0.025f));
-                        currentCloudBg.setAlpha(Math.min(1.0f, 0.92f + smoothedEnergy * 0.08f));
+                        if (currentCloudBg.getScaleX() != 1.0f) currentCloudBg.setScaleX(1.0f);
+                        if (currentCloudBg.getScaleY() != 1.0f) currentCloudBg.setScaleY(1.0f);
+                        if (currentCloudBg.getAlpha() != 1.0f) currentCloudBg.setAlpha(1.0f);
                         currentCloudBg.setWarningRed(false);
                     }
                     currentCloudBg.setDecoding(decodingMode);
+                }
+                if (telegram3LineMode && currentRollerScroll != null && rollerLerpActive) {
+                    float diff = rollerTargetY - rollerCurrentY;
+                    if (Math.abs(diff) <= 0.6f) {
+                        rollerCurrentY = rollerTargetY;
+                        rollerLerpActive = false;
+                    } else {
+                        float lerpAlpha = 1f - (float) Math.pow(1f - 0.16f, dtNorm);
+                        rollerCurrentY += diff * lerpAlpha;
+                    }
+                    int nextY = Math.max(0, Math.round(rollerCurrentY));
+                    if (currentRollerScroll.getScrollY() != nextY) {
+                        currentRollerScroll.scrollTo(0, nextY);
+                    }
                 }
                 // 29.15: 120 Hz GPU teleprompter (default 1-line from 27/28) or optional 2-line smooth view
                 if (hasPartialText && !decodingMode && currentOrbLabel != null) {
@@ -208,7 +241,7 @@ public final class ReikoVoicePillOverlay {
                         } else if (diff != 0f) {
                             currentOrbLabel.setTranslationX(marqueeCurrentTx = marqueeTargetTx);
                         }
-                    } else {
+                    } else if (!telegramLiveActive) {
                         stepDissolveTypewriter(dtSec);
                     }
                 }
@@ -441,56 +474,7 @@ public final class ReikoVoicePillOverlay {
                     resetDissolveTypewriter();
                     currentOrbLabel.setTranslationX(0f);
                     // Switch cloud to fixed width ONCE on first word so waveform stays locked left!
-                    if (currentRoot != null && currentContent != null && currentMarqueeViewport != null) {
-                        int screenW = currentHost != null && currentHost.getWidth() > 0 ? currentHost.getWidth() : currentRoot.getContext().getResources().getDisplayMetrics().widthPixels;
-                        int fixedW = Math.round(screenW * (GboardVoiceSelectorSettings.getCloudWidthPct(currentRoot.getContext()) / 100f));
-                        if (currentCloudDialog != null && currentCloudDialog.isShowing() && currentCloudDialog.getWindow() != null) {
-                            int popX = Math.max(0, (screenW - fixedW) / 2);
-                            try {
-                                Window dw = currentCloudDialog.getWindow();
-                                WindowManager.LayoutParams lp = dw.getAttributes();
-                                lp.x = popX;
-                                lp.y = currentCloudPopupTopPx;
-                                lp.width = fixedW;
-                                lp.height = currentCloudPopupHeightPx;
-                                dw.setAttributes(lp);
-                            } catch (Throwable ignored) {}
-                        } else {
-                            ViewGroup.LayoutParams rlp = currentRoot.getLayoutParams();
-                            if (rlp != null) {
-                                rlp.width = fixedW;
-                                currentRoot.setLayoutParams(rlp);
-                            }
-                        }
-                        ViewGroup.LayoutParams clp = currentContent.getLayoutParams();
-                        if (clp != null) {
-                            clp.width = ViewGroup.LayoutParams.MATCH_PARENT;
-                            currentContent.setLayoutParams(clp);
-                        }
-                        currentContent.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-                        LinearLayout.LayoutParams vlp = (LinearLayout.LayoutParams) currentMarqueeViewport.getLayoutParams();
-                        if (vlp != null) {
-                            vlp.width = 0;
-                            vlp.weight = 1f;
-                            currentMarqueeViewport.setLayoutParams(vlp);
-                        }
-                    }
-                    if (currentOrbPulse != null) {
-                        currentOrbPulse.animate().translationX(0f).setDuration(120L).start();
-                    }
-                    if (currentMarqueeViewport != null) {
-                        currentMarqueeViewport.setVisibility(View.VISIBLE);
-                    }
-                    if (currentOrbLabel.getVisibility() != View.VISIBLE) {
-                        currentOrbLabel.setVisibility(View.VISIBLE);
-                        currentOrbLabel.setAlpha(0f);
-                        currentOrbLabel.animate().alpha(1f).setDuration(140L).start();
-                    }
-                    if (currentLeftFade != null) {
-                        currentLeftFade.setVisibility(View.GONE);
-                    }
-                    // Re-sync × popup after fixed-width layout settles on first recognized word
-                    syncCancelPopupPosition(true);
+                    expandOrbForFirstWord();
                 }
                 // Mode and type metrics are fixed when attaching the cloud, not per hypothesis.
                 if (clean.equals(twLastRaw)) return;
@@ -519,6 +503,173 @@ public final class ReikoVoicePillOverlay {
     }
 
     private static int marqueeStart;
+    private static volatile boolean telegramLiveActive = false;
+
+    private static void expandOrbForFirstWord() {
+        if (currentRoot != null && currentContent != null && currentMarqueeViewport != null) {
+            int screenW = currentHost != null && currentHost.getWidth() > 0
+                    ? currentHost.getWidth()
+                    : currentRoot.getContext().getResources().getDisplayMetrics().widthPixels;
+            int fixedW = Math.round(screenW * (GboardVoiceSelectorSettings.getCloudWidthPct(currentRoot.getContext()) / 100f));
+            if (currentCloudDialog != null && currentCloudDialog.isShowing() && currentCloudDialog.getWindow() != null) {
+                int popX = Math.max(0, (screenW - fixedW) / 2);
+                try {
+                    Window dw = currentCloudDialog.getWindow();
+                    WindowManager.LayoutParams lp = dw.getAttributes();
+                    lp.x = popX;
+                    lp.y = currentCloudPopupTopPx;
+                    lp.width = fixedW;
+                    lp.height = currentCloudPopupHeightPx;
+                    dw.setAttributes(lp);
+                } catch (Throwable ignored) {}
+            } else {
+                ViewGroup.LayoutParams rlp = currentRoot.getLayoutParams();
+                if (rlp != null) {
+                    rlp.width = fixedW;
+                    currentRoot.setLayoutParams(rlp);
+                }
+            }
+            ViewGroup.LayoutParams clp = currentContent.getLayoutParams();
+            if (clp != null) {
+                clp.width = ViewGroup.LayoutParams.MATCH_PARENT;
+                currentContent.setLayoutParams(clp);
+            }
+            currentContent.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+            LinearLayout.LayoutParams vlp = (LinearLayout.LayoutParams) currentMarqueeViewport.getLayoutParams();
+            if (vlp != null) {
+                vlp.width = 0;
+                vlp.weight = 1f;
+                currentMarqueeViewport.setLayoutParams(vlp);
+            }
+        }
+        if (currentOrbPulse != null) {
+            currentOrbPulse.animate().translationX(0f).setDuration(120L).start();
+        }
+        if (currentMarqueeViewport != null) {
+            currentMarqueeViewport.setVisibility(View.VISIBLE);
+        }
+        if (currentOrbLabel != null && currentOrbLabel.getVisibility() != View.VISIBLE) {
+            currentOrbLabel.setVisibility(View.VISIBLE);
+            currentOrbLabel.setAlpha(0f);
+            currentOrbLabel.animate().alpha(1f).setDuration(140L).start();
+        }
+        if (currentLeftFade != null) {
+            currentLeftFade.setVisibility(View.GONE);
+        }
+        syncCancelPopupPosition(true);
+    }
+
+    /**
+     * 29.24: Telegram-style split live update (settled crisp white + active stabilizing tail in accent color).
+     * Properly expands the cloud on the first recognized word and disables typewriter clobbering.
+     */
+    private static void smoothScrollRollerToBottom() {
+        final LiveRollerScrollView sv = currentRollerScroll;
+        final TextView tv = currentOrbLabel;
+        if (sv == null || tv == null) return;
+        int contentH = tv.getHeight();
+        int viewH = sv.getHeight();
+        int targetY = Math.max(0, contentH - viewH);
+        if (!rollerLerpActive) {
+            rollerCurrentY = sv.getScrollY();
+        }
+        rollerTargetY = targetY;
+        if (Math.abs(rollerTargetY - rollerCurrentY) > 0.6f) {
+            rollerLerpActive = true;
+        } else {
+            rollerCurrentY = targetY;
+            rollerLerpActive = false;
+            sv.scrollTo(0, targetY);
+        }
+    }
+
+    public static void updateTelegramLiveText(final String settled, final String liveTail) {
+        final String s = settled == null ? "" : settled.trim();
+        final String t = liveTail == null ? "" : liveTail.trim();
+        if (s.isEmpty() && t.isEmpty()) return;
+        MAIN.post(new Runnable() {
+            @Override
+            public void run() {
+                if (!showing || decodingMode || holdSmartNoTextMode || currentOrbLabel == null) return;
+                if (s.equals(lastRollerSettled) && t.equals(lastRollerTail)) return;
+                lastRollerSettled = s;
+                lastRollerTail = t;
+                telegramLiveActive = true;
+                if (!hasPartialText) {
+                    hasPartialText = true;
+                    speechStarted = true;
+                    showOrbCancelButtonIfNeeded();
+                    orbCollapsed = false;
+                    marqueeCurrentTx = 0f;
+                    marqueeTargetTx = 0f;
+                    resetDissolveTypewriter();
+                    currentOrbLabel.setTranslationX(0f);
+                    expandOrbForFirstWord();
+                }
+                String combined;
+                int tailStart = -1;
+                if (!s.isEmpty() && !t.isEmpty()) {
+                    combined = s + " " + t;
+                    tailStart = s.length() + 1;
+                } else if (!s.isEmpty()) {
+                    combined = s;
+                } else {
+                    combined = t;
+                    tailStart = 0;
+                }
+                // For non-roller legacy 2-line mode, keep bounded tail; in 3/4-line roller mode NEVER chop head!
+                if (!telegram3LineMode && twoLineMode && combined.length() > 110) {
+                    int cut = combined.length() - 96;
+                    while (cut < combined.length() && !Character.isWhitespace(combined.charAt(cut))) cut++;
+                    if (cut < combined.length() - 10) {
+                        int delta = cut + 1;
+                        combined = combined.substring(delta);
+                        if (tailStart >= 0) tailStart = Math.max(0, tailStart - delta);
+                    }
+                }
+                // Color-only highlight (zero StyleSpan.BOLD -> zero width reflow jitter!)
+                CharSequence curCs = currentOrbLabel.getText();
+                if (curCs instanceof Editable) {
+                    Editable ed = (Editable) curCs;
+                    if (liveTailSpan != null) {
+                        ed.removeSpan(liveTailSpan);
+                    }
+                    // 29.28: Common-prefix suffix diff prevents full-buffer reflow stutter on every token
+                    int oldLen = ed.length();
+                    int newLen = combined.length();
+                    int common = 0;
+                    int minLen = Math.min(oldLen, newLen);
+                    while (common < minLen && ed.charAt(common) == combined.charAt(common)) {
+                        common++;
+                    }
+                    if (common != oldLen || common != newLen) {
+                        ed.replace(common, oldLen, combined.substring(common));
+                    }
+                    if (tailStart >= 0 && tailStart < ed.length()) {
+                        if (liveTailSpan == null || liveTailSpan.getForegroundColor() != liveTailAccentColor) {
+                            liveTailSpan = new ForegroundColorSpan(liveTailAccentColor);
+                        }
+                        ed.setSpan(liveTailSpan, tailStart, ed.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    }
+                } else {
+                    SpannableStringBuilder ssb = new SpannableStringBuilder(combined);
+                    if (tailStart >= 0 && tailStart < ssb.length()) {
+                        liveTailSpan = new ForegroundColorSpan(liveTailAccentColor);
+                        ssb.setSpan(liveTailSpan, tailStart, ssb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    }
+                    currentOrbLabel.setText(ssb, TextView.BufferType.EDITABLE);
+                }
+                if (telegram3LineMode && currentRollerScroll != null) {
+                    currentRollerScroll.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            smoothScrollRollerToBottom();
+                        }
+                    });
+                }
+            }
+        });
+    }
 
     private static CharSequence formatLastWordSoftAlpha(String text) {
         SpannableStringBuilder ssb = new SpannableStringBuilder(text);
@@ -526,19 +677,25 @@ public final class ReikoVoicePillOverlay {
         while (end > 0 && Character.isWhitespace(text.charAt(end - 1))) {
             end--;
         }
+        // Highlight last 2-3 stabilizing words in Telegram accent color when in 3-line mode
+        int wordsToHighlight = telegram3LineMode ? 3 : 1;
         int start = 0;
+        int foundSpaces = 0;
         for (int i = end - 1; i >= 0; i--) {
             if (Character.isWhitespace(text.charAt(i))) {
-                start = i + 1;
-                break;
+                foundSpaces++;
+                if (foundSpaces >= wordsToHighlight) {
+                    start = i + 1;
+                    break;
+                }
             }
         }
-        if (start > 0) {
-            ssb.setSpan(new android.text.style.ForegroundColorSpan(0xFFF8FAFC), 0, start, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        }
         if (start < end) {
-            // ~68% alpha for the live tail word: crisp contrast with zero StyleSpan width jitter
-            ssb.setSpan(new android.text.style.ForegroundColorSpan(0xDDF8FAFC), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            if (telegram3LineMode) {
+                ssb.setSpan(new ForegroundColorSpan(liveTailAccentColor), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            } else {
+                ssb.setSpan(new ForegroundColorSpan(0xDDF8FAFC), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
         }
         return ssb;
     }
@@ -931,10 +1088,16 @@ public final class ReikoVoicePillOverlay {
                 latestRms = 0;
                 smoothedEnergy = 0f;
                 showing = true;
-                boolean fluidPosted = ReikoFluidCloudController.showListeningSync(fallbackCtx, false, 0L, "GigaAM-v4");
-                if (fluidPosted) {
-                    orbMode = true;
-                    attachOrb(fallbackCtx);
+                telegramLiveActive = false;
+                String activeModelLabel = GboardVoiceSelectorSettings.ENGINE_TINYASR.equals(
+                        GboardVoiceSelectorSettings.getActiveEngine(fallbackCtx)) ? "TinyASR" : "GigaAM-v4";
+                // 29.24: Cloud overlay is completely independent of Fluid Cloud / Promoted Notifications.
+                try {
+                    ReikoFluidCloudController.showListeningSync(fallbackCtx, false, 0L, activeModelLabel);
+                } catch (Throwable ignored) {}
+                orbMode = true;
+                attachOrb(fallbackCtx);
+                if (currentRoot != null) {
                     startFrameLoop();
                     ReikoScreenDebugStore.captureLater(fallbackCtx, "fluid_orb", 350L);
                     return;
@@ -970,10 +1133,14 @@ public final class ReikoVoicePillOverlay {
                 latestRms = 0;
                 smoothedEnergy = 0.18f;
                 showing = true;
-                boolean fluidPosted = ReikoFluidCloudController.showListeningSync(fallbackCtx, true, countdownMs, modelLabel);
-                if (fluidPosted) {
-                    orbMode = true;
-                    attachOrb(fallbackCtx);
+                telegramLiveActive = false;
+                // 29.24: Cloud overlay is independent of Fluid Cloud / Promoted Notifications.
+                try {
+                    ReikoFluidCloudController.showListeningSync(fallbackCtx, true, countdownMs, modelLabel);
+                } catch (Throwable ignored) {}
+                orbMode = true;
+                attachOrb(fallbackCtx);
+                if (currentRoot != null) {
                     collapsePillToCompactWaveform();
                     startFrameLoop();
                     return;
@@ -1007,7 +1174,7 @@ public final class ReikoVoicePillOverlay {
                 if (!showing && currentRoot == null) {
                     return;
                 }
-                ReikoFluidCloudController.showDecoding(fallbackCtx);
+                try { ReikoFluidCloudController.showDecoding(fallbackCtx); } catch (Throwable ignored) {}
                 if (currentRoot == null) {
                     return;
                 }
@@ -1024,6 +1191,84 @@ public final class ReikoVoicePillOverlay {
                 if (currentStopBtn != null) {
                     currentStopBtn.setVisibility(View.GONE);
                 }
+            }
+        });
+    }
+
+    /** 29.28: Quietly show/hide shimmering Gemini-style G✦ badge when background GigaAM conveyor is active. */
+    public static void setConveyorBadgeVisible(final boolean visible) {
+        MAIN.post(new Runnable() {
+            @Override
+            public void run() {
+                conveyorBadgeActive = visible;
+                if (currentGigaBadge != null) {
+                    currentGigaBadge.setVisibility(visible ? View.VISIBLE : View.GONE);
+                }
+            }
+        });
+    }
+
+    /** 29.28: Visual indicator for GigaAM-v4 conveyor/2-Pass refining stage with shimmering G✦ badge. */
+    public static void showTwoPassRefining(final Context fallbackCtx) {
+        MAIN.post(new Runnable() {
+            @Override
+            public void run() {
+                MAIN.removeCallbacks(DOWNLOAD_HIDE_RUNNABLE);
+                twoPassRefiningMode = true;
+                conveyorBadgeActive = true;
+                decodingMode = true;
+                warningFlickerMode = false;
+                latestRms = 0;
+                if (!showing || currentRoot == null) {
+                    showDownloadStatus(fallbackCtx, "GigaAM уточняет…");
+                }
+                dismissCancelPopup();
+                if (currentGigaBadge != null) {
+                    currentGigaBadge.setVisibility(View.VISIBLE);
+                }
+                if (currentCloudBg != null) {
+                    currentCloudBg.setDecoding(true);
+                }
+                if (currentMarqueeViewport != null) {
+                    currentMarqueeViewport.setVisibility(View.VISIBLE);
+                }
+                if (currentOrbLabel != null) {
+                    currentOrbLabel.setVisibility(View.VISIBLE);
+                    currentOrbLabel.setTextColor(Color.parseColor("#E0F2FE"));
+                    currentOrbLabel.setText("GigaAM уточняет…");
+                    currentOrbLabel.setTranslationX(0f);
+                }
+                rollerCurrentY = 0f;
+                rollerTargetY = 0f;
+                rollerLerpActive = false;
+                if (currentRollerScroll != null) {
+                    currentRollerScroll.scrollTo(0, 0);
+                }
+            }
+        });
+    }
+
+    /** 29.28: Brief non-blocking confirmation pill after GigaAM-v4 conveyor finishes. */
+    public static void showTwoPassResult(final Context fallbackCtx, final String statusText, final long autoHideMs) {
+        MAIN.post(new Runnable() {
+            @Override
+            public void run() {
+                twoPassRefiningMode = false;
+                conveyorBadgeActive = true;
+                showDownloadStatus(fallbackCtx, statusText);
+                if (currentGigaBadge != null) {
+                    currentGigaBadge.setVisibility(View.VISIBLE);
+                }
+                if (currentOrbLabel != null) {
+                    currentOrbLabel.setTextColor(Color.parseColor("#E0F2FE"));
+                }
+                rollerCurrentY = 0f;
+                rollerTargetY = 0f;
+                rollerLerpActive = false;
+                if (currentRollerScroll != null) {
+                    currentRollerScroll.scrollTo(0, 0);
+                }
+                hideDownloadStatusDelayed(autoHideMs);
             }
         });
     }
@@ -1093,6 +1338,7 @@ public final class ReikoVoicePillOverlay {
             public void run() {
                 showing = false;
                 decodingMode = false;
+                twoPassRefiningMode = false;
                 holdSmartNoTextMode = false;
                 warningFlickerMode = false;
                 orbMode = false;
@@ -1102,7 +1348,7 @@ public final class ReikoVoicePillOverlay {
                 latestRms = 0;
                 smoothedEnergy = 0f;
                 stopFrameLoop();
-                ReikoFluidCloudController.hide(currentHost != null ? currentHost.getContext() : null);
+                try { ReikoFluidCloudController.hide(currentHost != null ? currentHost.getContext() : null); } catch (Throwable ignored) {}
                 try {
                     InputMethodService ime = GboardTrackpadRuntime.getCurrentIme();
                     Window w = (ime != null && ime.getWindow() != null) ? ime.getWindow().getWindow() : null;
@@ -1140,6 +1386,17 @@ public final class ReikoVoicePillOverlay {
         currentOrbCancelAnchor = null;
         currentOrbPulse = null;
         currentOrbLabel = null;
+        currentRollerScroll = null;
+        currentRollerFadeContainer = null;
+        currentGigaBadge = null;
+        rollerCurrentY = 0f;
+        rollerTargetY = 0f;
+        rollerLerpActive = false;
+        lastRollerSettled = "";
+        lastRollerTail = "";
+        liveTailSpan = null;
+        twoPassRefiningMode = false;
+        conveyorBadgeActive = false;
         currentMarqueeViewport = null;
         currentLeftFade = null;
         marqueeTargetTx = 0f;
@@ -1201,6 +1458,17 @@ public final class ReikoVoicePillOverlay {
         currentOrbCancelAnchor = null;
         currentOrbPulse = null;
         currentOrbLabel = null;
+        currentRollerScroll = null;
+        currentRollerFadeContainer = null;
+        currentGigaBadge = null;
+        rollerCurrentY = 0f;
+        rollerTargetY = 0f;
+        rollerLerpActive = false;
+        lastRollerSettled = "";
+        lastRollerTail = "";
+        liveTailSpan = null;
+        twoPassRefiningMode = false;
+        conveyorBadgeActive = false;
         currentMarqueeViewport = null;
         currentLeftFade = null;
         marqueeTargetTx = 0f;
@@ -1265,39 +1533,38 @@ public final class ReikoVoicePillOverlay {
         pulse.setLayoutParams(pulseLp);
         content.addView(pulse);
 
-        // 29.11: Bounded 2-line viewport aligned vertically to oscillogram bounds
-        AlphaFadeViewport viewport = new AlphaFadeViewport(ctx, Math.round(28f * d));
-        LinearLayout.LayoutParams vpLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, contentHeightPx);
-        vpLp.leftMargin = Math.round(8f * d);
-        viewport.setLayoutParams(vpLp);
-        viewport.setClipChildren(true);
-        viewport.setClipToPadding(true);
-        viewport.setVisibility(isFieldMode ? View.GONE : View.VISIBLE);
+        GigaAmAiBadgeView gigaBadge = new GigaAmAiBadgeView(ctx, d);
+        int badgePx = Math.round(24f * d);
+        LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(badgePx, badgePx);
+        badgeLp.leftMargin = Math.round(5f * d);
+        gigaBadge.setLayoutParams(badgeLp);
+        gigaBadge.setVisibility(conveyorBadgeActive || twoPassRefiningMode ? View.VISIBLE : View.GONE);
+        content.addView(gigaBadge);
+
+        float userSp = GboardVoiceSelectorSettings.getCloudTextSp(ctx);
+        telegram3LineMode = GboardVoiceSelectorSettings.isCloudTelegram3LineMode(ctx);
+        int rollerLines = GboardVoiceSelectorSettings.getCloudRollerLines(ctx);
+        liveTailAccentColor = GboardVoiceSelectorSettings.ACCENT_NEON_PINK.equals(
+                GboardVoiceSelectorSettings.getCloudLiveTailAccent(ctx)) ? 0xFFFF7AD9 : 0xFF5EB8FF;
+        twoLineMode = telegram3LineMode || GboardVoiceSelectorSettings.isCloudTwoLineMode(ctx);
 
         TextView label = new TextView(ctx);
-        FrameLayout.LayoutParams labelLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL | Gravity.START);
-        label.setLayoutParams(labelLp);
         label.setText("Слушаю…");
         label.setTextColor(Color.parseColor("#F8FAFC"));
-        float userSp = GboardVoiceSelectorSettings.getCloudTextSp(ctx);
-        twoLineMode = GboardVoiceSelectorSettings.isCloudTwoLineMode(ctx);
-        viewport.setAllowWrap(twoLineMode);
-        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, twoLineMode ? Math.min(userSp, 16f) : userSp);
+        float rollerSp = rollerLines >= 4 ? Math.min(userSp, 13.5f) : Math.min(userSp, 14.0f);
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, telegram3LineMode ? rollerSp : (twoLineMode ? Math.min(userSp, 16f) : userSp));
         label.setShadowLayer(5f * d, 0f, 1.5f * d, Color.argb(215, 6, 4, 16));
         if (Build.VERSION.SDK_INT >= 28) {
             label.setTypeface(Typeface.create(Typeface.SANS_SERIF, 400, false));
         } else {
             label.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
         }
-        int barInsetY = 0;
-        label.setPadding(0, barInsetY, Math.round(4f * d), barInsetY);
+        label.setPadding(0, 0, Math.round(4f * d), 0);
         label.setIncludeFontPadding(false);
-        label.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        label.setLineSpacing(0f, 1f);
-        int lines = twoLineMode ? 2 : 1;
-        if (label.getLineHeight() * lines > contentHeightPx) {
+        label.setGravity(Gravity.START | (telegram3LineMode ? Gravity.BOTTOM : Gravity.CENTER_VERTICAL));
+        label.setLineSpacing(0f, telegram3LineMode ? 1.14f : 1f);
+        int lines = telegram3LineMode ? rollerLines : (twoLineMode ? 2 : 1);
+        if (!telegram3LineMode && label.getLineHeight() * lines > contentHeightPx) {
             label.setTextSize(TypedValue.COMPLEX_UNIT_PX,
                     label.getTextSize() * (contentHeightPx - 2f) / (lines * label.getLineHeight()));
         }
@@ -1306,11 +1573,49 @@ public final class ReikoVoicePillOverlay {
             label.setHyphenationFrequency(android.text.Layout.HYPHENATION_FREQUENCY_NONE);
         }
         label.setSingleLine(!twoLineMode);
-        label.setLines(lines);
-        label.setLineSpacing(0f, 1.0f);
         label.setEllipsize(null);
         label.setHorizontallyScrolling(!twoLineMode);
-        viewport.addView(label);
+
+        FrameLayout viewport;
+        LiveRollerScrollView rollerScroll = null;
+        VerticalFadeScrollContainer rollerFade = null;
+        int effectiveViewportH = contentHeightPx;
+        if (telegram3LineMode && !isFieldMode) {
+            label.setMaxLines(Integer.MAX_VALUE);
+            int lineH = Math.max(Math.round(18f * d), label.getLineHeight());
+            effectiveViewportH = Math.max(contentHeightPx, Math.round(lineH * rollerLines + 4f * d));
+            rollerScroll = new LiveRollerScrollView(ctx);
+            rollerScroll.setLayoutParams(new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            label.setLayoutParams(new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            rollerScroll.addView(label);
+            rollerFade = new VerticalFadeScrollContainer(ctx, Math.round(18f * d));
+            LinearLayout.LayoutParams rfLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, effectiveViewportH);
+            rfLp.leftMargin = Math.round(8f * d);
+            rollerFade.setLayoutParams(rfLp);
+            rollerFade.setClipChildren(true);
+            rollerFade.setClipToPadding(true);
+            rollerFade.addView(rollerScroll);
+            viewport = rollerFade;
+        } else {
+            label.setLines(lines);
+            AlphaFadeViewport afv = new AlphaFadeViewport(ctx, Math.round(28f * d));
+            LinearLayout.LayoutParams vpLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, contentHeightPx);
+            vpLp.leftMargin = Math.round(8f * d);
+            afv.setLayoutParams(vpLp);
+            afv.setClipChildren(true);
+            afv.setClipToPadding(true);
+            afv.setVisibility(isFieldMode ? View.GONE : View.VISIBLE);
+            afv.setAllowWrap(twoLineMode);
+            FrameLayout.LayoutParams labelLp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL | Gravity.START);
+            label.setLayoutParams(labelLp);
+            afv.addView(label);
+            viewport = afv;
+        }
 
         View leftFade = new View(ctx);
         leftFade.setVisibility(View.GONE);
@@ -1344,8 +1649,13 @@ public final class ReikoVoicePillOverlay {
         int initScreenW = decor.getWidth() > 0 ? decor.getWidth() : ctx.getResources().getDisplayMetrics().widthPixels;
         int targetCloudW = Math.round(initScreenW * (isFieldMode ? 0.62f : (GboardVoiceSelectorSettings.getCloudWidthPct(ctx) / 100f)));
         currentCloudDialog = null;
+        int effectiveCloudH = (telegram3LineMode && !isFieldMode)
+                ? Math.max(pillHeightPx, effectiveViewportH + haloPadY * 2)
+                : pillHeightPx;
+        contentLp.height = effectiveCloudH;
+        content.setLayoutParams(contentLp);
         FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(
-                targetCloudW, pillHeightPx, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+                targetCloudW, effectiveCloudH, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         flp.topMargin = topMarginPx;
         decor.addView(root, flp);
         root.setAlpha(0f);
@@ -1364,11 +1674,17 @@ public final class ReikoVoicePillOverlay {
         currentCloudBg = cloudBg;
         currentContent = content;
         currentOrbPulse = pulse;
+        currentGigaBadge = gigaBadge;
         currentOrbLabel = label;
         currentOrbCancelAnchor = cancelAnchor;
         currentOrbCancelBtn = null;
         currentCancelPopup = null;
         currentMarqueeViewport = viewport;
+        currentRollerScroll = rollerScroll;
+        currentRollerFadeContainer = rollerFade;
+        lastRollerSettled = "";
+        lastRollerTail = "";
+        liveTailSpan = null;
         currentLeftFade = leftFade;
         marqueeTargetTx = 0f;
         marqueeCurrentTx = 0f;
@@ -1631,6 +1947,11 @@ public final class ReikoVoicePillOverlay {
     public static final class CloudGlowBgView extends View {
         private RadialGradient[] cachedLobeShaders;
         private RadialGradient cachedTextCoreShader;
+        private final Paint frostedScrimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint edgeBorderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private LinearGradient cachedEdgeShader;
+        private float cachedEdgeW = -1f;
+        private float cachedEdgeH = -1f;
         private float cachedShaderW = -1f;
         private float cachedShaderH = -1f;
         private float cachedShaderOpacity = -1f;
@@ -1822,20 +2143,20 @@ public final class ReikoVoicePillOverlay {
                 canvas.restore();
             }
 
-            // 29.15: Denser soft OLED dark core directly behind letters for crisp contrast on bright/white backgrounds
+            // 29.28: Restored 29.26 borderless feathered elliptical OLED core (zero rectangular frame or 1px hairline!)
             if (!isCompactOrb) {
-                float coreRx = Math.max(1f, w * 0.44f);
-                float coreRy = Math.max(1f, h * 0.36f);
+                float coreRx = Math.max(1f, w * 0.45f);
+                float coreRy = Math.max(1f, h * 0.38f);
                 if (cachedTextCoreShader == null) {
-                    int baseA = Math.max(150, Math.min(228, Math.round(212f * Math.max(0.78f, opacityRatio))));
-                    int darkR = warningRed ? 58 : 11;
-                    int darkG = warningRed ? 11 : 11;
-                    int darkB = warningRed ? 18 : 16;
+                    int baseA = Math.max(150, Math.min(232, Math.round(216f * Math.max(0.78f, opacityRatio))));
+                    int darkR = warningRed ? 58 : 12;
+                    int darkG = warningRed ? 11 : 13;
+                    int darkB = warningRed ? 18 : 20;
                     cachedTextCoreShader = new RadialGradient(
                             0f, 0f, coreRx,
                             new int[] {
                                     Color.argb(baseA, darkR, darkG, darkB),
-                                    Color.argb(Math.round(baseA * 0.72f), darkR, darkG, darkB),
+                                    Color.argb(Math.round(baseA * 0.74f), darkR, darkG, darkB),
                                     Color.argb(0, darkR, darkG, darkB)
                             },
                             new float[] { 0.0f, 0.58f, 1.0f },
@@ -1861,10 +2182,11 @@ public final class ReikoVoicePillOverlay {
         private float energy = 0f;
         private int lastW;
         private int lastH;
+        private boolean lastTwoPassMode;
 
         OrbPulseView(Context context) {
             super(context);
-            barPaint.setColor(Color.parseColor("#D8B4FE"));
+            barPaint.setColor(Color.parseColor("#FF8EC7"));
             barPaint.setStyle(Paint.Style.FILL);
             glowPaint.setStyle(Paint.Style.FILL);
             for (int i = 0; i < BAR_COUNT; i++) {
@@ -1876,13 +2198,11 @@ public final class ReikoVoicePillOverlay {
             phase += decoding ? 0.14f : 0.18f;
             energy = smoothed;
             if (decoding) {
-                barPaint.setColor(Color.parseColor("#F0ABFC"));
                 for (int i = 0; i < BAR_COUNT; i++) {
                     float target = 0.24f + 0.34f * (0.5f + 0.5f * (float) Math.sin(phase + i * 0.85f));
                     levels[i] = levels[i] * 0.80f + target * 0.20f;
                 }
             } else {
-                barPaint.setColor(Color.parseColor("#E9D5FF"));
                 for (int i = 0; i < BAR_COUNT; i++) {
                     float centerWeight = 1.0f - 0.18f * Math.abs(i - 2);
                     float wave = 0.16f + 0.10f * (float) Math.sin(phase + i * 0.85f);
@@ -1905,14 +2225,23 @@ public final class ReikoVoicePillOverlay {
             float cx = w / 2f;
             float cy = h / 2f;
             float glowR = Math.min(w, h) * 0.49f;
-            if ((int) w != lastW || (int) h != lastH) {
+            boolean refine = twoPassRefiningMode;
+            if ((int) w != lastW || (int) h != lastH || refine != lastTwoPassMode) {
                 lastW = (int) w;
                 lastH = (int) h;
+                lastTwoPassMode = refine;
                 glowPaint.setShader(new RadialGradient(
                         cx, cy, glowR,
-                        Color.parseColor("#55C084FC"),
+                        Color.parseColor(refine ? "#6667E8F9" : "#55FF8EC7"),
                         Color.TRANSPARENT,
                         Shader.TileMode.CLAMP));
+                barPaint.setShader(new LinearGradient(
+                        0f, 0f, w, 0f,
+                        new int[] {
+                                Color.parseColor(refine ? "#FFD166" : "#FF8EC7"),
+                                Color.parseColor(refine ? "#67E8F9" : "#7CE8FF")
+                        },
+                        null, Shader.TileMode.CLAMP));
             }
             glowPaint.setAlpha(Math.min(255, Math.round(110 + energy * 140)));
             canvas.drawCircle(cx, cy, glowR, glowPaint);
@@ -2134,6 +2463,11 @@ public final class ReikoVoicePillOverlay {
         private boolean holding;
         private boolean fired;
         private long holdStartMs;
+        private RadialGradient cachedIdleHalo;
+        private RadialGradient cachedHoldingHalo;
+        private int cachedHaloW;
+        private int cachedHaloH;
+        private ValueAnimator shimmerAnim;
 
         private final Runnable fireCancelRunnable = new Runnable() {
             @Override
@@ -2211,17 +2545,52 @@ public final class ReikoVoicePillOverlay {
         }
 
         @Override
+        protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            if (shimmerAnim != null) {
+                try { shimmerAnim.cancel(); } catch (Throwable ignored) {}
+            }
+            ValueAnimator va = ValueAnimator.ofObject(
+                    new ArgbEvaluator(),
+                    Color.WHITE,
+                    Color.parseColor("#C8F4FF"),
+                    Color.parseColor("#FFD6EB"),
+                    Color.WHITE);
+            va.setDuration(4800L);
+            va.setRepeatCount(ValueAnimator.INFINITE);
+            va.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+                @Override
+                public void onAnimationUpdate(ValueAnimator animation) {
+                    crossPaint.setColor((Integer) animation.getAnimatedValue());
+                    invalidate();
+                }
+            });
+            shimmerAnim = va;
+            va.start();
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            if (shimmerAnim != null) {
+                try { shimmerAnim.cancel(); } catch (Throwable ignored) {}
+                shimmerAnim = null;
+            }
+            super.onDetachedFromWindow();
+        }
+
+        @Override
         protected void onDraw(Canvas canvas) {
             float w = getWidth();
             float h = getHeight();
             if (w <= 0f || h <= 0f) return;
             float cx = w * 0.5f;
             float cy = h * 0.5f;
-            // Visual smoky disc is ~26dp inside a generous 36dp touch target; ZERO harsh stroke!
             float haloR = Math.min(Math.min(w, h) * 0.48f, 14f * density);
 
-            if (holding) {
-                haloPaint.setShader(new RadialGradient(
+            if ((int) w != cachedHaloW || (int) h != cachedHaloH || cachedIdleHalo == null || cachedHoldingHalo == null) {
+                cachedHaloW = (int) w;
+                cachedHaloH = (int) h;
+                cachedHoldingHalo = new RadialGradient(
                         cx, cy, Math.max(1f, haloR),
                         new int[] {
                                 Color.argb(185, 239, 68, 68),
@@ -2229,9 +2598,8 @@ public final class ReikoVoicePillOverlay {
                                 Color.argb(0, 220, 38, 38)
                         },
                         new float[] { 0f, 0.58f, 1f },
-                        Shader.TileMode.CLAMP));
-            } else {
-                haloPaint.setShader(new RadialGradient(
+                        Shader.TileMode.CLAMP);
+                cachedIdleHalo = new RadialGradient(
                         cx, cy, Math.max(1f, haloR),
                         new int[] {
                                 Color.argb(88, 255, 255, 255),
@@ -2239,8 +2607,9 @@ public final class ReikoVoicePillOverlay {
                                 Color.argb(0, 255, 255, 255)
                         },
                         new float[] { 0f, 0.56f, 1f },
-                        Shader.TileMode.CLAMP));
+                        Shader.TileMode.CLAMP);
             }
+            haloPaint.setShader(holding ? cachedHoldingHalo : cachedIdleHalo);
             canvas.drawCircle(cx, cy, haloR, haloPaint);
 
             if (holding && !fired) {
@@ -2259,5 +2628,129 @@ public final class ReikoVoicePillOverlay {
             canvas.drawLine(cx + arm, cy - arm, cx - arm, cy + arm, crossPaint);
         }
     }
-}
 
+    /** 29.28: Pass-through vertical ScrollView with native GPU top-only fading edge (zero saveLayer pop). */
+    private static final class LiveRollerScrollView extends ScrollView {
+        LiveRollerScrollView(Context context) {
+            super(context);
+            float d = context.getResources().getDisplayMetrics().density;
+            setVerticalScrollBarEnabled(false);
+            setHorizontalScrollBarEnabled(false);
+            setOverScrollMode(View.OVER_SCROLL_NEVER);
+            setFillViewport(true);
+            setVerticalFadingEdgeEnabled(true);
+            setFadingEdgeLength(Math.round(18f * d));
+        }
+
+        @Override
+        protected float getTopFadingEdgeStrength() {
+            int sy = getScrollY();
+            if (sy <= 2) return 0f;
+            return Math.min(1f, sy / 24f);
+        }
+
+        @Override
+        protected float getBottomFadingEdgeStrength() {
+            return 0f;
+        }
+
+        @Override
+        public boolean onInterceptTouchEvent(MotionEvent ev) {
+            return false;
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent ev) {
+            return false;
+        }
+    }
+
+    /** 29.28: Lightweight wrapper (top fade is handled natively by LiveRollerScrollView with zero saveLayer). */
+    private static final class VerticalFadeScrollContainer extends FrameLayout {
+        VerticalFadeScrollContainer(Context context, int fadeHeightPx) {
+            super(context);
+        }
+
+        void setTopFadeActive(boolean active) {
+            // Handled smoothly via LiveRollerScrollView.getTopFadingEdgeStrength()
+        }
+    }
+
+    /** 29.28: Custom Gemini-style shimmering G✦ badge for GigaAM-v4 background conveyor & 2-Pass. */
+    private static final class GigaAmAiBadgeView extends View {
+        private final float density;
+        private final Paint discPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint letterPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint sparkPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Path sparkPath = new android.graphics.Path();
+        private final android.graphics.Matrix shaderMatrix = new android.graphics.Matrix();
+        private LinearGradient shimmerShader;
+        private int lastW = -1;
+        private float shimmerPhase = 0f;
+
+        GigaAmAiBadgeView(Context context, float density) {
+            super(context);
+            this.density = density;
+            discPaint.setStyle(Paint.Style.FILL);
+            discPaint.setColor(Color.argb(190, 18, 20, 32));
+            letterPaint.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
+            letterPaint.setTextAlign(Paint.Align.CENTER);
+            sparkPaint.setStyle(Paint.Style.FILL);
+        }
+
+        void stepAndInvalidate(float dtSec) {
+            shimmerPhase = (shimmerPhase + dtSec * 0.75f) % 1.0f;
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            float cx = w * 0.5f;
+            float cy = h * 0.5f;
+            float r = Math.min(w, h) * 0.48f;
+            canvas.drawCircle(cx, cy, r, discPaint);
+
+            if (shimmerShader == null || lastW != w) {
+                lastW = w;
+                shimmerShader = new LinearGradient(
+                        0f, 0f, w * 2f, h,
+                        new int[] {
+                                Color.parseColor("#FFD166"),
+                                Color.parseColor("#FF7AD9"),
+                                Color.parseColor("#A78BFA"),
+                                Color.parseColor("#5EEAD4"),
+                                Color.parseColor("#FFD166")
+                        },
+                        new float[] { 0f, 0.25f, 0.50f, 0.75f, 1f },
+                        Shader.TileMode.REPEAT);
+                letterPaint.setShader(shimmerShader);
+                sparkPaint.setShader(shimmerShader);
+            }
+            shaderMatrix.setTranslate(-shimmerPhase * w * 2f, 0f);
+            shimmerShader.setLocalMatrix(shaderMatrix);
+
+            // Bold "G" shifted slightly bottom-left
+            letterPaint.setTextSize(r * 1.18f);
+            Paint.FontMetrics fm = letterPaint.getFontMetrics();
+            float textY = cy - (fm.ascent + fm.descent) * 0.5f + r * 0.06f;
+            canvas.drawText("G", cx - r * 0.14f, textY, letterPaint);
+
+            // 4-point Gemini-style AI sparkle at top-right
+            float sx = cx + r * 0.44f;
+            float sy = cy - r * 0.40f;
+            float sr = r * 0.34f;
+            float ir = sr * 0.28f;
+            sparkPath.reset();
+            sparkPath.moveTo(sx, sy - sr);
+            sparkPath.quadTo(sx + ir * 0.3f, sy - ir * 0.3f, sx + sr, sy);
+            sparkPath.quadTo(sx + ir * 0.3f, sy + ir * 0.3f, sx, sy + sr);
+            sparkPath.quadTo(sx - ir * 0.3f, sy + ir * 0.3f, sx - sr, sy);
+            sparkPath.quadTo(sx - ir * 0.3f, sy - ir * 0.3f, sx, sy - sr);
+            sparkPath.close();
+            canvas.drawPath(sparkPath, sparkPaint);
+        }
+    }
+}

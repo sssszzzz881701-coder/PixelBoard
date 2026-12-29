@@ -73,8 +73,9 @@ public final class ReikoMicBadgeFactory {
             if (cachedShader == null || cachedW != w || cachedH != h) {
                 cachedW = w;
                 cachedH = h;
-                int cStart = active ? Color.parseColor("#FFE879F9") : Color.parseColor("#FFC084FC");
-                int cEnd = active ? Color.parseColor("#FFF43F5E") : Color.parseColor("#FFEC4899");
+                // 29.28: Vibrant pure pink mic icon (no turquoise tint)
+                int cStart = active ? Color.parseColor("#FFFF85C8") : Color.parseColor("#FFFF66B2");
+                int cEnd = active ? Color.parseColor("#FFFF1493") : Color.parseColor("#FFEC4899");
                 cachedShader = new LinearGradient(
                         0f, h * 0.10f, w, h * 0.90f,
                         new int[] { cStart, cEnd },
@@ -95,12 +96,21 @@ public final class ReikoMicBadgeFactory {
             float s = Math.min(w, h);
 
             boolean isPurpleEngine = GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(engine)
-                    || GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(engine);
+                    || GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(engine)
+                    || GboardVoiceSelectorSettings.ENGINE_TINYASR.equals(engine);
 
-            if (active) {
+            if (isPurpleEngine) {
+                // 29.28: Subtle warm rose-pink glow only when actively listening (zero turquoise disc)
+                if (active) {
+                    paint.setShader(null);
+                    paint.setStyle(Paint.Style.FILL);
+                    paint.setColor(Color.parseColor("#55FF4FA3"));
+                    canvas.drawCircle(cx, cy, s * 0.48f, paint);
+                }
+            } else if (active) {
                 paint.setShader(null);
                 paint.setStyle(Paint.Style.FILL);
-                paint.setColor(isPurpleEngine ? Color.parseColor("#66E879F9") : Color.parseColor("#448AB4F8"));
+                paint.setColor(Color.parseColor("#448AB4F8"));
                 canvas.drawCircle(cx, cy, s * 0.48f, paint);
             }
 

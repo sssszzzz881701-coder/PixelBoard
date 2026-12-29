@@ -305,7 +305,11 @@ public final class GboardTrackpadRuntime {
         ReikoVoiceLogger.incWinHook();
         try {
             ReikoVoiceLogger.logEvent(service, "WIN_HOOK", "attached", new JSONObject().put("ime", service.getClass().getSimpleName()));
-            ReikoGigaAmEngine.prewarmAsync(service);
+            String activeEng = com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings.getActiveEngine(service);
+            // 29.28 Cold Conveyor: Never cold-preload GigaAM (~740 MB) at keyboard attach when TinyASR is active!
+            if (com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(activeEng)) {
+                ReikoGigaAmEngine.prewarmAsync(service);
+            }
         } catch (Throwable ignored) {}
         return true;
     }
@@ -423,7 +427,8 @@ public final class GboardTrackpadRuntime {
             if (ReikoVoiceRouter.isGovorunListening()) return true;
             String engine = GboardVoiceSelectorSettings.getActiveEngine(ctx);
             return GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(engine)
-                    || GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(engine);
+                    || GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(engine)
+                    || GboardVoiceSelectorSettings.ENGINE_TINYASR.equals(engine);
         }
 
         private View findToolbarMicView(View root, View inputArea, int[] decorLoc, int areaTop, int areaHeight) {
@@ -574,7 +579,8 @@ public final class GboardTrackpadRuntime {
                 if (iv == null) return;
                 String engine = GboardVoiceSelectorSettings.getActiveEngine(ctx);
                 if (!GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(engine)
-                        && !GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(engine)) {
+                        && !GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(engine)
+                        && !GboardVoiceSelectorSettings.ENGINE_TINYASR.equals(engine)) {
                     stopMicPulseAnimation();
                     ReikoAiFloatingOverlay.setMicPulseOverlayVisible(getCurrentIme(), false);
                     return;
