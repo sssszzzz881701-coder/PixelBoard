@@ -1,3 +1,8 @@
+## 1.4.2-voice-step4-eva14-0925-29.33-bench (2026-12-29)
+- **Параллельная тестовая сборка `29.33-BENCH` (`com.rpixlboard.keyboard.bench`):** не затрагивает рабочие `CLEAN`, `LLM_TEST` и `TINYASR_TEST`.
+- **Вшиты 4 эталонных WAV (16 кГц моно PCM16, ~8.0 МБ)** в `assets/bench/`: короткий/длинный × мужской/женский.
+- **Добавлен `ReikoAsrBenchmarkRunner` + кнопка «Авто-бенчмарк ASR (А + Б: Tiny vs Giga)»:** Этап А (прямой PCM16 без AEC) и Этап Б (динамик → микрофон с сохранением 8 кГц WAV), расчёт WER/CER/RTF/RAM, сохранение отдельных JSON-логов на каждый прогон, `summary.txt`/`summary.csv` и готового ZIP в `Downloads/ReikoBench/`.
+
 ## 1.4.2-voice-step4-eva14-0925-29.33 (2026-12-29)
 - **P0 (Фильтр длины LLM для всех стилей):** порог `minRatio = 0.65` расширен на `MODE_SMOOTH` («Связно») и `MODE_STYLE` (помимо `MODE_FIX` и `MODE_LIGHT`), чтобы модель не выбрасывала целые предложения; `0.22` оставлено только для `MODE_SHORTER` («Короче»).
 - **P0 (Защита от `<think>` и повторов Qwen3):** добавлена блокировка незакрытых тегов `<think>` в `stripFormattingTags()` и `isSafeLlmRewrite()`, а `repeatPenalty` в in-process `llama.cpp` включён на `1.15f` (вместо `1.0f`).

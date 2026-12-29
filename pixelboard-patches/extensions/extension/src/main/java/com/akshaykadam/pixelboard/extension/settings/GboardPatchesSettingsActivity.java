@@ -133,7 +133,7 @@ public final class GboardPatchesSettingsActivity extends Activity
     private static final String GBOARD_PACKAGE_STABLE =
             "com.google.android.inputmethod.latin";
     private static final String GBOARD_PACKAGE_REVERSED_DEV =
-            "com.rpixlboard.keyboard.tiny";
+            "com.rpixlboard.keyboard.bench";
     private static final String LIVE_TRANSCRIBE_PACKAGE_NAME =
             "com.google.audio.hearing.visualization.accessibility.scribe";
     private static final String SPEECH_SERVICES_PACKAGE_NAME =
@@ -4363,6 +4363,84 @@ public final class GboardPatchesSettingsActivity extends Activity
                             } catch (Throwable ignored) {}
                             renderCurrentScreenSafely();
                         })));
+        // 29.33-BENCH: Automated ASR Benchmark (Mode A direct PCM16 + Mode B Speaker->Mic)
+        draftDiagRows.add(new GboardPatchesSettingsContract.ActionRow(
+                "Авто-бенчмарк ASR (А + Б: Tiny vs Giga)",
+                "4 вшитых WAV (М/Ж × короткий/длинный): прямой PCM16 + динамик→микрофон. Сохраняет 16 JSON-логов, summary и ZIP в Downloads/ReikoBench/.",
+                true,
+                () -> {
+                    final String[] opts = new String[]{
+                            "Запустить ВСЁ (А + Б, ~5 мин)",
+                            "Только Этап А (прямой PCM16, ~40 с)",
+                            "Только Этап Б (динамик → микрофон, ~4.5 мин)"
+                    };
+                    new AlertDialog.Builder(context)
+                            .setTitle("Авто-бенчмарк ASR 29.33-BENCH")
+                            .setItems(opts, (dlg, which) -> {
+                                final int mode = (which == 0)
+                                        ? com.akshaykadam.pixelboard.extension.govorun.ReikoAsrBenchmarkRunner.MODE_ALL
+                                        : (which == 1)
+                                        ? com.akshaykadam.pixelboard.extension.govorun.ReikoAsrBenchmarkRunner.MODE_A_ONLY
+                                        : com.akshaykadam.pixelboard.extension.govorun.ReikoAsrBenchmarkRunner.MODE_B_ONLY;
+                                final AlertDialog progressDlg = new AlertDialog.Builder(context)
+                                        .setTitle("Выполняется авто-бенчмарк…")
+                                        .setMessage("Подготовка аудио и моделей…")
+                                        .setCancelable(false)
+                                        .setNegativeButton("Остановить", (d2, w2) ->
+                                                com.akshaykadam.pixelboard.extension.govorun.ReikoAsrBenchmarkRunner.requestCancel())
+                                        .show();
+                                boolean started = com.akshaykadam.pixelboard.extension.govorun.ReikoAsrBenchmarkRunner.startBenchmark(
+                                        context,
+                                        mode,
+                                        new com.akshaykadam.pixelboard.extension.govorun.ReikoAsrBenchmarkRunner.ProgressCallback() {
+                                            @Override
+                                            public void onProgress(String statusText) {
+                                                try { progressDlg.setMessage(statusText); } catch (Throwable ignored) {}
+                                            }
+
+                                            @Override
+                                            public void onFinished(final com.akshaykadam.pixelboard.extension.govorun.ReikoAsrBenchmarkRunner.BenchResult result) {
+                                                try { progressDlg.dismiss(); } catch (Throwable ignored) {}
+                                                new AlertDialog.Builder(context)
+                                                        .setTitle(result.cancelled ? "Бенчмарк остановлен" : "Бенчмарк завершён")
+                                                        .setMessage(result.summaryText)
+                                                        .setPositiveButton("Сохранить и поделиться ZIP", (d3, w3) -> {
+                                                            Toast.makeText(context, "Сохраняю в Downloads/ReikoBench/…", Toast.LENGTH_SHORT).show();
+                                                            new Thread(() -> {
+                                                                try {
+                                                                    final android.net.Uri uri = com.akshaykadam.pixelboard.extension.govorun.ReikoAsrBenchmarkRunner.saveAndBuildZip(context, result);
+                                                                    runOnUiThread(() -> {
+                                                                        Toast.makeText(context, "Сохранено в Downloads/ReikoBench/", Toast.LENGTH_LONG).show();
+                                                                        com.akshaykadam.pixelboard.extension.govorun.ReikoAsrBenchmarkRunner.shareZip(context, uri, result.summaryText);
+                                                                    });
+                                                                } catch (Throwable err) {
+                                                                    runOnUiThread(() -> Toast.makeText(context, "Ошибка сохранения: " + err.getMessage(), Toast.LENGTH_LONG).show());
+                                                                }
+                                                            }, "ReikoBenchSave").start();
+                                                        })
+                                                        .setNeutralButton("Копировать сводку", (d3, w3) -> {
+                                                            try {
+                                                                android.content.ClipboardManager cm = (android.content.ClipboardManager)
+                                                                        context.getSystemService(Context.CLIPBOARD_SERVICE);
+                                                                if (cm != null) {
+                                                                    cm.setPrimaryClip(ClipData.newPlainText("ReikoBench 29.33", result.summaryText));
+                                                                }
+                                                                Toast.makeText(context, "Сводка скопирована", Toast.LENGTH_SHORT).show();
+                                                            } catch (Throwable ignored) {}
+                                                        })
+                                                        .setNegativeButton("Закрыть", null)
+                                                        .show();
+                                            }
+                                        });
+                                if (!started) {
+                                    try { progressDlg.dismiss(); } catch (Throwable ignored) {}
+                                    Toast.makeText(context, "Бенчмарк уже запущен", Toast.LENGTH_SHORT).show();
+                                }
+                            })
+                            .setNegativeButton("Отмена", null)
+                            .show();
+                }));
+
         int curThreads = GboardVoiceSelectorSettings.getGigaAmThreads(context);
         draftDiagRows.add(new GboardPatchesSettingsContract.ActionRow(
                 "Проверить устройство (CPU 4 vs 6) — сейчас " + curThreads,
@@ -5217,10 +5295,10 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> aboutRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Версия сборки: (261228-0925-29.33-TINY) Рэйко",
+                "Версия сборки: (261228-0925-29.33-BENCH) Рэйко",
                 "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
                 true,
-                () -> Toast.makeText(context, "Рэйко 261228-0925-29.33-TINY • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+                () -> Toast.makeText(context, "Рэйко 261228-0925-29.33-BENCH • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
 
         // 0925-20: Clean thematic grouping + live 3-variant menu switcher (Табы / Хаб 2×2 / Аккордеон)
         String curLayout = GboardVoiceSelectorSettings.getSettingsLayout(context);

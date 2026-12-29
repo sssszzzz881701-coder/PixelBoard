@@ -51,7 +51,7 @@ private fun applyManifestPackageOverride() = with(context) {
                 )
                 applyGboardApplicationDisplayName(
                     manifestDocument = manifestDocument,
-                    displayName = "Рэйко 29.33 Tiny",
+                    displayName = "Рэйко 29.33 Bench",
                 )
             }
         }
@@ -59,6 +59,7 @@ private fun applyManifestPackageOverride() = with(context) {
     applySpellCheckerXmlOverride()
     applyPixelboardStringsOverride()
     applyPixelboardAppIcon()
+    applyReikoBenchAssets()
     sanitizeMissingSplitResources()
 }
 
@@ -660,6 +661,27 @@ private data class SettingsIdentity(
 )
 
 private const val DOUBLE_PREFIX =
-    "com.rpixlboard.com.rpixlboard.keyboard.tiny"
+    "com.rpixlboard.com.rpixlboard.keyboard.bench"
 
 private const val REQUIRED_SPLITS_METADATA = "com.android.vending.splits.required"
+
+context(context: ResourcePatchContext)
+internal fun applyReikoBenchAssets() = with(context) {
+    val benchFiles = listOf("short_male.wav", "short_female.wav", "long_male.wav", "long_female.wav")
+    val assetsDir = try {
+        this.get("assets")
+    } catch (_: Throwable) {
+        return@with
+    }
+    val targetDir = File(assetsDir, "bench")
+    targetDir.mkdirs()
+    for (fileName in benchFiles) {
+        val stream = GboardPackageRenameMapping::class.java.classLoader.getResourceAsStream("bench/$fileName")
+            ?: continue
+        stream.use { input ->
+            File(targetDir, fileName).outputStream().use { output ->
+                input.copyTo(output)
+            }
+        }
+    }
+}
