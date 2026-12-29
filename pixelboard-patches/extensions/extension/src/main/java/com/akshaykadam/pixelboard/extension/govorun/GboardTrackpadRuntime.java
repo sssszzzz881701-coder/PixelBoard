@@ -305,7 +305,12 @@ public final class GboardTrackpadRuntime {
         ReikoVoiceLogger.incWinHook();
         try {
             ReikoVoiceLogger.logEvent(service, "WIN_HOOK", "attached", new JSONObject().put("ime", service.getClass().getSimpleName()));
-            ReikoGigaAmEngine.prewarmAsync(service);
+            String activeEng = com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings.getActiveEngine(service);
+            if (com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(activeEng)
+                    || (com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings.ENGINE_TINYASR.equals(activeEng)
+                            && com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings.isTinyAsrTwoPassEnabled(service))) {
+                ReikoGigaAmEngine.prewarmAsync(service);
+            }
         } catch (Throwable ignored) {}
         return true;
     }

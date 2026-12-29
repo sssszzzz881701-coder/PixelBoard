@@ -106,6 +106,10 @@ public final class GboardVoiceSelectorSettings {
     public static final String ENGINE_GOVORUN = "govorun";
     public static final String PREF_CLOUD_TELEGRAM_MODE = "pref_reiko_cloud_telegram_3line";
     public static final String PREF_CLOUD_LIVE_TAIL_ACCENT = "pref_reiko_cloud_live_tail_accent";
+    public static final String PREF_CLOUD_ROLLER_LINES = "pref_reiko_cloud_roller_lines";
+    public static final String PREF_TINYASR_TWO_PASS_ENABLED = "pref_reiko_tinyasr_two_pass_enabled";
+    public static final String PREF_TINYASR_TWO_PASS_MIN_SEC = "pref_reiko_tinyasr_two_pass_min_sec";
+    public static final boolean DEFAULT_TINYASR_TWO_PASS = true;
     public static final String ACCENT_TELEGRAM_BLUE = "blue";
     public static final String ACCENT_NEON_PINK = "pink";
     public static final String ENGINE_RAMBLER = "rambler";
@@ -557,9 +561,9 @@ public final class GboardVoiceSelectorSettings {
     }
 
     public static int getCloudOpacity(Context context) {
-        if (context == null) return 51;
+        if (context == null) return 80;
         SharedPreferences p = prefs(context);
-        int v = p == null ? 51 : p.getInt(PREF_CLOUD_OPACITY, 51);
+        int v = p == null ? 80 : p.getInt(PREF_CLOUD_OPACITY, 80);
         return Math.max(10, Math.min(96, v));
     }
 
@@ -1185,5 +1189,48 @@ public final class GboardVoiceSelectorSettings {
                     .putBoolean(PREF_AI_BIRD_LOCKED, false)
                     .commit();
         }
+    }
+
+    // --- 29.27: Roller lines (3 / 4) & Smart 2-Pass (TinyASR -> GigaAM-v4) ---
+
+    public static int getCloudRollerLines(Context context) {
+        if (context == null) return 3;
+        SharedPreferences p = prefs(context);
+        int v = p == null ? 3 : p.getInt(PREF_CLOUD_ROLLER_LINES, 3);
+        return (v == 4) ? 4 : 3;
+    }
+
+    public static void setCloudRollerLines(Context context, int lines) {
+        if (context == null) return;
+        int safe = (lines == 4) ? 4 : 3;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putInt(PREF_CLOUD_ROLLER_LINES, safe).commit();
+    }
+
+    public static boolean isTinyAsrTwoPassEnabled(Context context) {
+        if (context == null) return DEFAULT_TINYASR_TWO_PASS;
+        SharedPreferences p = prefs(context);
+        return p == null ? DEFAULT_TINYASR_TWO_PASS : p.getBoolean(PREF_TINYASR_TWO_PASS_ENABLED, DEFAULT_TINYASR_TWO_PASS);
+    }
+
+    public static void setTinyAsrTwoPassEnabled(Context context, boolean enabled) {
+        if (context == null) return;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putBoolean(PREF_TINYASR_TWO_PASS_ENABLED, enabled).commit();
+    }
+
+    public static int getTinyAsrTwoPassMinSec(Context context) {
+        if (context == null) return 6;
+        SharedPreferences p = prefs(context);
+        int v = p == null ? 6 : p.getInt(PREF_TINYASR_TWO_PASS_MIN_SEC, 6);
+        if (v == 0 || v == 6 || v == 10) return v;
+        return 6;
+    }
+
+    public static void setTinyAsrTwoPassMinSec(Context context, int sec) {
+        if (context == null) return;
+        int safe = (sec == 0 || sec == 6 || sec == 10) ? sec : 6;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putInt(PREF_TINYASR_TWO_PASS_MIN_SEC, safe).commit();
     }
 }

@@ -1733,8 +1733,8 @@ public final class ReikoAiFloatingOverlay {
                 int alpha = Math.round(225f * (1f - p));
                 if (alpha > 4) {
                     ringPaint.setColor(i == 0
-                            ? Color.argb(alpha, 217, 70, 239)
-                            : Color.argb(alpha, 236, 72, 153));
+                            ? Color.argb(alpha, 244, 114, 182)
+                            : Color.argb(alpha, 103, 232, 249));
                     canvas.drawCircle(cx, cy, r, ringPaint);
                 }
             }

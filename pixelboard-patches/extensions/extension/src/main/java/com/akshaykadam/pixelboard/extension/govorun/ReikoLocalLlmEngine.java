@@ -544,15 +544,24 @@ public final class ReikoLocalLlmEngine {
         return null;
     }
 
+
+    private static Class<?> resolveLlamaClass(String pkg, String simpleName) throws ClassNotFoundException {
+        try {
+            return Class.forName(pkg + ".parameters." + simpleName);
+        } catch (ClassNotFoundException ignored) {
+            return Class.forName(pkg + "." + simpleName);
+        }
+    }
+
     private static String callInProcessLlama(Context app, String userText, int mode) throws Exception {
         File modelFile = getActiveModelFile(app);
         if (!modelFile.exists()) return null;
         String path = modelFile.getAbsolutePath();
         String pkg = resolveLlamaPackage();
         if (pkg == null) throw new IllegalStateException("llama-android runtime not bundled");
-        Class<?> paramsCls = Class.forName(pkg + ".ModelParameters");
+        Class<?> paramsCls = resolveLlamaClass(pkg, "ModelParameters");
         Class<?> modelCls = Class.forName(pkg + ".LlamaModel");
-        Class<?> inferCls = Class.forName(pkg + ".InferenceParameters");
+        Class<?> inferCls = resolveLlamaClass(pkg, "InferenceParameters");
 
         synchronized (MODEL_LOCK) {
             if (loadedNativeModel == null || !path.equals(loadedModelPath)) {

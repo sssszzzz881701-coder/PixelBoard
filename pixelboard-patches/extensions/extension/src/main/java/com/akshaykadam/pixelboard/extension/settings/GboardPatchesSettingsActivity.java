@@ -3392,8 +3392,53 @@ public final class GboardPatchesSettingsActivity extends Activity
                                 }
                             }));
 
+                    boolean twoPassOn = GboardVoiceSelectorSettings.isTinyAsrTwoPassEnabled(ctx);
+                    int twoPassMinSec = GboardVoiceSelectorSettings.getTinyAsrTwoPassMinSec(ctx);
+                    String minSecLabel = twoPassMinSec == 0 ? "Всегда (любая фраза)"
+                            : (twoPassMinSec == 10 ? "От 10 сек (только длинные)" : "От 6 сек (рекомендуется)");
+                    if (isTiny) {
+                        String tpSummary = twoPassOn
+                                ? (gigaReady
+                                        ? ("ВКЛ (" + minSecLabel + "). Пока говоришь — стримит TinyASR; после «Стоп» запись уточнит GigaAM-v4 (волна станет золотисто-бирюзовой + «✨ Уточняю GigaAM…», итог запишется в логи [2PASS]).")
+                                        : "ВКЛ, но модель GigaAM-v4 ещё не скачана — пока работает только TinyASR. Скачай GigaAM-v4 ниже, чтобы заработал 2-й проход.")
+                                : "ВЫКЛ — работает чистый TinyASR (~46 МБ RAM). GigaAM-v4 не загружается в память, задержка минимальна.";
+                        blocks.add(new GboardPatchesSettingsContract.StatusBlock(
+                                "Умный 2-й проход: " + (twoPassOn ? "ВКЛЮЧЁН" : "выключен"),
+                                tpSummary,
+                                (twoPassOn && !gigaReady)
+                                        ? GboardPatchesSettingsContract.StatusTone.WARNING
+                                        : GboardPatchesSettingsContract.StatusTone.INFO));
+                    }
+
+                    List<GboardPatchesSettingsContract.Row> twoPassRows = new ArrayList<GboardPatchesSettingsContract.Row>();
+                    twoPassRows.add(new GboardPatchesSettingsContract.ToggleRow(
+                            "Умный 2-й проход (TinyASR → GigaAM-v4)",
+                            "1) Во время речи живой текст мгновенно рисует TinyASR.\n"
+                                    + "2) После «Стоп» (если фраза дольше порога) GigaAM-v4 перепроверяет запись локально.\n"
+                                    + "Когда ВЫКЛ — GigaAM-v4 не грузится в RAM, удобно сравнивать точность и скорость.",
+                            true,
+                            twoPassOn,
+                            checked -> {
+                                GboardVoiceSelectorSettings.setTinyAsrTwoPassEnabled(ctx, checked);
+                                Toast.makeText(ctx, checked
+                                        ? "2-й проход GigaAM-v4 включён"
+                                        : "2-й проход выключен (чистый TinyASR)", Toast.LENGTH_SHORT).show();
+                                renderCurrentScreenSafely();
+                            }));
+                    twoPassRows.add(new GboardPatchesSettingsContract.ActionRow(
+                            "Порог запуска 2-го прохода",
+                            "Сейчас: " + minSecLabel + " (нажми, чтобы переключить: Всегда / От 6 сек / От 10 сек)",
+                            twoPassOn,
+                            () -> {
+                                int cur = GboardVoiceSelectorSettings.getTinyAsrTwoPassMinSec(ctx);
+                                int next = (cur == 0) ? 6 : (cur == 6 ? 10 : 0);
+                                GboardVoiceSelectorSettings.setTinyAsrTwoPassMinSec(ctx, next);
+                                renderCurrentScreenSafely();
+                            }));
+
                     List<GboardPatchesSettingsContract.Section> secs = new ArrayList<GboardPatchesSettingsContract.Section>();
                     secs.add(new GboardPatchesSettingsContract.Section("Выбор активного движка (тумблеры)", choiceRows));
+                    secs.add(new GboardPatchesSettingsContract.Section("Умный 2-й проход (TinyASR → GigaAM-v4)", twoPassRows));
                     secs.add(new GboardPatchesSettingsContract.Section("Файлы моделей на устройстве", dlRows));
                     return new GboardPatchesSettingsContract.Screen(
                             "Движки диктовки",
@@ -3735,11 +3780,24 @@ public final class GboardPatchesSettingsActivity extends Activity
                 "Строки, живой текст, цвет и превью",
                 host -> {
                     List<GboardPatchesSettingsContract.StatusBlock> blocks = new ArrayList<GboardPatchesSettingsContract.StatusBlock>();
+                    Context ctx = host != null && host.getContext() != null ? host.getContext() : fallbackCtx;
                     blocks.add(new GboardPatchesSettingsContract.StatusBlock(
-                            "Независимо от Fluid Cloud",
-                            "Облачко над клавиатурой и живой текст (1/2/3 строки) работают всегда, даже если системные Live Updates / Fluid Cloud отключены.\nПодсветка живых слов в TinyASR работает на всех режимах строк, а в GigaAM-v4 — в режиме 3 строк.",
+                            "Плавная лента (3/4 строки) и плотный фон",
+                            "Облачко над клавиатурой и живой текст работают всегда, даже без Fluid Cloud.\nВ режиме ленты строки плавно прокручиваются вверх с мягким затуханием сверху на более плотном матовом фоне (80% по умолчанию).",
                             GboardPatchesSettingsContract.StatusTone.INFO));
                     List<GboardPatchesSettingsContract.Row> rows = new ArrayList<GboardPatchesSettingsContract.Row>();
+                    int rollerLines = GboardVoiceSelectorSettings.getCloudRollerLines(ctx);
+                    rows.add(new GboardPatchesSettingsContract.ActionRow(
+                            "Высота плавной ленты текста",
+                            "Сейчас: " + rollerLines + (rollerLines == 4 ? " строки (больше контекста)" : " строки (компактно)") + " — нажми, чтобы переключить 3 ↔ 4 строки",
+                            true,
+                            () -> {
+                                int cur = GboardVoiceSelectorSettings.getCloudRollerLines(ctx);
+                                int next = (cur == 4) ? 3 : 4;
+                                GboardVoiceSelectorSettings.setCloudRollerLines(ctx, next);
+                                Toast.makeText(ctx, "Лента живого текста: " + next + " строки", Toast.LENGTH_SHORT).show();
+                                renderCurrentScreenSafely();
+                            }));
                     for (int ri = 2; ri < ramblerRows.size(); ri++) {
                         rows.add(ramblerRows.get(ri));
                     }
@@ -5198,10 +5256,10 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> aboutRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Версия сборки: (261228-0925-29.26-TINY) Рэйко",
+                "Версия сборки: (261228-0925-29.27-TINY) Рэйко",
                 "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
                 true,
-                () -> Toast.makeText(context, "Рэйко 261228-0925-29.26-TINY • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+                () -> Toast.makeText(context, "Рэйко 261228-0925-29.27-TINY • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
 
         // 0925-20: Clean thematic grouping + live 3-variant menu switcher (Табы / Хаб 2×2 / Аккордеон)
         String curLayout = GboardVoiceSelectorSettings.getSettingsLayout(context);

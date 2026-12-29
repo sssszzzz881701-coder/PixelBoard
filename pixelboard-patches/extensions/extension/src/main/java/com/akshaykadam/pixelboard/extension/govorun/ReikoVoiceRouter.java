@@ -2383,9 +2383,16 @@ public final class ReikoVoiceRouter {
                 NoiseSuppressor ns = null;
                 ReikoTinyAsrEngine.Session session = null;
                 boolean fallbackTriggered = false;
+                boolean keptStatusPill = false;
                 final boolean livePartialEnabled = GboardVoiceSelectorSettings.isLivePartialTextEnabled(appCtx);
                 final boolean fieldInlineMode = GboardVoiceSelectorSettings.UI_MODE_FIELD.equals(
                         GboardVoiceSelectorSettings.getVoiceUiMode(appCtx));
+                final boolean twoPassEnabled = GboardVoiceSelectorSettings.isTinyAsrTwoPassEnabled(appCtx);
+                final int twoPassMinSec = GboardVoiceSelectorSettings.getTinyAsrTwoPassMinSec(appCtx);
+                final int maxTwoPassPcmBytes = 1920000; // 60s @ 16kHz PCM16 mono
+                final java.io.ByteArrayOutputStream pcmCapture = twoPassEnabled
+                        ? new java.io.ByteArrayOutputStream(65536) : null;
+                long pcmBytesTotal = 0L;
                 try {
                     session = ReikoTinyAsrEngine.Session.open(appCtx, "ru");
                     if (session == null) {
@@ -2434,6 +2441,11 @@ public final class ReikoVoiceRouter {
                     while (LISTENING.get() && !STOP_REQUESTED.get() && !CANCELLED.get() && sessionId.equals(activeSessionId)) {
                         int read = rec.read(chunk, 0, chunk.length);
                         if (read <= 0) continue;
+                        pcmBytesTotal += read;
+                        if (pcmCapture != null && pcmCapture.size() < maxTwoPassPcmBytes) {
+                            int toWrite = Math.min(read, maxTwoPassPcmBytes - pcmCapture.size());
+                            if (toWrite > 0) pcmCapture.write(chunk, 0, toWrite);
+                        }
                         long sumSq = 0L;
                         int samples = read / 2;
                         for (int i = 0; i + 1 < read; i += 2) {
@@ -2472,6 +2484,70 @@ public final class ReikoVoiceRouter {
                     }
                     playCueBeep(appCtx, false);
                     String finalText = session.finishAndClose();
+                    if (finalText == null) finalText = "";
+                    double durSec = pcmBytesTotal / 32000.0;
+                    if (!finalText.isEmpty()) {
+                        if (twoPassEnabled) {
+                            boolean meetsDur = (twoPassMinSec <= 0 || durSec >= twoPassMinSec);
+                            boolean gigaAvail = ReikoGigaAmEngine.isRuntimeAvailable()
+                                    && ReikoGigaAmManager.isModelReady(appCtx);
+                            if (meetsDur && gigaAvail && pcmCapture != null && pcmCapture.size() > 3200) {
+                                ReikoVoicePillOverlay.showTwoPassRefining(appCtx);
+                                long t0 = SystemClock.uptimeMillis();
+                                try {
+                                    byte[] pcmSnap = pcmCapture.toByteArray();
+                                    String refined = ReikoGigaAmEngine.decodePcm16(appCtx, pcmSnap, pcmSnap.length);
+                                    long dtMs = Math.max(1L, SystemClock.uptimeMillis() - t0);
+                                    String rTrim = refined == null ? "" : refined.trim();
+                                    String tTrim = finalText.trim();
+                                    boolean changed = !rTrim.isEmpty() && !rTrim.equals(tTrim);
+                                    if (changed) {
+                                        finalText = rTrim;
+                                    }
+                                    try {
+                                        org.json.JSONObject d2p = new org.json.JSONObject()
+                                                .put("durSec", Math.round(durSec * 10.0) / 10.0)
+                                                .put("minSec", twoPassMinSec)
+                                                .put("ms", dtMs)
+                                                .put("tinyLen", tTrim.length())
+                                                .put("gigaLen", rTrim.length())
+                                                .put("changed", changed);
+                                        ReikoVoiceLogger.logEvent(appCtx, "2PASS", "done", d2p);
+                                    } catch (Throwable ignored) {}
+                                    ReikoVoicePillOverlay.showTwoPassResult(
+                                            appCtx,
+                                            changed ? ("✨ GigaAM уточнила (" + dtMs + " мс)")
+                                                    : ("✓ TinyASR точно (" + dtMs + " мс)"),
+                                            1600L);
+                                    keptStatusPill = true;
+                                } catch (Throwable gErr) {
+                                    try {
+                                        org.json.JSONObject dErr = new org.json.JSONObject()
+                                                .put("reason", "decode_error")
+                                                .put("err", gErr.getClass().getSimpleName());
+                                        ReikoVoiceLogger.logEvent(appCtx, "2PASS", "skipped", dErr);
+                                    } catch (Throwable ignored) {}
+                                }
+                            } else {
+                                String reason = !meetsDur ? "too_short"
+                                        : (!gigaAvail ? "gigaam_not_ready" : "empty_pcm");
+                                try {
+                                    org.json.JSONObject dSkip = new org.json.JSONObject()
+                                            .put("reason", reason)
+                                            .put("durSec", Math.round(durSec * 10.0) / 10.0)
+                                            .put("minSec", twoPassMinSec);
+                                    ReikoVoiceLogger.logEvent(appCtx, "2PASS", "skipped", dSkip);
+                                } catch (Throwable ignored) {}
+                            }
+                        } else {
+                            try {
+                                org.json.JSONObject dOff = new org.json.JSONObject()
+                                        .put("reason", "disabled")
+                                        .put("durSec", Math.round(durSec * 10.0) / 10.0);
+                                ReikoVoiceLogger.logEvent(appCtx, "2PASS", "skipped", dOff);
+                            } catch (Throwable ignored) {}
+                        }
+                    }
                     if (GboardVoiceSelectorSettings.isPostFilterEnabled(appCtx)) {
                         finalText = ReikoTextCorrector.applyPostFilter(appCtx, finalText);
                     }
@@ -2505,7 +2581,9 @@ public final class ReikoVoiceRouter {
                         activeOneShotMode = false;
                         HOLD_SMART_MODE.set(false);
                         CANCELLED.set(false);
-                        ReikoVoicePillOverlay.hide();
+                        if (!keptStatusPill) {
+                            ReikoVoicePillOverlay.hide();
+                        }
                         ReikoAiFloatingOverlay.setMicPulseOverlayVisible(GboardTrackpadRuntime.getCurrentIme(), false);
                     }
                 }

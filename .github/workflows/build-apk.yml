@@ -9,7 +9,7 @@ on:
       release_tag:
         description: "Release tag (e.g. v1.4.2-voice-step4-eva14-0925-29.21)"
         required: true
-        default: "v1.4.2-voice-step4-eva14-0925-29.26-tiny"
+        default: "v1.4.2-voice-step4-eva14-0925-29.27-tiny"
 permissions:
   contents: write
   packages: read
@@ -30,9 +30,9 @@ jobs:
         uses: actions/checkout@v4
       - name: Resolve Release Tag & APK Filename
         run: |
-          BUILD_CODE="261228-0925-29.26-TINY"
+          BUILD_CODE="261228-0925-29.27-TINY"
           PATCH_VERSION="$(grep -E '^version\s*=' pixelboard-patches/gradle.properties | cut -d'=' -f2 | tr -d ' ')"
-          APK_FILENAME="29.26_TINYASR_TEST_261228-0925_Reiko.apk"
+          APK_FILENAME="29.27_TINYASR_TEST_261228-0925_Reiko.apk"
           echo "BUILD_CODE=$BUILD_CODE" >> "$GITHUB_ENV"
           echo "PATCH_VERSION=$PATCH_VERSION" >> "$GITHUB_ENV"
           echo "APK_FILENAME=$APK_FILENAME" >> "$GITHUB_ENV"
