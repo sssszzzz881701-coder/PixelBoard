@@ -1241,6 +1241,8 @@ public final class ReikoAiFloatingOverlay {
         tv.setTextColor(success ? Color.parseColor("#BBF7D0") : Color.parseColor("#F3E8FF"));
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         tv.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        tv.setSingleLine(true);
+        tv.setEllipsize(android.text.TextUtils.TruncateAt.END);
         tv.setPadding(Math.round(13f * d), Math.round(6f * d), Math.round(13f * d), Math.round(6f * d));
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(999f);
@@ -1249,15 +1251,23 @@ public final class ReikoAiFloatingOverlay {
 
         int[] micScreen = resolveMicAnchorOnScreen(ime, decor, -1f, -1f);
         int screenW = ime.getResources().getDisplayMetrics().widthPixels;
-        tv.measure(View.MeasureSpec.makeMeasureSpec(screenW, View.MeasureSpec.AT_MOST),
+        int maxPillW = Math.max(Math.round(120f * d), micScreen[0] - Math.round(40f * d));
+        tv.measure(View.MeasureSpec.makeMeasureSpec(Math.min(screenW, maxPillW), View.MeasureSpec.AT_MOST),
                 View.MeasureSpec.makeMeasureSpec(Math.round(48f * d), View.MeasureSpec.AT_MOST));
         int pillW = Math.max(Math.round(120f * d), tv.getMeasuredWidth());
         int pillH = Math.max(Math.round(30f * d), tv.getMeasuredHeight());
-        int leftPx = Math.max(Math.round(10f * d), Math.min(micScreen[0] - pillW + Math.round(16f * d), screenW - pillW - Math.round(10f * d)));
-        int topPx = Math.max(Math.round(24f * d), micScreen[2] - Math.round(112f * d));
+        // 29.30: Anchor status pill inside keyboard toolbar (below app input bar) with tap-to-dismiss
+        int leftPx = Math.max(Math.round(10f * d), Math.min(micScreen[0] - pillW - Math.round(30f * d), screenW - pillW - Math.round(10f * d)));
+        int topPx = Math.max(Math.round(8f * d), micScreen[1] - pillH / 2);
 
+        tv.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                removeStatusPillOnly();
+            }
+        });
         PopupWindow popup = new PopupWindow(tv, pillW, pillH, false);
-        configurePanelPopup(popup, false, false);
+        configurePanelPopup(popup, true, false);
         try {
             popup.showAtLocation(decor, Gravity.TOP | Gravity.START, leftPx, topPx);
             statusPillPopup = popup;
@@ -1308,6 +1318,16 @@ public final class ReikoAiFloatingOverlay {
     }
 
     public static void removeStatusPillOnly() {
+        // 29.30 P0 fix: strictly marshal to MAIN looper before touching callbacks or popup
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+            MAIN.post(new Runnable() {
+                @Override
+                public void run() {
+                    removeStatusPillOnly();
+                }
+            });
+            return;
+        }
         MAIN.removeCallbacks(HIDE_STATUS_PILL_RUNNABLE);
         try {
             if (statusPillPopup != null && statusPillPopup.isShowing()) {

@@ -100,13 +100,7 @@ public final class ReikoMicBadgeFactory {
                     || GboardVoiceSelectorSettings.ENGINE_TINYASR.equals(engine);
 
             if (isPurpleEngine) {
-                // 29.28: Subtle warm rose-pink glow only when actively listening (zero turquoise disc)
-                if (active) {
-                    paint.setShader(null);
-                    paint.setStyle(Paint.Style.FILL);
-                    paint.setColor(Color.parseColor("#55FF4FA3"));
-                    canvas.drawCircle(cx, cy, s * 0.48f, paint);
-                }
+                // 29.30: Zero active disc wash behind mic glyph (inner circle matches keyboard background)
             } else if (active) {
                 paint.setShader(null);
                 paint.setStyle(Paint.Style.FILL);

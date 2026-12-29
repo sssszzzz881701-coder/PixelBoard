@@ -1442,7 +1442,8 @@ public final class ReikoVoicePillOverlay {
             public void run() {
                 conveyorBadgeActive = visible;
                 if (currentGigaBadge != null) {
-                    currentGigaBadge.setVisibility(visible ? View.VISIBLE : View.GONE);
+                    currentGigaBadge.setGigaMode(visible);
+                    currentGigaBadge.setVisibility(View.VISIBLE);
                 }
             }
         });
@@ -1464,6 +1465,7 @@ public final class ReikoVoicePillOverlay {
                 }
                 dismissCancelPopup();
                 if (currentGigaBadge != null) {
+                    currentGigaBadge.setGigaMode(true);
                     currentGigaBadge.setVisibility(View.VISIBLE);
                 }
                 if (currentCloudBg != null) {
@@ -1497,6 +1499,7 @@ public final class ReikoVoicePillOverlay {
                 conveyorBadgeActive = true;
                 showDownloadStatus(fallbackCtx, statusText);
                 if (currentGigaBadge != null) {
+                    currentGigaBadge.setGigaMode(true);
                     currentGigaBadge.setVisibility(View.VISIBLE);
                 }
                 if (currentOrbLabel != null) {
@@ -1579,6 +1582,7 @@ public final class ReikoVoicePillOverlay {
                 showing = false;
                 decodingMode = false;
                 twoPassRefiningMode = false;
+                conveyorBadgeActive = false;
                 holdSmartNoTextMode = false;
                 warningFlickerMode = false;
                 orbMode = false;
@@ -1771,6 +1775,8 @@ public final class ReikoVoicePillOverlay {
         root.addView(cloudBg, bgLp);
 
         LinearLayout content = new LinearLayout(ctx);
+        content.setClipChildren(false);
+        content.setClipToPadding(false);
         content.setOrientation(LinearLayout.HORIZONTAL);
         content.setGravity(Gravity.CENTER);
         content.setPadding(haloPadLeft, haloPadY, haloPadRight, haloPadY);
@@ -1779,21 +1785,30 @@ public final class ReikoVoicePillOverlay {
                 ViewGroup.LayoutParams.WRAP_CONTENT, pillHeightPx, Gravity.CENTER);
         root.addView(content, contentLp);
 
-        OrbPulseView pulse = new OrbPulseView(ctx);
         float waveScale = GboardVoiceSelectorSettings.getCloudWaveScale(ctx) / 100f;
         int rawPulsePx = Math.round(30f * waveScale * d);
         int pulsePx = Math.min(rawPulsePx, contentHeightPx);
-        LinearLayout.LayoutParams pulseLp = new LinearLayout.LayoutParams(pulsePx, pulsePx);
-        pulse.setLayoutParams(pulseLp);
-        content.addView(pulse);
+        // 29.30 Variant A: Stack T✦/G✦ badge in bottom-right corner of OrbPulseView (0 dp text shift)
+        FrameLayout orbSlot = new FrameLayout(ctx);
+        orbSlot.setClipChildren(false);
+        orbSlot.setClipToPadding(false);
+        LinearLayout.LayoutParams orbSlotLp = new LinearLayout.LayoutParams(pulsePx, pulsePx);
+        orbSlot.setLayoutParams(orbSlotLp);
+
+        OrbPulseView pulse = new OrbPulseView(ctx);
+        orbSlot.addView(pulse, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         GigaAmAiBadgeView gigaBadge = new GigaAmAiBadgeView(ctx, d);
-        int badgePx = Math.round(24f * d);
-        LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(badgePx, badgePx);
-        badgeLp.leftMargin = Math.round(5f * d);
+        int badgePx = Math.round(17f * d);
+        FrameLayout.LayoutParams badgeLp = new FrameLayout.LayoutParams(badgePx, badgePx, Gravity.BOTTOM | Gravity.END);
+        badgeLp.rightMargin = -Math.round(4f * d);
+        badgeLp.bottomMargin = -Math.round(2f * d);
         gigaBadge.setLayoutParams(badgeLp);
-        gigaBadge.setVisibility(conveyorBadgeActive || twoPassRefiningMode ? View.VISIBLE : View.GONE);
-        content.addView(gigaBadge);
+        gigaBadge.setGigaMode(conveyorBadgeActive || twoPassRefiningMode);
+        gigaBadge.setVisibility(View.VISIBLE);
+        orbSlot.addView(gigaBadge);
+        content.addView(orbSlot);
 
         float userSp = GboardVoiceSelectorSettings.getCloudTextSp(ctx);
         telegram3LineMode = GboardVoiceSelectorSettings.isCloudTelegram3LineMode(ctx);
@@ -2987,26 +3002,50 @@ public final class ReikoVoicePillOverlay {
         }
     }
 
-    /** 29.28: Custom Gemini-style shimmering G✦ badge for GigaAM-v4 background conveyor & 2-Pass. */
+    /** 29.30 Variant A: Floating Gemini-style shimmering T✦ -> G✦ badge (no circle, dark contour). */
     private static final class GigaAmAiBadgeView extends View {
         private final float density;
-        private final Paint discPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint letterOutlinePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint letterPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint sparkOutlinePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint sparkPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final android.graphics.Path sparkPath = new android.graphics.Path();
         private final android.graphics.Matrix shaderMatrix = new android.graphics.Matrix();
         private LinearGradient shimmerShader;
         private int lastW = -1;
         private float shimmerPhase = 0f;
+        private boolean gigaMode = false;
 
         GigaAmAiBadgeView(Context context, float density) {
             super(context);
             this.density = density;
-            discPaint.setStyle(Paint.Style.FILL);
-            discPaint.setColor(Color.argb(190, 18, 20, 32));
-            letterPaint.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
+            Typeface bold = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD);
+            letterOutlinePaint.setTypeface(bold);
+            letterOutlinePaint.setTextAlign(Paint.Align.CENTER);
+            letterOutlinePaint.setStyle(Paint.Style.STROKE);
+            letterOutlinePaint.setStrokeJoin(Paint.Join.ROUND);
+            letterOutlinePaint.setStrokeCap(Paint.Cap.ROUND);
+            letterOutlinePaint.setColor(Color.parseColor("#FF0B0A14"));
+            letterOutlinePaint.setStrokeWidth(Math.max(2.2f, 2.6f * density));
+
+            letterPaint.setTypeface(bold);
             letterPaint.setTextAlign(Paint.Align.CENTER);
+            letterPaint.setStyle(Paint.Style.FILL);
+
+            sparkOutlinePaint.setStyle(Paint.Style.STROKE);
+            sparkOutlinePaint.setStrokeJoin(Paint.Join.ROUND);
+            sparkOutlinePaint.setStrokeCap(Paint.Cap.ROUND);
+            sparkOutlinePaint.setColor(Color.parseColor("#FF0B0A14"));
+            sparkOutlinePaint.setStrokeWidth(Math.max(2.0f, 2.4f * density));
+
             sparkPaint.setStyle(Paint.Style.FILL);
+        }
+
+        void setGigaMode(boolean giga) {
+            if (this.gigaMode != giga) {
+                this.gigaMode = giga;
+                invalidate();
+            }
         }
 
         void stepAndInvalidate(float dtSec) {
@@ -3021,8 +3060,7 @@ public final class ReikoVoicePillOverlay {
             if (w <= 0 || h <= 0) return;
             float cx = w * 0.5f;
             float cy = h * 0.5f;
-            float r = Math.min(w, h) * 0.48f;
-            canvas.drawCircle(cx, cy, r, discPaint);
+            float r = Math.min(w, h) * 0.50f;
 
             if (shimmerShader == null || lastW != w) {
                 lastW = w;
@@ -3043,16 +3081,21 @@ public final class ReikoVoicePillOverlay {
             shaderMatrix.setTranslate(-shimmerPhase * w * 2f, 0f);
             shimmerShader.setLocalMatrix(shaderMatrix);
 
-            // Bold "G" shifted slightly bottom-left
-            letterPaint.setTextSize(r * 1.18f);
+            // Bold "T" (TinyASR) or "G" (GigaAM-v4) with crisp #0B0A14 contour
+            String glyph = gigaMode ? "G" : "T";
+            float textSize = r * 1.48f;
+            letterOutlinePaint.setTextSize(textSize);
+            letterPaint.setTextSize(textSize);
             Paint.FontMetrics fm = letterPaint.getFontMetrics();
-            float textY = cy - (fm.ascent + fm.descent) * 0.5f + r * 0.06f;
-            canvas.drawText("G", cx - r * 0.14f, textY, letterPaint);
+            float textX = cx - r * 0.16f;
+            float textY = cy - (fm.ascent + fm.descent) * 0.5f + r * 0.10f;
+            canvas.drawText(glyph, textX, textY, letterOutlinePaint);
+            canvas.drawText(glyph, textX, textY, letterPaint);
 
-            // 4-point Gemini-style AI sparkle at top-right
+            // 4-point Gemini-style AI sparkle at top-right (on BOTH T and G)
             float sx = cx + r * 0.44f;
-            float sy = cy - r * 0.40f;
-            float sr = r * 0.34f;
+            float sy = cy - r * 0.38f;
+            float sr = r * 0.36f;
             float ir = sr * 0.28f;
             sparkPath.reset();
             sparkPath.moveTo(sx, sy - sr);
@@ -3061,6 +3104,7 @@ public final class ReikoVoicePillOverlay {
             sparkPath.quadTo(sx - ir * 0.3f, sy + ir * 0.3f, sx - sr, sy);
             sparkPath.quadTo(sx - ir * 0.3f, sy - ir * 0.3f, sx, sy - sr);
             sparkPath.close();
+            canvas.drawPath(sparkPath, sparkOutlinePaint);
             canvas.drawPath(sparkPath, sparkPaint);
         }
     }

@@ -13,6 +13,7 @@ import android.content.Context;
 import android.content.res.ColorStateList;
 import android.content.res.Resources;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.ColorFilter;
 import android.graphics.Paint;
 import android.graphics.Path;
@@ -1136,15 +1137,24 @@ public final class GboardExpressiveLookRuntime {
             styleSunburst(button, false);
             return;
         }
-        // 29.28: Pure pink mic button without turquoise backdrop
+        // 29.30: Pink scalloped gear ring + exact keyboard background inner circle
         boolean active = ReikoVoiceRouter.isGovorunListening();
-        int fillColor = active ? 0xFF5A1E46 : 0xFF3A1630;
-        int iconColor = active ? 0xFFFF78C4 : 0xFFFF66B2;
+        int gearColor = active ? 0xFFFF78C4 : 0xFFFF66B2;
+        int iconColor = gearColor;
+        View root = button.getRootView();
+        int innerBg = KeyboardThemeColors.extractKeyboardBackgroundColor(root);
+        if (Color.alpha(innerBg) == 0) {
+            innerBg = 0xFF1A1625;
+        } else if (Color.alpha(innerBg) < 255) {
+            innerBg |= 0xFF000000;
+        }
         Drawable existingBg = button.getBackground();
         if (existingBg instanceof SunburstRipple) {
-            ((SunburstRipple) existingBg).updateColors(fillColor, iconColor);
+            ((SunburstRipple) existingBg).updateColors(gearColor, iconColor, innerBg);
         } else {
-            button.setBackground(new SunburstRipple(fillColor, iconColor, button, false));
+            SunburstRipple sr = new SunburstRipple(gearColor, iconColor, button, false);
+            sr.updateColors(gearColor, iconColor, innerBg);
+            button.setBackground(sr);
         }
         if (button instanceof ViewGroup) {
             ViewGroup group = (ViewGroup) button;
@@ -1407,7 +1417,12 @@ public final class GboardExpressiveLookRuntime {
         }
 
         void updateColors(int fillColor, int iconColor) {
+            updateColors(fillColor, iconColor, 0);
+        }
+
+        void updateColors(int fillColor, int iconColor, int innerBgColor) {
             sunburst.setFillColor(fillColor);
+            sunburst.setInnerBgColor(innerBgColor);
             if (rippleIconColor != iconColor) {
                 rippleIconColor = iconColor;
                 setColor(ColorStateList.valueOf(rippleColorForIcon(iconColor)));
@@ -1459,6 +1474,8 @@ public final class GboardExpressiveLookRuntime {
      */
     static final class SunburstDrawable extends Drawable {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint innerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private int innerBgColor = 0;
         private final Path path = new Path();
         private final WeakReference<View> hostRef;
         private final boolean voiceToolbar;
@@ -1619,12 +1636,20 @@ public final class GboardExpressiveLookRuntime {
             if (bounds.isEmpty()) {
                 return;
             }
-            if (currentScale == 1.0f && currentRotationDeg == 0f) {
-                canvas.drawPath(path, paint);
-                return;
-            }
             float cx = bounds.exactCenterX();
             float cy = bounds.exactCenterY();
+            float innerR = innerBgColor != 0
+                    ? (sunburstDiameter(Math.min(bounds.width(), bounds.height()), density, voiceToolbar) * 0.36f)
+                    : 0f;
+            if (currentScale == 1.0f && currentRotationDeg == 0f) {
+                canvas.drawPath(path, paint);
+                if (innerBgColor != 0 && innerR > 0f) {
+                    innerPaint.setStyle(Paint.Style.FILL);
+                    innerPaint.setColor(innerBgColor);
+                    canvas.drawCircle(cx, cy, innerR, innerPaint);
+                }
+                return;
+            }
             canvas.save();
             if (currentRotationDeg != 0f) {
                 canvas.rotate(currentRotationDeg, cx, cy);
@@ -1633,7 +1658,19 @@ public final class GboardExpressiveLookRuntime {
                 canvas.scale(currentScale, currentScale, cx, cy);
             }
             canvas.drawPath(path, paint);
+            if (innerBgColor != 0 && innerR > 0f) {
+                innerPaint.setStyle(Paint.Style.FILL);
+                innerPaint.setColor(innerBgColor);
+                canvas.drawCircle(cx, cy, innerR, innerPaint);
+            }
             canvas.restore();
+        }
+
+        void setInnerBgColor(int color) {
+            if (innerBgColor != color) {
+                innerBgColor = color;
+                invalidateSelf();
+            }
         }
 
         @Override

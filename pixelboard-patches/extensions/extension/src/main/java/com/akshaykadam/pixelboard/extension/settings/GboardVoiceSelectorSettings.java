@@ -1243,16 +1243,16 @@ public final class GboardVoiceSelectorSettings {
     }
 
     public static int getTinyAsrTwoPassMinSec(Context context) {
-        if (context == null) return 45;
+        if (context == null) return 55;
         SharedPreferences p = prefs(context);
-        int v = p == null ? 45 : p.getInt(PREF_TINYASR_TWO_PASS_MIN_SEC, 45);
-        if (v == 0 || v == 45 || v == 60 || v == 120) return v;
-        return 45;
+        int v = p == null ? 55 : p.getInt(PREF_TINYASR_TWO_PASS_MIN_SEC, 55);
+        if (v == 0 || v == 45 || v == 55 || v == 60 || v == 120) return v;
+        return 55;
     }
 
     public static void setTinyAsrTwoPassMinSec(Context context, int sec) {
         if (context == null) return;
-        int safe = (sec == 0 || sec == 45 || sec == 60 || sec == 120) ? sec : 45;
+        int safe = (sec == 0 || sec == 45 || sec == 55 || sec == 60 || sec == 120) ? sec : 55;
         SharedPreferences p = prefs(context);
         if (p != null) p.edit().putInt(PREF_TINYASR_TWO_PASS_MIN_SEC, safe).commit();
     }

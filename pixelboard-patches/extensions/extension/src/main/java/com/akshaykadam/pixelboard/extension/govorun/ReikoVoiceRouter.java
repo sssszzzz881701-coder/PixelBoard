@@ -2409,9 +2409,12 @@ public final class ReikoVoiceRouter {
                 boolean conveyorActive = false;
                 int conveyorDecodedOffset = 0;
                 int quietFrames = 0;
-                final int prewarmSec = (twoPassMinSec >= 45)
-                        ? (twoPassMinSec - 10)
-                        : (twoPassMinSec > 0 ? Math.max(3, twoPassMinSec / 2) : 0);
+                // 29.30: For 55s threshold -> quiet prewarm at 40s (15s headroom); for 45s -> 35s
+                final int prewarmSec = (twoPassMinSec >= 55)
+                        ? (twoPassMinSec - 15)
+                        : (twoPassMinSec >= 45
+                                ? (twoPassMinSec - 10)
+                                : (twoPassMinSec > 0 ? Math.max(3, twoPassMinSec / 2) : 0));
                 final boolean gigaAvail = twoPassEnabled
                         && ReikoGigaAmEngine.isRuntimeAvailable()
                         && ReikoGigaAmManager.isModelReady(appCtx);
@@ -2499,6 +2502,7 @@ public final class ReikoVoiceRouter {
                             if (!conveyorActive && twoPassMinSec > 0 && elapsedSec >= twoPassMinSec) {
                                 conveyorActive = true;
                                 ReikoVoicePillOverlay.setConveyorBadgeVisible(true);
+                                ReikoFluidCloudController.updateLiveStats(appCtx, -1, "Tiny+Giga");
                                 conveyorExec = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
                                     Thread ct = new Thread(r, "ReikoGigaConveyor");
                                     ct.setDaemon(true);
@@ -2615,6 +2619,8 @@ public final class ReikoVoiceRouter {
                                         finalText = rTrim;
                                     }
                                     try {
+                                        String tLog = tTrim.length() > 2500 ? tTrim.substring(0, 2500) : tTrim;
+                                        String gLog = rTrim.length() > 2500 ? rTrim.substring(0, 2500) : rTrim;
                                         org.json.JSONObject d2p = new org.json.JSONObject()
                                                 .put("durSec", Math.round(durSec * 10.0) / 10.0)
                                                 .put("minSec", twoPassMinSec)
@@ -2622,7 +2628,9 @@ public final class ReikoVoiceRouter {
                                                 .put("segments", segCount)
                                                 .put("tinyLen", tTrim.length())
                                                 .put("gigaLen", rTrim.length())
-                                                .put("changed", changed);
+                                                .put("changed", changed)
+                                                .put("tinyText", tLog)
+                                                .put("gigaText", gLog);
                                         ReikoVoiceLogger.logEvent(appCtx, "2PASS", "done", d2p);
                                     } catch (Throwable ignored) {}
                                     ReikoVoicePillOverlay.showTwoPassResult(

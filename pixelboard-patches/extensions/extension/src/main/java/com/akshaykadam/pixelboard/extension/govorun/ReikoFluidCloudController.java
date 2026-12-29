@@ -125,11 +125,13 @@ public final class ReikoFluidCloudController {
 
     public static void updateLiveStats(final Context ctx, final int wordCount, final String modelLabel) {
         if (ctx == null) return;
-        final int safeWords = Math.max(0, wordCount);
+        final int safeWords = wordCount < 0 ? currentWordCount : wordCount;
         final String safeModel = (modelLabel != null && !modelLabel.trim().isEmpty()) ? modelLabel.trim() : currentModelLabel;
+        final boolean modelChanged = !safeModel.equals(currentModelLabel);
         long now = SystemClock.uptimeMillis();
-        if (safeWords == currentWordCount && safeModel.equals(currentModelLabel)) return;
-        if (now - lastUpdatePostedMs < 420L) return;
+        if (safeWords == currentWordCount && !modelChanged) return;
+        // 29.30: Immediate capsule flip when switching model (TinyASR -> Tiny+Giga)
+        if (!modelChanged && (now - lastUpdatePostedMs < 420L)) return;
         lastUpdatePostedMs = now;
         currentWordCount = safeWords;
         currentModelLabel = safeModel;
