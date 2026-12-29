@@ -934,7 +934,16 @@ public final class GboardVoiceSelectorSettings {
     public static boolean isLocalLlmEnabled(Context context) {
         if (context == null) return false;
         SharedPreferences p = prefs(context);
-        return p != null && p.getBoolean(PREF_LOCAL_LLM_ENABLED, false);
+        if (p == null) return false;
+        // 29.34: One-time safety disable of heavy local LLM (prevents 3.1 GB RAM spike with GigaAM-v4)
+        if (!p.getBoolean("pref_llm_auto_disabled_2934", false)) {
+            p.edit()
+                    .putBoolean(PREF_LOCAL_LLM_ENABLED, false)
+                    .putBoolean("pref_llm_auto_disabled_2934", true)
+                    .commit();
+            return false;
+        }
+        return p.getBoolean(PREF_LOCAL_LLM_ENABLED, false);
     }
 
     public static void setLocalLlmEnabled(Context context, boolean enabled) {

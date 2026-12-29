@@ -1785,13 +1785,29 @@ public final class ReikoVoiceRouter {
         if (appCtx == null || text == null || text.isEmpty()) return false;
         try {
             if (!GboardVoiceSelectorSettings.isAutoCopyMissedToClipboard(appCtx)) {
+                try {
+                    ReikoVoiceLogger.logEvent(appCtx, "CLIP", "copy_skipped",
+                            new JSONObject().put("reason", "pref_off").put("len", text.length()));
+                } catch (Throwable ignored2) {}
                 return false;
             }
             ClipboardManager cm = (ClipboardManager) appCtx.getSystemService(Context.CLIPBOARD_SERVICE);
-            if (cm == null) return false;
+            if (cm == null) {
+                try {
+                    ReikoVoiceLogger.logEvent(appCtx, "CLIP", "copy_failed",
+                            new JSONObject().put("reason", "cm_null").put("len", text.length()));
+                } catch (Throwable ignored2) {}
+                return false;
+            }
             cm.setPrimaryClip(ClipData.newPlainText("Рэйко (голос)", text));
             return true;
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            try {
+                ReikoVoiceLogger.logEvent(appCtx, "CLIP", "copy_failed",
+                        new JSONObject().put("reason", t.getClass().getSimpleName())
+                                .put("msg", String.valueOf(t.getMessage()))
+                                .put("len", text.length()));
+            } catch (Throwable ignored2) {}
             return false;
         }
     }

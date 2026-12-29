@@ -133,7 +133,7 @@ public final class GboardPatchesSettingsActivity extends Activity
     private static final String GBOARD_PACKAGE_STABLE =
             "com.google.android.inputmethod.latin";
     private static final String GBOARD_PACKAGE_REVERSED_DEV =
-            "com.rpixlboard.keyboard.bench";
+            "com.rpixlboard.keyboard.tiny";
     private static final String LIVE_TRANSCRIBE_PACKAGE_NAME =
             "com.google.audio.hearing.visualization.accessibility.scribe";
     private static final String SPEECH_SERVICES_PACKAGE_NAME =
@@ -3505,9 +3505,13 @@ public final class GboardPatchesSettingsActivity extends Activity
                             isLocalMode,
                             checked -> {
                                 if (checked) {
-                                    GboardVoiceSelectorSettings.setLocalLlmEndpoint(ctx, "");
-                                    GboardVoiceSelectorSettings.setLocalLlmEnabled(ctx, true);
-                                    renderCurrentScreenSafely();
+                                    showHeavyLlmWarningDialog(ctx, () -> {
+                                        GboardVoiceSelectorSettings.setLocalLlmEndpoint(ctx, "");
+                                        GboardVoiceSelectorSettings.setLocalLlmEnabled(ctx, true);
+                                    });
+                                } else {
+                                    GboardVoiceSelectorSettings.setLocalLlmEnabled(ctx, false);
+                                    ReikoLocalLlmEngine.unloadAsync("toggle_off");
                                 }
                             }));
                     modeRowsSub.add(new GboardPatchesSettingsContract.ToggleRow(
@@ -3711,6 +3715,30 @@ public final class GboardPatchesSettingsActivity extends Activity
                 .show();
     }
 
+    // 29.34: Live row caches rebuilt on every submenu render (fixes frozen switches in submenus)
+    private List<GboardPatchesSettingsContract.Row> liveEngineVoiceRows = new ArrayList<GboardPatchesSettingsContract.Row>();
+    private List<GboardPatchesSettingsContract.Row> liveSoundHeadsetRows = new ArrayList<GboardPatchesSettingsContract.Row>();
+    private List<GboardPatchesSettingsContract.Row> liveSvGroupRows = new ArrayList<GboardPatchesSettingsContract.Row>();
+    private List<GboardPatchesSettingsContract.Row> liveCloudGroupRows = new ArrayList<GboardPatchesSettingsContract.Row>();
+    private List<GboardPatchesSettingsContract.Row> liveDraftDiagRows = new ArrayList<GboardPatchesSettingsContract.Row>();
+    private List<GboardPatchesSettingsContract.Row> liveRamblerRows = new ArrayList<GboardPatchesSettingsContract.Row>();
+    private List<GboardPatchesSettingsContract.Row> liveAfterDictationRows = new ArrayList<GboardPatchesSettingsContract.Row>();
+
+    private void showHeavyLlmWarningDialog(final Context ctx, final Runnable onConfirm) {
+        postToDecorView(() -> {
+            new AlertDialog.Builder(ctx)
+                    .setTitle("Тяжёлая локальная LLM")
+                    .setMessage("Локальная LLM вместе с GigaAM-v4 разгоняет память до ~3,1 ГБ, замедляет вставку на 9–12 с и может мешать диктовке или вызывать перезагрузку телефона.\n\nВключить на свой риск?")
+                    .setPositiveButton("Включить", (d, w) -> {
+                        if (onConfirm != null) onConfirm.run();
+                        renderCurrentScreenSafely();
+                    })
+                    .setNegativeButton("Отмена", (d, w) -> renderCurrentScreenSafely())
+                    .setOnCancelListener(d -> renderCurrentScreenSafely())
+                    .show();
+        });
+    }
+
     private void openReikoPipelineSubmenu(
             final Context fallbackCtx,
             final List<GboardPatchesSettingsContract.Row> engineVoiceRows,
@@ -3732,7 +3760,10 @@ public final class GboardPatchesSettingsActivity extends Activity
                     List<GboardPatchesSettingsContract.Row> commonRows = new ArrayList<GboardPatchesSettingsContract.Row>();
                     List<GboardPatchesSettingsContract.Row> gigaOnlyRows = new ArrayList<GboardPatchesSettingsContract.Row>();
 
-                    for (GboardPatchesSettingsContract.Row r : engineVoiceRows) {
+                    buildRootScreen();
+                    List<GboardPatchesSettingsContract.Row> freshEngineRows = liveEngineVoiceRows;
+                    List<GboardPatchesSettingsContract.Row> freshDraftRows = liveDraftDiagRows;
+                    for (GboardPatchesSettingsContract.Row r : freshEngineRows) {
                         String t = r.getTitle() == null ? "" : r.getTitle().toString();
                         // Skip LLM rows (they now live cleanly in openReikoLlmSubmenu) and duplicate Silero download
                         if (t.contains("LLM") || t.contains("оговорок") || t.contains("Silero VAD (~629")) continue;
@@ -3742,8 +3773,8 @@ public final class GboardPatchesSettingsActivity extends Activity
                             commonRows.add(r);
                         }
                     }
-                    if (draftDiagRows.size() > 1) {
-                        gigaOnlyRows.add(draftDiagRows.get(1)); // Калибровка микрофона (15 с) — GigaAM-only
+                    if (freshDraftRows.size() > 1) {
+                        gigaOnlyRows.add(freshDraftRows.get(1)); // Калибровка микрофона (15 с) — GigaAM-only
                     }
 
                     List<GboardPatchesSettingsContract.Section> secs = new ArrayList<GboardPatchesSettingsContract.Section>();
@@ -3774,7 +3805,8 @@ public final class GboardPatchesSettingsActivity extends Activity
                                     : "Работает в связке с GigaAM-v4: отбрасывает чужие голоса на фоне по записанным образцам твоего голоса.",
                             isTiny ? GboardPatchesSettingsContract.StatusTone.WARNING : GboardPatchesSettingsContract.StatusTone.INFO));
                     List<GboardPatchesSettingsContract.Section> secs = new ArrayList<GboardPatchesSettingsContract.Section>();
-                    secs.add(new GboardPatchesSettingsContract.Section("Настройки 3D-Speaker", svGroupRows));
+                    buildRootScreen();
+                    secs.add(new GboardPatchesSettingsContract.Section("Настройки 3D-Speaker", liveSvGroupRows));
                     return new GboardPatchesSettingsContract.Screen(
                             "Отпечаток голоса",
                             null, null, null, blocks, secs,
@@ -3798,10 +3830,11 @@ public final class GboardPatchesSettingsActivity extends Activity
                             "Облачко над клавиатурой и живой текст работают всегда, даже без Fluid Cloud.\nВ режиме ленты строки плавно прокручиваются вверх с мягким затуханием сверху на более плотном матовом фоне (80% по умолчанию).",
                             GboardPatchesSettingsContract.StatusTone.INFO));
                     List<GboardPatchesSettingsContract.Row> rows = new ArrayList<GboardPatchesSettingsContract.Row>();
-                    for (int ri = 2; ri < ramblerRows.size(); ri++) {
-                        rows.add(ramblerRows.get(ri));
+                    buildRootScreen();
+                    for (int ri = 2; ri < liveRamblerRows.size(); ri++) {
+                        rows.add(liveRamblerRows.get(ri));
                     }
-                    for (GboardPatchesSettingsContract.Row r : cloudGroupRows) {
+                    for (GboardPatchesSettingsContract.Row r : liveCloudGroupRows) {
                         String t = r.getTitle() == null ? "" : r.getTitle().toString();
                         if (t.contains("Вибро-предупреждение")) continue; // перенесено в подменю LLM
                         rows.add(r);
@@ -3830,8 +3863,9 @@ public final class GboardPatchesSettingsActivity extends Activity
                             "Гарнитура (LE Audio / Bluetooth SCO), управление музыкой, хранение последней записи и пометка 🎙 работают одинаково с TinyASR и GigaAM-v4. Выгрузка из RAM относится к GigaAM-v4 и локальной LLM.",
                             GboardPatchesSettingsContract.StatusTone.INFO));
                     List<GboardPatchesSettingsContract.Section> secs = new ArrayList<GboardPatchesSettingsContract.Section>();
-                    secs.add(new GboardPatchesSettingsContract.Section("Звук и гарнитура", soundHeadsetRows));
-                    secs.add(new GboardPatchesSettingsContract.Section("После диктовки и память", afterDictationRows));
+                    buildRootScreen();
+                    secs.add(new GboardPatchesSettingsContract.Section("Звук и гарнитура", liveSoundHeadsetRows));
+                    secs.add(new GboardPatchesSettingsContract.Section("После диктовки и память", liveAfterDictationRows));
                     return new GboardPatchesSettingsContract.Screen(
                             "Звук и после диктовки",
                             null, null, null, blocks, secs,
@@ -4363,84 +4397,6 @@ public final class GboardPatchesSettingsActivity extends Activity
                             } catch (Throwable ignored) {}
                             renderCurrentScreenSafely();
                         })));
-        // 29.33-BENCH: Automated ASR Benchmark (Mode A direct PCM16 + Mode B Speaker->Mic)
-        draftDiagRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Авто-бенчмарк ASR (А + Б: Tiny vs Giga)",
-                "4 вшитых WAV (М/Ж × короткий/длинный): прямой PCM16 + динамик→микрофон. Сохраняет 16 JSON-логов, summary и ZIP в Downloads/ReikoBench/.",
-                true,
-                () -> {
-                    final String[] opts = new String[]{
-                            "Запустить ВСЁ (А + Б, ~5 мин)",
-                            "Только Этап А (прямой PCM16, ~40 с)",
-                            "Только Этап Б (динамик → микрофон, ~4.5 мин)"
-                    };
-                    new AlertDialog.Builder(context)
-                            .setTitle("Авто-бенчмарк ASR 29.33-BENCH")
-                            .setItems(opts, (dlg, which) -> {
-                                final int mode = (which == 0)
-                                        ? com.akshaykadam.pixelboard.extension.govorun.ReikoAsrBenchmarkRunner.MODE_ALL
-                                        : (which == 1)
-                                        ? com.akshaykadam.pixelboard.extension.govorun.ReikoAsrBenchmarkRunner.MODE_A_ONLY
-                                        : com.akshaykadam.pixelboard.extension.govorun.ReikoAsrBenchmarkRunner.MODE_B_ONLY;
-                                final AlertDialog progressDlg = new AlertDialog.Builder(context)
-                                        .setTitle("Выполняется авто-бенчмарк…")
-                                        .setMessage("Подготовка аудио и моделей…")
-                                        .setCancelable(false)
-                                        .setNegativeButton("Остановить", (d2, w2) ->
-                                                com.akshaykadam.pixelboard.extension.govorun.ReikoAsrBenchmarkRunner.requestCancel())
-                                        .show();
-                                boolean started = com.akshaykadam.pixelboard.extension.govorun.ReikoAsrBenchmarkRunner.startBenchmark(
-                                        context,
-                                        mode,
-                                        new com.akshaykadam.pixelboard.extension.govorun.ReikoAsrBenchmarkRunner.ProgressCallback() {
-                                            @Override
-                                            public void onProgress(String statusText) {
-                                                try { progressDlg.setMessage(statusText); } catch (Throwable ignored) {}
-                                            }
-
-                                            @Override
-                                            public void onFinished(final com.akshaykadam.pixelboard.extension.govorun.ReikoAsrBenchmarkRunner.BenchResult result) {
-                                                try { progressDlg.dismiss(); } catch (Throwable ignored) {}
-                                                new AlertDialog.Builder(context)
-                                                        .setTitle(result.cancelled ? "Бенчмарк остановлен" : "Бенчмарк завершён")
-                                                        .setMessage(result.summaryText)
-                                                        .setPositiveButton("Сохранить и поделиться ZIP", (d3, w3) -> {
-                                                            Toast.makeText(context, "Сохраняю в Downloads/ReikoBench/…", Toast.LENGTH_SHORT).show();
-                                                            new Thread(() -> {
-                                                                try {
-                                                                    final android.net.Uri uri = com.akshaykadam.pixelboard.extension.govorun.ReikoAsrBenchmarkRunner.saveAndBuildZip(context, result);
-                                                                    runOnUiThread(() -> {
-                                                                        Toast.makeText(context, "Сохранено в Downloads/ReikoBench/", Toast.LENGTH_LONG).show();
-                                                                        com.akshaykadam.pixelboard.extension.govorun.ReikoAsrBenchmarkRunner.shareZip(context, uri, result.summaryText);
-                                                                    });
-                                                                } catch (Throwable err) {
-                                                                    runOnUiThread(() -> Toast.makeText(context, "Ошибка сохранения: " + err.getMessage(), Toast.LENGTH_LONG).show());
-                                                                }
-                                                            }, "ReikoBenchSave").start();
-                                                        })
-                                                        .setNeutralButton("Копировать сводку", (d3, w3) -> {
-                                                            try {
-                                                                android.content.ClipboardManager cm = (android.content.ClipboardManager)
-                                                                        context.getSystemService(Context.CLIPBOARD_SERVICE);
-                                                                if (cm != null) {
-                                                                    cm.setPrimaryClip(ClipData.newPlainText("ReikoBench 29.33", result.summaryText));
-                                                                }
-                                                                Toast.makeText(context, "Сводка скопирована", Toast.LENGTH_SHORT).show();
-                                                            } catch (Throwable ignored) {}
-                                                        })
-                                                        .setNegativeButton("Закрыть", null)
-                                                        .show();
-                                            }
-                                        });
-                                if (!started) {
-                                    try { progressDlg.dismiss(); } catch (Throwable ignored) {}
-                                    Toast.makeText(context, "Бенчмарк уже запущен", Toast.LENGTH_SHORT).show();
-                                }
-                            })
-                            .setNegativeButton("Отмена", null)
-                            .show();
-                }));
-
         int curThreads = GboardVoiceSelectorSettings.getGigaAmThreads(context);
         draftDiagRows.add(new GboardPatchesSettingsContract.ActionRow(
                 "Проверить устройство (CPU 4 vs 6) — сейчас " + curThreads,
@@ -4512,11 +4468,13 @@ public final class GboardPatchesSettingsActivity extends Activity
                 true,
                 llmOn,
                 value -> {
-                    GboardVoiceSelectorSettings.setLocalLlmEnabled(context, value);
-                    if (!value) {
+                    if (value) {
+                        showHeavyLlmWarningDialog(context, () ->
+                                GboardVoiceSelectorSettings.setLocalLlmEnabled(context, true));
+                    } else {
+                        GboardVoiceSelectorSettings.setLocalLlmEnabled(context, false);
                         com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.unloadAsync("toggle_off");
                     }
-                    renderCurrentScreenSafely();
                 }));
         engineVoiceRows.add(new GboardPatchesSettingsContract.ToggleRow(
                 "Авто-исправление оговорок в диктовке",
@@ -5295,10 +5253,10 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> aboutRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Версия сборки: (261228-0925-29.33-BENCH) Рэйко",
+                "Версия сборки: (261229-1935-29.34-TINY) Рэйко",
                 "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
                 true,
-                () -> Toast.makeText(context, "Рэйко 261228-0925-29.33-BENCH • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+                () -> Toast.makeText(context, "Рэйко 261229-1935-29.34-TINY • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
 
         // 0925-20: Clean thematic grouping + live 3-variant menu switcher (Табы / Хаб 2×2 / Аккордеон)
         String curLayout = GboardVoiceSelectorSettings.getSettingsLayout(context);
@@ -5325,6 +5283,13 @@ public final class GboardPatchesSettingsActivity extends Activity
                             .show();
                 }));
         final List<GboardPatchesSettingsContract.Row> afterDictationRows = new ArrayList<GboardPatchesSettingsContract.Row>();
+        liveEngineVoiceRows = engineVoiceRows;
+        liveSoundHeadsetRows = soundHeadsetRows;
+        liveSvGroupRows = svGroupRows;
+        liveCloudGroupRows = cloudGroupRows;
+        liveDraftDiagRows = draftDiagRows;
+        liveRamblerRows = ramblerRows;
+        liveAfterDictationRows = afterDictationRows;
         if (!GboardVoiceSelectorSettings.LAYOUT_TABS.equals(curLayout)) {
             sections.add(new GboardPatchesSettingsContract.Section("🧩 Компоновка меню", modeRows));
         }
