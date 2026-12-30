@@ -40,7 +40,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * Privacy: never logs typed characters, passwords, recognized speech text, or clipboard contents.
  */
 public final class ReikoVoiceLogger {
-    private static final String BUILD_CODE = "261230-0648-29.38-TINY";
+    private static final String BUILD_CODE = "261230-0648-29.38-BENCH";
     private static final String VERSION_NAME = BuildConfig.PATCH_VERSION;
     private static final String LOG_FILE_NAME = "reiko_voice_telemetry.jsonl";
     private static final int MAX_LINES = 260;

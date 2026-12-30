@@ -1,7 +1,7 @@
-## v1.4.2-voice-step4-eva14-0648-29.38-tiny (261230-0648-29.38-TINY, 2026-12-30)
-- Возвращён чистый акустический тракт TinyASR: Soft-AGC выключен по умолчанию (убраны скачки на чанках 20 мс), убраны принудительные BASE_RU_TECH_HOTWORDS (используются только пользовательские слова).
-- Сохранены проверенные улучшения: умный сплиттер GigaAM-v4 по паузам, очистка UTF-8 \uFFFD, словарь с англицизмами, фикс Silero VAD 404 в downloadModelAsync, аккуратный formatDictatedList.
-- Исправлена строка версии в gradle.properties и build-apk.yml (в футере Настроек теперь честно 29.38-tiny).
+## v1.4.2-voice-step4-eva14-0648-29.38-bench (261230-0648-29.38-BENCH, 2026-12-30)
+- BENCH LITE (~4.7 MB): встроен Стартовый пак (5 треков), паки 01–05 подключаются из Downloads/ReikoBench/packs/.
+- Авто-калибровка (MODE_AUTO_SWEEP): добавлен чистый базовый прогон tiny_noctx (без hotwords и AGC), убран двойной инференс GigaAM-v4 (giga_post применяет словарь к giga_raw за 0 мс с forceEnable), добавлен A/B diff ± и Recall в summary.txt, исправлен ложный Recall=100% при ошибках.
+- Плавный спад Soft-AGC и tanh soft-clip в ReikoTinyAsrEngine, fallback Silero VAD 404 в downloadModelAsync, аккуратный formatDictatedList и исправлена строка версии в gradle.properties.
 
 ## 1.4.2-voice-step4-eva14-1945-29.35 (2026-12-29)
 - **P0 (Фильтр длины LLM для всех стилей):** порог `minRatio = 0.65` расширен на `MODE_SMOOTH` («Связно») и `MODE_STYLE` (помимо `MODE_FIX` и `MODE_LIGHT`), чтобы модель не выбрасывала целые предложения; `0.22` оставлено только для `MODE_SHORTER` («Короче»).
