@@ -116,7 +116,7 @@ public final class GboardExpressiveLookSettings {
         if (preferences == null) {
             return false;
         }
-        boolean saved = preferences.edit().putBoolean(PREF_KEY_ENABLED, enabled).commit();
+        boolean saved = preferences.edit().putBoolean(PREF_KEY_ENABLED, enabled).apply();
         invalidateCache();
         return saved;
     }
@@ -125,7 +125,7 @@ public final class GboardExpressiveLookSettings {
         if (preferences == null) {
             return false;
         }
-        boolean saved = preferences.edit().putBoolean(PREF_KEY_KEY_BOUNCE_ENABLED, enabled).commit();
+        boolean saved = preferences.edit().putBoolean(PREF_KEY_KEY_BOUNCE_ENABLED, enabled).apply();
         invalidateCache();
         return saved;
     }

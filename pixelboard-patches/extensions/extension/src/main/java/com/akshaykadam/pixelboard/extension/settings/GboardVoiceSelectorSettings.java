@@ -175,7 +175,7 @@ public final class GboardVoiceSelectorSettings {
                         ed.putInt(PREF_TINYASR_TWO_PASS_MIN_SEC, 45);
                     }
                     ed.putBoolean(PREF_MIGRATED_2928, true);
-                    ed.commit();
+                    ed.apply();
                 }
             } catch (Throwable ignored) {}
         }
@@ -188,7 +188,7 @@ public final class GboardVoiceSelectorSettings {
                         ed.putInt(PREF_TINYASR_TWO_PASS_MIN_SEC, 55);
                     }
                     ed.putBoolean(PREF_MIGRATED_2931, true);
-                    ed.commit();
+                    ed.apply();
                 }
             } catch (Throwable ignored) {}
         }
@@ -277,7 +277,7 @@ public final class GboardVoiceSelectorSettings {
     public static void setCloudTelegram3LineMode(Context context, boolean enabled) {
         if (context == null) return;
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putBoolean(PREF_CLOUD_TELEGRAM_MODE, enabled).commit();
+        if (p != null) p.edit().putBoolean(PREF_CLOUD_TELEGRAM_MODE, enabled).apply();
     }
 
     public static String getCloudLiveTailAccent(Context context) {
@@ -291,7 +291,7 @@ public final class GboardVoiceSelectorSettings {
         if (context == null) return;
         String safe = ACCENT_NEON_PINK.equals(color) ? ACCENT_NEON_PINK : ACCENT_TELEGRAM_BLUE;
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putString(PREF_CLOUD_LIVE_TAIL_ACCENT, safe).commit();
+        if (p != null) p.edit().putString(PREF_CLOUD_LIVE_TAIL_ACCENT, safe).apply();
     }
 
     public static String getActiveEngine(Context context) {
@@ -318,7 +318,7 @@ public final class GboardVoiceSelectorSettings {
             p.edit()
                     .putString(PREF_VOICE_ENGINE, safe)
                     .putBoolean(LEGACY_PREF_GOVORUN, ENGINE_GOVORUN.equals(safe) || ENGINE_GIGAAM.equals(safe) || ENGINE_TINYASR.equals(safe))
-                    .commit();
+                    .apply();
         }
     }
 
@@ -333,7 +333,7 @@ public final class GboardVoiceSelectorSettings {
         String safe = MODE_SINGLE.equals(mode) ? MODE_SINGLE : MODE_MULTI;
         SharedPreferences p = prefs(context);
         if (p != null) {
-            p.edit().putString(PREF_VOICE_MODE, safe).commit();
+            p.edit().putString(PREF_VOICE_MODE, safe).apply();
         }
     }
 
@@ -364,7 +364,7 @@ public final class GboardVoiceSelectorSettings {
             ed.putBoolean(LEGACY_PREF_GOVORUN, ENGINE_GOVORUN.equals(fallback) || ENGINE_GIGAAM.equals(fallback));
             writeMirrorEngine(context, fallback);
         }
-        ed.commit();
+        ed.apply();
     }
 
     public static boolean isEngineEnabled(Context context, String engine) {
@@ -395,7 +395,7 @@ public final class GboardVoiceSelectorSettings {
         if (context == null) return;
         SharedPreferences p = prefs(context);
         if (p != null) {
-            p.edit().putBoolean(PREF_LIVE_PARTIAL_TEXT, enabled).commit();
+            p.edit().putBoolean(PREF_LIVE_PARTIAL_TEXT, enabled).apply();
         }
     }
 
@@ -404,7 +404,7 @@ public final class GboardVoiceSelectorSettings {
         String safe = (UI_MODE_TOOLBAR.equals(mode) || UI_MODE_FIELD.equals(mode)) ? mode : UI_MODE_OVAL;
         SharedPreferences p = prefs(context);
         if (p != null) {
-            p.edit().putString(PREF_VOICE_UI_MODE, safe).commit();
+            p.edit().putString(PREF_VOICE_UI_MODE, safe).apply();
         }
     }
 
@@ -413,7 +413,7 @@ public final class GboardVoiceSelectorSettings {
         String safe = (mode == null || mode.isEmpty()) ? POSTPROC_E2E : mode;
         SharedPreferences p = prefs(context);
         if (p != null) {
-            p.edit().putString(PREF_POSTPROC_MODE, safe).commit();
+            p.edit().putString(PREF_POSTPROC_MODE, safe).apply();
         }
     }
 
@@ -428,7 +428,7 @@ public final class GboardVoiceSelectorSettings {
     public static void setVadNsEnabled(Context context, boolean enabled) {
         if (context == null) return;
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putBoolean(PREF_VAD_NS_ENABLED, enabled).commit();
+        if (p != null) p.edit().putBoolean(PREF_VAD_NS_ENABLED, enabled).apply();
     }
 
     public static boolean isHeadsetLeEnabled(Context context) {
@@ -440,7 +440,7 @@ public final class GboardVoiceSelectorSettings {
     public static void setHeadsetLeEnabled(Context context, boolean enabled) {
         if (context == null) return;
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putBoolean(PREF_HEADSET_LE_ENABLED, enabled).commit();
+        if (p != null) p.edit().putBoolean(PREF_HEADSET_LE_ENABLED, enabled).apply();
     }
 
     public static String getAudioFocusMode(Context context) {
@@ -456,7 +456,7 @@ public final class GboardVoiceSelectorSettings {
         String safe = (AUDIO_FOCUS_NONE.equals(mode) || AUDIO_FOCUS_PAUSE.equals(mode) || AUDIO_FOCUS_DUCK.equals(mode))
                 ? mode : AUDIO_FOCUS_AUTO;
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putString(PREF_AUDIO_FOCUS_MODE, safe).commit();
+        if (p != null) p.edit().putString(PREF_AUDIO_FOCUS_MODE, safe).apply();
     }
 
     public static String describeAudioFocusMode(String mode) {
@@ -475,7 +475,7 @@ public final class GboardVoiceSelectorSettings {
     public static void setBeepEnabled(Context context, boolean enabled) {
         if (context == null) return;
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putBoolean(PREF_BEEP_ENABLED, enabled).commit();
+        if (p != null) p.edit().putBoolean(PREF_BEEP_ENABLED, enabled).apply();
     }
 
     public static int getGigaAmThreads(Context context) {
@@ -489,7 +489,7 @@ public final class GboardVoiceSelectorSettings {
         if (context == null) return;
         int safe = (threads == 6) ? 6 : 4;
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putInt(PREF_GIGAAM_THREADS, safe).commit();
+        if (p != null) p.edit().putInt(PREF_GIGAAM_THREADS, safe).apply();
     }
 
     // --- 0925-29: GigaAM-v4 P0 upgrade settings ---
@@ -505,7 +505,7 @@ public final class GboardVoiceSelectorSettings {
         if (context == null) return;
         String safe = DECODE_GREEDY.equals(method) ? DECODE_GREEDY : DECODE_MODIFIED_BEAM;
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putString(PREF_GIGAAM_DECODE_METHOD, safe).commit();
+        if (p != null) p.edit().putString(PREF_GIGAAM_DECODE_METHOD, safe).apply();
     }
 
     public static String getGigaAmHotwords(Context context) {
@@ -518,7 +518,7 @@ public final class GboardVoiceSelectorSettings {
     public static void setGigaAmHotwords(Context context, String hotwords) {
         if (context == null) return;
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putString(PREF_GIGAAM_HOTWORDS, hotwords == null ? "" : hotwords).commit();
+        if (p != null) p.edit().putString(PREF_GIGAAM_HOTWORDS, hotwords == null ? "" : hotwords).apply();
     }
 
     public static String getGigaAmAudioSource(Context context) {
@@ -532,7 +532,7 @@ public final class GboardVoiceSelectorSettings {
         if (context == null) return;
         String safe = AUDIO_SOURCE_MIC.equals(src) ? AUDIO_SOURCE_MIC : AUDIO_SOURCE_VOICE_REC;
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putString(PREF_GIGAAM_AUDIO_SOURCE, safe).commit();
+        if (p != null) p.edit().putString(PREF_GIGAAM_AUDIO_SOURCE, safe).apply();
     }
 
     public static boolean isNoiseSuppressorEnabled(Context context) {
@@ -544,7 +544,7 @@ public final class GboardVoiceSelectorSettings {
     public static void setNoiseSuppressorEnabled(Context context, boolean enabled) {
         if (context == null) return;
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putBoolean(PREF_GIGAAM_NS_ENABLED, enabled).commit();
+        if (p != null) p.edit().putBoolean(PREF_GIGAAM_NS_ENABLED, enabled).apply();
     }
 
     public static boolean isPostFilterEnabled(Context context) {
@@ -556,7 +556,7 @@ public final class GboardVoiceSelectorSettings {
     public static void setPostFilterEnabled(Context context, boolean enabled) {
         if (context == null) return;
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putBoolean(PREF_POST_FILTER_ENABLED, enabled).commit();
+        if (p != null) p.edit().putBoolean(PREF_POST_FILTER_ENABLED, enabled).apply();
     }
 
     public static String getCustomDict(Context context) {
@@ -566,7 +566,7 @@ public final class GboardVoiceSelectorSettings {
         String saved = p.getString(PREF_CUSTOM_DICT, com.akshaykadam.pixelboard.extension.govorun.ReikoTextCorrector.DEFAULT_CUSTOM_DICT);
         if (!p.getBoolean(PREF_DICT_MIGRATED_2939, false)) {
             String merged = mergeMissingDictRules(saved, com.akshaykadam.pixelboard.extension.govorun.ReikoTextCorrector.DEFAULT_CUSTOM_DICT);
-            p.edit().putString(PREF_CUSTOM_DICT, merged).putBoolean(PREF_DICT_MIGRATED_2939, true).commit();
+            p.edit().putString(PREF_CUSTOM_DICT, merged).putBoolean(PREF_DICT_MIGRATED_2939, true).apply();
             return merged;
         }
         return saved;
@@ -575,7 +575,7 @@ public final class GboardVoiceSelectorSettings {
     public static void setCustomDict(Context context, String dict) {
         if (context == null) return;
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putString(PREF_CUSTOM_DICT, dict == null ? "" : dict).commit();
+        if (p != null) p.edit().putString(PREF_CUSTOM_DICT, dict == null ? "" : dict).apply();
     }
 
     public static int getCloudSoftness(Context context) {
@@ -589,7 +589,7 @@ public final class GboardVoiceSelectorSettings {
         if (context == null) return;
         int safe = Math.max(30, Math.min(60, softness));
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putInt(PREF_CLOUD_SOFTNESS, safe).commit();
+        if (p != null) p.edit().putInt(PREF_CLOUD_SOFTNESS, safe).apply();
     }
 
     public static int getCloudViolet(Context context) {
@@ -603,7 +603,7 @@ public final class GboardVoiceSelectorSettings {
         if (context == null) return;
         int safe = Math.max(0, Math.min(100, pct));
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putInt(PREF_CLOUD_VIOLET, safe).commit();
+        if (p != null) p.edit().putInt(PREF_CLOUD_VIOLET, safe).apply();
     }
 
     public static int getCloudOpacity(Context context) {
@@ -617,7 +617,7 @@ public final class GboardVoiceSelectorSettings {
         if (context == null) return;
         int safe = Math.max(10, Math.min(96, pct));
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putInt(PREF_CLOUD_OPACITY, safe).commit();
+        if (p != null) p.edit().putInt(PREF_CLOUD_OPACITY, safe).apply();
     }
 
     public static int getCloudWidthPct(Context context) {
@@ -631,7 +631,7 @@ public final class GboardVoiceSelectorSettings {
         if (context == null) return;
         int safe = Math.max(65, Math.min(96, pct));
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putInt(PREF_CLOUD_WIDTH_PCT, safe).commit();
+        if (p != null) p.edit().putInt(PREF_CLOUD_WIDTH_PCT, safe).apply();
     }
 
     public static int getCloudTopPct(Context context) {
@@ -645,7 +645,7 @@ public final class GboardVoiceSelectorSettings {
         if (context == null) return;
         int safe = Math.max(0, Math.min(40, pct));
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putInt(PREF_CLOUD_TOP_PCT, safe).commit();
+        if (p != null) p.edit().putInt(PREF_CLOUD_TOP_PCT, safe).apply();
     }
 
     public static String getCloudAnimMode(Context context) {
@@ -665,7 +665,7 @@ public final class GboardVoiceSelectorSettings {
     public static void setCloudTwoLineMode(Context context, boolean twoLine) {
         if (context == null) return;
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putString(PREF_CLOUD_LINE_MODE, twoLine ? CLOUD_LINE_TWO : CLOUD_LINE_ONE).commit();
+        if (p != null) p.edit().putString(PREF_CLOUD_LINE_MODE, twoLine ? CLOUD_LINE_TWO : CLOUD_LINE_ONE).apply();
     }
 
     public static boolean isAutoCopyMissedToClipboard(Context context) {
@@ -677,7 +677,7 @@ public final class GboardVoiceSelectorSettings {
     public static void setAutoCopyMissedToClipboard(Context context, boolean enabled) {
         if (context == null) return;
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putBoolean(PREF_AUTO_COPY_MISSED_TO_CLIPBOARD, enabled).commit();
+        if (p != null) p.edit().putBoolean(PREF_AUTO_COPY_MISSED_TO_CLIPBOARD, enabled).apply();
     }
 
     public static String getFluidPillMode(Context context) {
@@ -691,7 +691,7 @@ public final class GboardVoiceSelectorSettings {
         if (context == null) return;
         String safe = FLUID_PILL_WORDS_MODEL.equals(mode) ? FLUID_PILL_WORDS_MODEL : FLUID_PILL_TIMER;
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putString(PREF_FLUID_PILL_MODE, safe).commit();
+        if (p != null) p.edit().putString(PREF_FLUID_PILL_MODE, safe).apply();
     }
 
     public static String describeFluidPillMode(String mode) {
@@ -707,14 +707,14 @@ public final class GboardVoiceSelectorSettings {
     public static void setHoldSmartVibrateWarnEnabled(Context context, boolean enabled) {
         if (context == null) return;
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putBoolean(PREF_HOLD_SMART_VIBRATE_WARN, enabled).commit();
+        if (p != null) p.edit().putBoolean(PREF_HOLD_SMART_VIBRATE_WARN, enabled).apply();
     }
 
     public static void setCloudAnimMode(Context context, String mode) {
         if (context == null) return;
         String safe = CLOUD_ANIM_MIST.equals(mode) ? CLOUD_ANIM_MIST : CLOUD_ANIM_TELEPROMPTER;
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putString(PREF_CLOUD_ANIM_MODE, safe).commit();
+        if (p != null) p.edit().putString(PREF_CLOUD_ANIM_MODE, safe).apply();
     }
 
     public static String getCloudStyle(Context context) {
@@ -732,7 +732,7 @@ public final class GboardVoiceSelectorSettings {
         if (CLOUD_STYLE_FROSTED_BAR.equals(style)) safe = CLOUD_STYLE_FROSTED_BAR;
         else if (CLOUD_STYLE_NEON_PILL.equals(style)) safe = CLOUD_STYLE_NEON_PILL;
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putString(PREF_CLOUD_STYLE, safe).commit();
+        if (p != null) p.edit().putString(PREF_CLOUD_STYLE, safe).apply();
     }
 
     public static String describeCloudStyle(String style) {
@@ -756,7 +756,7 @@ public final class GboardVoiceSelectorSettings {
         if (LAYOUT_HUB.equals(layout)) safe = LAYOUT_HUB;
         else if (LAYOUT_ACCORDION.equals(layout)) safe = LAYOUT_ACCORDION;
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putString(PREF_SETTINGS_LAYOUT, safe).commit();
+        if (p != null) p.edit().putString(PREF_SETTINGS_LAYOUT, safe).apply();
     }
 
     public static String describeSettingsLayout(String layout) {
@@ -780,7 +780,7 @@ public final class GboardVoiceSelectorSettings {
         if (context == null) return;
         String safe = (tab == null || tab.isEmpty()) ? "voice" : tab;
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putString(PREF_SETTINGS_TAB, safe).commit();
+        if (p != null) p.edit().putString(PREF_SETTINGS_TAB, safe).apply();
     }
 
     public static int getCloudWaveScale(Context context) {
@@ -794,7 +794,7 @@ public final class GboardVoiceSelectorSettings {
         if (context == null) return;
         int safe = Math.max(60, Math.min(180, pct));
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putInt(PREF_CLOUD_WAVE_SCALE, safe).commit();
+        if (p != null) p.edit().putInt(PREF_CLOUD_WAVE_SCALE, safe).apply();
     }
 
     public static int getCloudTextSp(Context context) {
@@ -808,7 +808,7 @@ public final class GboardVoiceSelectorSettings {
         if (context == null) return;
         int safe = Math.max(11, Math.min(20, sp));
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putInt(PREF_CLOUD_TEXT_SP, safe).commit();
+        if (p != null) p.edit().putInt(PREF_CLOUD_TEXT_SP, safe).apply();
     }
 
     public static int getCloudOrganic(Context context) {
@@ -822,7 +822,7 @@ public final class GboardVoiceSelectorSettings {
         if (context == null) return;
         int safe = Math.max(0, Math.min(100, pct));
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putInt(PREF_CLOUD_ORGANIC, safe).commit();
+        if (p != null) p.edit().putInt(PREF_CLOUD_ORGANIC, safe).apply();
     }
 
     public static int getCloudLensBlur(Context context) {
@@ -836,7 +836,7 @@ public final class GboardVoiceSelectorSettings {
         if (context == null) return;
         int safe = Math.max(0, Math.min(22, px));
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putInt(PREF_CLOUD_LENS_BLUR, safe).commit();
+        if (p != null) p.edit().putInt(PREF_CLOUD_LENS_BLUR, safe).apply();
     }
 
     public static boolean isSpeakerVerifyEnabled(Context context) {
@@ -848,7 +848,7 @@ public final class GboardVoiceSelectorSettings {
     public static void setSpeakerVerifyEnabled(Context context, boolean enabled) {
         if (context == null) return;
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putBoolean(PREF_SV_ENABLED, enabled).commit();
+        if (p != null) p.edit().putBoolean(PREF_SV_ENABLED, enabled).apply();
     }
 
     public static float getSpeakerVerifyThreshold(Context context) {
@@ -862,7 +862,7 @@ public final class GboardVoiceSelectorSettings {
         if (context == null) return;
         float safe = Math.max(0.30f, Math.min(0.80f, threshold));
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putFloat(PREF_SV_THRESHOLD, safe).commit();
+        if (p != null) p.edit().putFloat(PREF_SV_THRESHOLD, safe).apply();
     }
 
     public static String describeSpeakerThreshold(float t) {
@@ -882,7 +882,7 @@ public final class GboardVoiceSelectorSettings {
         if (context == null) return;
         float safe = Math.max(0.0f, Math.min(24.0f, gainDb));
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putFloat(PREF_MIC_GAIN_DB, safe).commit();
+        if (p != null) p.edit().putFloat(PREF_MIC_GAIN_DB, safe).apply();
     }
 
     public static String getMicCalibrationSummary(Context context) {
@@ -898,7 +898,7 @@ public final class GboardVoiceSelectorSettings {
     public static void setMicCalibrationSummary(Context context, String summary) {
         if (context == null) return;
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putString(PREF_MIC_CALIB_SUMMARY, summary == null ? "" : summary).commit();
+        if (p != null) p.edit().putString(PREF_MIC_CALIB_SUMMARY, summary == null ? "" : summary).apply();
     }
 
     public static float getVadThreshold(Context context) {
@@ -912,7 +912,7 @@ public final class GboardVoiceSelectorSettings {
         if (context == null) return;
         float safe = Math.max(0.14f, Math.min(0.65f, threshold));
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putFloat(PREF_VAD_THRESHOLD, safe).commit();
+        if (p != null) p.edit().putFloat(PREF_VAD_THRESHOLD, safe).apply();
     }
 
     public static float getVadMinSilenceSec(Context context) {
@@ -923,10 +923,10 @@ public final class GboardVoiceSelectorSettings {
             float cur = p.getFloat(PREF_VAD_MIN_SILENCE_S, VAD_MIN_SILENCE_DEFAULT);
             if (cur < 0.75f) {
                 p.edit().putFloat(PREF_VAD_MIN_SILENCE_S, VAD_MIN_SILENCE_DEFAULT)
-                        .putBoolean(PREF_VAD_V21_CTX_MIGRATED, true).commit();
+                        .putBoolean(PREF_VAD_V21_CTX_MIGRATED, true).apply();
                 return VAD_MIN_SILENCE_DEFAULT;
             }
-            p.edit().putBoolean(PREF_VAD_V21_CTX_MIGRATED, true).commit();
+            p.edit().putBoolean(PREF_VAD_V21_CTX_MIGRATED, true).apply();
         }
         float v = p == null ? VAD_MIN_SILENCE_DEFAULT : p.getFloat(PREF_VAD_MIN_SILENCE_S, VAD_MIN_SILENCE_DEFAULT);
         return Math.max(0.35f, Math.min(2.00f, v));
@@ -936,7 +936,7 @@ public final class GboardVoiceSelectorSettings {
         if (context == null) return;
         float safe = Math.max(0.35f, Math.min(2.00f, sec));
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putFloat(PREF_VAD_MIN_SILENCE_S, safe).putBoolean(PREF_VAD_V21_CTX_MIGRATED, true).commit();
+        if (p != null) p.edit().putFloat(PREF_VAD_MIN_SILENCE_S, safe).putBoolean(PREF_VAD_V21_CTX_MIGRATED, true).apply();
     }
 
     public static boolean isLocalLlmEnabled(Context context) {
@@ -948,7 +948,7 @@ public final class GboardVoiceSelectorSettings {
             p.edit()
                     .putBoolean(PREF_LOCAL_LLM_ENABLED, false)
                     .putBoolean("pref_llm_auto_disabled_2934", true)
-                    .commit();
+                    .apply();
             return false;
         }
         return p.getBoolean(PREF_LOCAL_LLM_ENABLED, false);
@@ -960,7 +960,7 @@ public final class GboardVoiceSelectorSettings {
         if (p != null) p.edit()
                 .putBoolean(PREF_LOCAL_LLM_ENABLED, enabled)
                 .putBoolean("pref_llm_auto_disabled_2934", true)
-                .commit();
+                .apply();
     }
 
     public static String getLocalLlmModel(Context context) {
@@ -973,7 +973,7 @@ public final class GboardVoiceSelectorSettings {
     public static void setLocalLlmModel(Context context, String modelId) {
         if (context == null) return;
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putString(PREF_LOCAL_LLM_MODEL, modelId == null ? "qwen3_1_7b" : modelId).commit();
+        if (p != null) p.edit().putString(PREF_LOCAL_LLM_MODEL, modelId == null ? "qwen3_1_7b" : modelId).apply();
     }
 
     public static String getLocalLlmEndpoint(Context context) {
@@ -986,7 +986,7 @@ public final class GboardVoiceSelectorSettings {
     public static void setLocalLlmEndpoint(Context context, String url) {
         if (context == null) return;
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putString(PREF_LOCAL_LLM_ENDPOINT, url == null ? "" : url.trim()).commit();
+        if (p != null) p.edit().putString(PREF_LOCAL_LLM_ENDPOINT, url == null ? "" : url.trim()).apply();
     }
 
     public static boolean isLlmAutoSelfCorrectEnabled(Context context) {
@@ -998,7 +998,7 @@ public final class GboardVoiceSelectorSettings {
     public static void setLlmAutoSelfCorrectEnabled(Context context, boolean enabled) {
         if (context == null) return;
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putBoolean(PREF_LLM_AUTO_SELF_CORRECT, enabled).commit();
+        if (p != null) p.edit().putBoolean(PREF_LLM_AUTO_SELF_CORRECT, enabled).apply();
     }
 
     // === 29.17: Govorun-parity & punctuation/RAM/overlay prefs ===
@@ -1046,7 +1046,7 @@ public final class GboardVoiceSelectorSettings {
         if (context == null) return;
         String safe = PUNCT_NO_PERIODS.equals(mode) ? PUNCT_NO_PERIODS : PUNCT_STANDARD;
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putString(PREF_PUNCT_MODE, safe).commit();
+        if (p != null) p.edit().putString(PREF_PUNCT_MODE, safe).apply();
     }
 
     public static boolean isNoPeriodsPunctMode(Context context) {
@@ -1067,7 +1067,7 @@ public final class GboardVoiceSelectorSettings {
         if (context == null) return;
         int safe = Math.max(0, Math.min(60, minutes));
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putInt(PREF_MODEL_IDLE_UNLOAD_MIN, safe).commit();
+        if (p != null) p.edit().putInt(PREF_MODEL_IDLE_UNLOAD_MIN, safe).apply();
     }
 
     public static String describeModelIdleUnload(int minutes) {
@@ -1084,7 +1084,7 @@ public final class GboardVoiceSelectorSettings {
     public static void setKeepLastVoiceInRam(Context context, boolean enabled) {
         if (context == null) return;
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putBoolean(PREF_KEEP_LAST_VOICE_IN_RAM, enabled).commit();
+        if (p != null) p.edit().putBoolean(PREF_KEEP_LAST_VOICE_IN_RAM, enabled).apply();
     }
 
     public static String getVoiceTextMarkMode(Context context) {
@@ -1099,7 +1099,7 @@ public final class GboardVoiceSelectorSettings {
         if (context == null) return;
         String safe = (VOICE_MARK_SHORT.equals(mode) || VOICE_MARK_DETAILED.equals(mode)) ? mode : VOICE_MARK_NONE;
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putString(PREF_VOICE_TEXT_MARK_MODE, safe).commit();
+        if (p != null) p.edit().putString(PREF_VOICE_TEXT_MARK_MODE, safe).apply();
     }
 
     public static String describeVoiceTextMarkMode(String mode) {
@@ -1117,7 +1117,7 @@ public final class GboardVoiceSelectorSettings {
     public static void setKeepScreenOnDictation(Context context, boolean enabled) {
         if (context == null) return;
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putBoolean(PREF_KEEP_SCREEN_ON_DICTATION, enabled).commit();
+        if (p != null) p.edit().putBoolean(PREF_KEEP_SCREEN_ON_DICTATION, enabled).apply();
     }
 
     public static boolean isDictationVibrationEnabled(Context context) {
@@ -1129,7 +1129,7 @@ public final class GboardVoiceSelectorSettings {
     public static void setDictationVibrationEnabled(Context context, boolean enabled) {
         if (context == null) return;
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putBoolean(PREF_DICTATION_VIBRATION, enabled).commit();
+        if (p != null) p.edit().putBoolean(PREF_DICTATION_VIBRATION, enabled).apply();
     }
 
     public static int getCloudAccentColor(Context context) {
@@ -1141,7 +1141,7 @@ public final class GboardVoiceSelectorSettings {
     public static void setCloudAccentColor(Context context, int argb) {
         if (context == null) return;
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putInt(PREF_CLOUD_ACCENT_COLOR, argb).commit();
+        if (p != null) p.edit().putInt(PREF_CLOUD_ACCENT_COLOR, argb).apply();
     }
 
     public static String getLlmDefaultStyle(Context context) {
@@ -1156,7 +1156,7 @@ public final class GboardVoiceSelectorSettings {
         if (context == null) return;
         String safe = (LLM_STYLE_LIGHT.equals(style) || LLM_STYLE_SHORTER.equals(style)) ? style : LLM_STYLE_COHERENT;
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putString(PREF_LLM_DEFAULT_STYLE, safe).commit();
+        if (p != null) p.edit().putString(PREF_LLM_DEFAULT_STYLE, safe).apply();
     }
 
     public static String describeLlmDefaultStyle(String style) {
@@ -1174,7 +1174,7 @@ public final class GboardVoiceSelectorSettings {
     public static void setLlmAutoImproveEnabled(Context context, boolean enabled) {
         if (context == null) return;
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putBoolean(PREF_LLM_AUTO_IMPROVE, enabled).commit();
+        if (p != null) p.edit().putBoolean(PREF_LLM_AUTO_IMPROVE, enabled).apply();
     }
 
     public static String getLlmHoldBehavior(Context context) {
@@ -1188,7 +1188,7 @@ public final class GboardVoiceSelectorSettings {
         if (context == null) return;
         String safe = HOLD_BEHAVIOR_DICTATE.equals(behavior) ? HOLD_BEHAVIOR_DICTATE : HOLD_BEHAVIOR_AI;
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putString(PREF_LLM_HOLD_BEHAVIOR, safe).commit();
+        if (p != null) p.edit().putString(PREF_LLM_HOLD_BEHAVIOR, safe).apply();
     }
 
     public static String getAiSelectionUiMode(Context ctx) {
@@ -1200,7 +1200,7 @@ public final class GboardVoiceSelectorSettings {
     public static void setAiSelectionUiMode(Context ctx, String mode) {
         SharedPreferences p = prefs(ctx);
         String safe = AI_SEL_UI_BIRD.equals(mode) ? AI_SEL_UI_BIRD : AI_SEL_UI_TOOLBAR;
-        if (p != null) p.edit().putString(PREF_AI_SELECTION_UI_MODE, safe).commit();
+        if (p != null) p.edit().putString(PREF_AI_SELECTION_UI_MODE, safe).apply();
     }
 
     public static String describeAiSelectionUiMode(String mode) {
@@ -1214,7 +1214,7 @@ public final class GboardVoiceSelectorSettings {
 
     public static void setAiBirdLocked(Context ctx, boolean locked) {
         SharedPreferences p = prefs(ctx);
-        if (p != null) p.edit().putBoolean(PREF_AI_BIRD_LOCKED, locked).commit();
+        if (p != null) p.edit().putBoolean(PREF_AI_BIRD_LOCKED, locked).apply();
     }
 
     public static float getAiBirdPosXPct(Context ctx) {
@@ -1235,7 +1235,7 @@ public final class GboardVoiceSelectorSettings {
             p.edit()
                     .putFloat(PREF_AI_BIRD_POS_X_PCT, Math.max(0.08f, Math.min(0.92f, xPct)))
                     .putFloat(PREF_AI_BIRD_POS_Y_PCT, Math.max(0.16f, Math.min(0.62f, yPct)))
-                    .commit();
+                    .apply();
         }
     }
 
@@ -1246,7 +1246,7 @@ public final class GboardVoiceSelectorSettings {
                     .putFloat(PREF_AI_BIRD_POS_X_PCT, 0.78f)
                     .putFloat(PREF_AI_BIRD_POS_Y_PCT, 0.54f)
                     .putBoolean(PREF_AI_BIRD_LOCKED, false)
-                    .commit();
+                    .apply();
         }
     }
 
@@ -1263,7 +1263,7 @@ public final class GboardVoiceSelectorSettings {
         if (context == null) return;
         int safe = (lines == 4) ? 4 : 3;
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putInt(PREF_CLOUD_ROLLER_LINES, safe).commit();
+        if (p != null) p.edit().putInt(PREF_CLOUD_ROLLER_LINES, safe).apply();
     }
 
     public static boolean isTinyAsrTwoPassEnabled(Context context) {
@@ -1275,7 +1275,7 @@ public final class GboardVoiceSelectorSettings {
     public static void setTinyAsrTwoPassEnabled(Context context, boolean enabled) {
         if (context == null) return;
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putBoolean(PREF_TINYASR_TWO_PASS_ENABLED, enabled).commit();
+        if (p != null) p.edit().putBoolean(PREF_TINYASR_TWO_PASS_ENABLED, enabled).apply();
     }
 
     public static int getTinyAsrTwoPassMinSec(Context context) {
@@ -1290,7 +1290,7 @@ public final class GboardVoiceSelectorSettings {
         if (context == null) return;
         int safe = (sec == 0 || sec == 45 || sec == 55 || sec == 60 || sec == 120) ? sec : 55;
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putInt(PREF_TINYASR_TWO_PASS_MIN_SEC, safe).commit();
+        if (p != null) p.edit().putInt(PREF_TINYASR_TWO_PASS_MIN_SEC, safe).apply();
     }
 
     // --- 29.39: RuPunct ONNX (29 MB) neural punctuation & expanded dictionary merge ---
@@ -1303,7 +1303,7 @@ public final class GboardVoiceSelectorSettings {
     public static void setRuPunctEnabled(Context context, boolean enabled) {
         if (context == null) return;
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putBoolean(PREF_RUPUNCT_ENABLED, enabled).commit();
+        if (p != null) p.edit().putBoolean(PREF_RUPUNCT_ENABLED, enabled).apply();
     }
 
     private static String mergeMissingDictRules(String existing, String defaults) {

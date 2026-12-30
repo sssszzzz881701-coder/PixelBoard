@@ -31,7 +31,14 @@ public final class ReikoRuPunctEngine {
     private static final int MAX_INPUT_CHARS_PER_WORD = 100;
 
     private static final Object LOCK = new Object();
-    private static final Handler IDLE_HANDLER = new Handler(Looper.getMainLooper());
+    private static final android.os.HandlerThread IDLE_THREAD;
+    private static final Handler IDLE_HANDLER;
+    static {
+        IDLE_THREAD = new android.os.HandlerThread("ReikoRuPunctIdle");
+        IDLE_THREAD.setDaemon(true);
+        IDLE_THREAD.start();
+        IDLE_HANDLER = new Handler(IDLE_THREAD.getLooper());
+    }
     private static final Runnable IDLE_UNLOAD_TASK = ReikoRuPunctEngine::release;
 
     private static long sSessionHandle = 0L;
@@ -51,6 +58,23 @@ public final class ReikoRuPunctEngine {
 
     public static long getLastLatencyMs() {
         return sLastLatencyMs;
+    }
+
+    public static boolean isLoaded() {
+        return sSessionHandle != 0L && sVocab != null && sId2Label != null;
+    }
+
+    public static void prewarmAsync(final Context ctx) {
+        if (ctx == null || isLoaded()) return;
+        final Context app = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+        IDLE_HANDLER.post(new Runnable() {
+            @Override
+            public void run() {
+                synchronized (LOCK) {
+                    ensureLoadedLocked(app);
+                }
+            }
+        });
     }
 
     public static void release() {

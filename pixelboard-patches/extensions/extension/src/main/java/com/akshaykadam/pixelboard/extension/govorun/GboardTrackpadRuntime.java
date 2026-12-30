@@ -62,18 +62,13 @@ public final class GboardTrackpadRuntime {
     private static volatile boolean selectionWatcherActive = false;
     private static String lastObservedSelection = null;
 
-    private static final Runnable SELECTION_WATCHER = new Runnable() {
+    // 29.41: Eliminated 260ms perpetual Binder IPC polling (SELECTION_WATCHER); use single debounced Runnable
+    private static final Runnable SEL_DEBOUNCE_RUNNABLE = new Runnable() {
         @Override
         public void run() {
-            if (!selectionWatcherActive) return;
             InputMethodService ime = CURRENT_IME.get();
-            if (ime == null) {
-                selectionWatcherActive = false;
-                return;
-            }
-            checkSelectionNow(ime);
-            if (selectionWatcherActive) {
-                SEL_HANDLER.postDelayed(this, SELECTION_POLL_MS);
+            if (ime != null) {
+                checkSelectionNow(ime);
             }
         }
     };
@@ -82,25 +77,19 @@ public final class GboardTrackpadRuntime {
         if (ime == null) return;
         CURRENT_IME = new WeakReference<InputMethodService>(ime);
         selectionWatcherActive = true;
-        SEL_HANDLER.removeCallbacks(SELECTION_WATCHER);
-        SEL_HANDLER.postDelayed(SELECTION_WATCHER, 160L);
     }
 
     public static void stopSelectionWatcher() {
         selectionWatcherActive = false;
         lastObservedSelection = null;
-        SEL_HANDLER.removeCallbacks(SELECTION_WATCHER);
+        SEL_HANDLER.removeCallbacks(SEL_DEBOUNCE_RUNNABLE);
     }
 
     public static void onUpdateSelection(final InputMethodService ime) {
-        if (ime == null) return;
+        if (ime == null || ReikoVoiceRouter.isGovorunListening()) return;
         CURRENT_IME = new WeakReference<InputMethodService>(ime);
-        SEL_HANDLER.post(new Runnable() {
-            @Override
-            public void run() {
-                checkSelectionNow(ime);
-            }
-        });
+        SEL_HANDLER.removeCallbacks(SEL_DEBOUNCE_RUNNABLE);
+        SEL_HANDLER.postDelayed(SEL_DEBOUNCE_RUNNABLE, 180L);
     }
 
     private static void checkSelectionNow(InputMethodService ime) {
@@ -131,19 +120,12 @@ public final class GboardTrackpadRuntime {
     }
 
     private static boolean isClipboardPanelVisibleStatic(View view, int depth) {
-        if (view == null || view.getVisibility() != View.VISIBLE || depth > 5) return false;
-        String cls = view.getClass().getSimpleName();
-        if (cls != null && cls.toLowerCase(java.util.Locale.US).contains("clipboard")) return true;
-        int id = view.getId();
-        if (id != View.NO_ID) {
-            try {
-                String entry = view.getResources().getResourceEntryName(id);
-                if (entry != null && entry.toLowerCase(java.util.Locale.US).contains("clipboard")) return true;
-            } catch (Throwable ignored) {}
-        }
+        if (view == null || view.getVisibility() != View.VISIBLE || depth > 3) return false;
+        String clsName = view.getClass().getName();
+        if (clsName != null && (clsName.indexOf("Clipboard") >= 0 || clsName.indexOf("clipboard") >= 0)) return true;
         if (view instanceof ViewGroup) {
             ViewGroup vg = (ViewGroup) view;
-            int count = Math.min(vg.getChildCount(), 20);
+            int count = Math.min(vg.getChildCount(), 12);
             for (int i = 0; i < count; i++) {
                 if (isClipboardPanelVisibleStatic(vg.getChildAt(i), depth + 1)) return true;
             }
@@ -250,7 +232,7 @@ public final class GboardTrackpadRuntime {
     public static void setNativeScaleEnabled(Context context, boolean enabled) {
         if (context == null) return;
         SharedPreferences prefs = GboardPatchesSettings.preferences(context);
-        if (prefs != null) prefs.edit().putBoolean(PREF_NATIVE_SCALE_ENABLED, enabled).commit();
+        if (prefs != null) prefs.edit().putBoolean(PREF_NATIVE_SCALE_ENABLED, enabled).apply();
     }
 
     public static String getScalePreset(Context context) {
@@ -263,7 +245,7 @@ public final class GboardTrackpadRuntime {
         if (context == null) return;
         SharedPreferences prefs = GboardPatchesSettings.preferences(context);
         if (prefs != null) {
-            prefs.edit().putString(PREF_NATIVE_SCALE_PRESET, preset == null ? PRESET_65 : preset).commit();
+            prefs.edit().putString(PREF_NATIVE_SCALE_PRESET, preset == null ? PRESET_65 : preset).apply();
         }
     }
 
@@ -705,11 +687,14 @@ public final class GboardTrackpadRuntime {
             int action = event.getActionMasked();
             float density = ime.getResources().getDisplayMetrics().density;
             View decor = w.peekDecorView();
-            long __reikoDispatchStartMs = SystemClock.uptimeMillis();
-            if (action == MotionEvent.ACTION_DOWN && event.getPointerCount() == 1) {
-                ReikoUiTelemetry.onWindowTouchDown(ime, decor, event);
-            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                ReikoUiTelemetry.onWindowTouchUp(ime, decor, event, action == MotionEvent.ACTION_CANCEL);
+            boolean __reikoDiagTouch = ReikoScreenDebugStore.isEnabled(ime);
+            long __reikoDispatchStartMs = __reikoDiagTouch ? SystemClock.uptimeMillis() : 0L;
+            if (__reikoDiagTouch) {
+                if (action == MotionEvent.ACTION_DOWN && event.getPointerCount() == 1) {
+                    ReikoUiTelemetry.onWindowTouchDown(ime, decor, event);
+                } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                    ReikoUiTelemetry.onWindowTouchUp(ime, decor, event, action == MotionEvent.ACTION_CANCEL);
+                }
             }
 
             // 0. Pass touches directly to floating И✨ / ↺ / menu overlays without interfering
@@ -951,7 +936,9 @@ public final class GboardTrackpadRuntime {
                 }
             }
             boolean __reikoRes = delegate.dispatchTouchEvent(event);
-            ReikoUiTelemetry.recordTouchDispatchTime(ime, action, SystemClock.uptimeMillis() - __reikoDispatchStartMs);
+            if (__reikoDiagTouch) {
+                ReikoUiTelemetry.recordTouchDispatchTime(ime, action, SystemClock.uptimeMillis() - __reikoDispatchStartMs);
+            }
             return __reikoRes;
         }
 

@@ -2499,7 +2499,7 @@ public final class ReikoVoiceRouter {
                             ReikoVoicePillOverlay.hide();
                         }
                         SUPPRESS_NEXT_START_CUE.set(true);
-                        MAIN.post(() -> startInAppGigaAmDictation(context, isHoldSmart));
+                        MAIN.post(() -> startInAppGigaAmDictation(appCtx, isHoldSmart));
                         return;
                     }
                     acquireAudioRoutingAndFocus(appCtx);
@@ -2530,6 +2530,14 @@ public final class ReikoVoiceRouter {
                         } catch (Throwable ignored) {}
                     }
                     rec.startRecording();
+                    ReikoVoiceLogger.incAudioStart();
+                    // 29.41: Pre-warm RuPunct ONNX in background while user speaks so final commit is instant
+                    if (GboardVoiceSelectorSettings.isRuPunctEnabled(appCtx)
+                            && ReikoRuPunctManager.isModelReady(appCtx)
+                            && !ReikoRuPunctEngine.isLoaded()) {
+                        ReikoRuPunctEngine.prewarmAsync(appCtx);
+                    }
+                    long lastRmsUiPostMs = 0L;
                     // 29.28: 20 ms chunk (640 B @ 16kHz PCM16) for <100 ms stop/collapse response
                     byte[] chunk = new byte[640];
                     while (LISTENING.get() && !STOP_REQUESTED.get() && !CANCELLED.get() && sessionId.equals(activeSessionId)) {
@@ -2557,7 +2565,11 @@ public final class ReikoVoiceRouter {
                         totalSumSq += sumSq;
                         totalSamples += samples;
                         int rms = samples > 0 ? (int) Math.sqrt((double) sumSq / samples) : 0;
-                        ReikoVoicePillOverlay.updateRms(rms);
+                        long nowRmsMs = SystemClock.uptimeMillis();
+                        if (nowRmsMs - lastRmsUiPostMs >= 33L) {
+                            lastRmsUiPostMs = nowRmsMs;
+                            ReikoVoicePillOverlay.updateRms(rms);
+                        }
                         if (rms < 240) {
                             quietFrames++;
                         } else {
@@ -2775,7 +2787,12 @@ public final class ReikoVoiceRouter {
                     if (GboardVoiceSelectorSettings.isRuPunctEnabled(appCtx)
                             && ReikoRuPunctManager.isModelReady(appCtx)
                             && !finalText.isEmpty()) {
-                        finalText = ReikoRuPunctEngine.restore(appCtx, finalText);
+                        if (ReikoRuPunctEngine.isLoaded()) {
+                            finalText = ReikoRuPunctEngine.restore(appCtx, finalText);
+                        } else {
+                            // 29.41: Never stall text commit on cold ONNX/tokenizer load; prewarm for next utterance
+                            ReikoRuPunctEngine.prewarmAsync(appCtx);
+                        }
                     }
                     if (GboardVoiceSelectorSettings.isPostFilterEnabled(appCtx)) {
                         finalText = ReikoTextCorrector.applyPostFilter(appCtx, finalText);

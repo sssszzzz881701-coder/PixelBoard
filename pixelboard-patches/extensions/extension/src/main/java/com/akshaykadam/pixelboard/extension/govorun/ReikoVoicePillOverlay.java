@@ -157,6 +157,8 @@ public final class ReikoVoicePillOverlay {
     private static boolean convEvictingTop = false;
     private static float convEvictProgress = 0f;
     private static int convEvictCount = 0;
+    private static final java.util.concurrent.atomic.AtomicLong SESSION_GEN = new java.util.concurrent.atomic.AtomicLong(0L);
+    private static long lastFrameRenderNanos = 0L;
     private static long convLastEvictMs = 0L;
     private static boolean convDirtyRender = false;
     private static final float CONV_WORD_FADE_SEC = 0.18f;
@@ -168,8 +170,15 @@ public final class ReikoVoicePillOverlay {
         public void doFrame(long frameTimeNanos) {
             if (!showing || currentRoot == null) {
                 lastFrameNanos = 0L;
+                lastFrameRenderNanos = 0L;
                 return;
             }
+            // 29.41: Cap overlay redraw cadence to ~30 FPS (33 ms) instead of 120 Hz GPU/UI saturation
+            if (lastFrameRenderNanos != 0L && (frameTimeNanos - lastFrameRenderNanos) < 30_000_000L) {
+                try { Choreographer.getInstance().postFrameCallback(this); } catch (Throwable ignored) {}
+                return;
+            }
+            lastFrameRenderNanos = frameTimeNanos;
             float dtSec;
             if (lastFrameNanos == 0L || frameTimeNanos <= lastFrameNanos) {
                 dtSec = 1f / TARGET_REFRESH_HZ;
@@ -221,7 +230,7 @@ public final class ReikoVoicePillOverlay {
                     liveTailShimmerPhase = (liveTailShimmerPhase + dtSec * 0.62f) % 1.0f;
                     liveTailSpan.setShimmerPhase(liveTailShimmerPhase, currentOrbLabel.getWidth());
                     long nowMs = SystemClock.uptimeMillis();
-                    if (nowMs - lastShimmerInvalidateMs >= 12L) {
+                    if (nowMs - lastShimmerInvalidateMs >= 48L) {
                         lastShimmerInvalidateMs = nowMs;
                         currentOrbLabel.invalidate();
                     }
@@ -623,7 +632,7 @@ public final class ReikoVoicePillOverlay {
     private static volatile boolean telegramLiveActive = false;
 
     private static void expandOrbForFirstWord() {
-        final long expandMs = 440L;
+        final long expandMs = 180L;
         final Interpolator easeOut = createSilkEaseOut();
         int capturedPulseX = -1;
         int capturedContentRight = -1;
@@ -686,7 +695,7 @@ public final class ReikoVoicePillOverlay {
             if (labelRef != null) {
                 labelRef.setVisibility(View.VISIBLE);
                 labelRef.animate().cancel();
-                labelRef.setAlpha(0f);
+                labelRef.setAlpha(1f);
             }
             cloudExpandAnimActive = true;
             contentRef.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
@@ -733,13 +742,7 @@ public final class ReikoVoicePillOverlay {
                     }
                     if (labelRef != null) {
                         labelRef.animate().cancel();
-                        labelRef.setAlpha(0f);
-                        labelRef.animate()
-                                .alpha(1f)
-                                .setStartDelay(160L)
-                                .setDuration(280L)
-                                .setInterpolator(easeOut)
-                                .start();
+                        labelRef.setAlpha(1f);
                     }
                     return true;
                 }
@@ -1313,9 +1316,13 @@ public final class ReikoVoicePillOverlay {
     }
 
     public static void showListening(final Context fallbackCtx) {
+        final long gen = SESSION_GEN.incrementAndGet();
+        MAIN.removeCallbacks(DOWNLOAD_HIDE_RUNNABLE);
         MAIN.post(new Runnable() {
             @Override
             public void run() {
+                if (gen != SESSION_GEN.get()) return;
+                MAIN.removeCallbacks(DOWNLOAD_HIDE_RUNNABLE);
                 ReikoAiFloatingOverlay.hideClusterAndGestures();
                 haptic(fallbackCtx, HAPTIC_START);
                 recordingStartMs = SystemClock.uptimeMillis();
@@ -1358,9 +1365,13 @@ public final class ReikoVoicePillOverlay {
     }
 
     public static void showHoldSmartListening(final Context fallbackCtx, final long countdownMs, final String modelLabel) {
+        final long gen = SESSION_GEN.incrementAndGet();
+        MAIN.removeCallbacks(DOWNLOAD_HIDE_RUNNABLE);
         MAIN.post(new Runnable() {
             @Override
             public void run() {
+                if (gen != SESSION_GEN.get()) return;
+                MAIN.removeCallbacks(DOWNLOAD_HIDE_RUNNABLE);
                 ReikoAiFloatingOverlay.hideAll();
                 haptic(fallbackCtx, HAPTIC_START);
                 recordingStartMs = SystemClock.uptimeMillis();
@@ -1456,7 +1467,7 @@ public final class ReikoVoicePillOverlay {
                 conveyorBadgeActive = visible;
                 if (currentGigaBadge != null) {
                     currentGigaBadge.setGigaMode(visible);
-                    currentGigaBadge.setVisibility(View.VISIBLE);
+                    currentGigaBadge.setVisibility(visible ? View.VISIBLE : View.GONE);
                 }
             }
         });
@@ -1532,6 +1543,8 @@ public final class ReikoVoicePillOverlay {
     private static final Runnable DOWNLOAD_HIDE_RUNNABLE = new Runnable() {
         @Override
         public void run() {
+            // 29.41: Never kill an active listening dictation if a new session started within 1.4s
+            if (showing && !decodingMode) return;
             hide();
         }
     };
@@ -1589,9 +1602,13 @@ public final class ReikoVoicePillOverlay {
     }
 
     public static void hide() {
+        final long gen = SESSION_GEN.incrementAndGet();
+        MAIN.removeCallbacks(DOWNLOAD_HIDE_RUNNABLE);
         MAIN.post(new Runnable() {
             @Override
             public void run() {
+                if (gen != SESSION_GEN.get()) return;
+                MAIN.removeCallbacks(DOWNLOAD_HIDE_RUNNABLE);
                 showing = false;
                 decodingMode = false;
                 twoPassRefiningMode = false;

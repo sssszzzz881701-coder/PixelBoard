@@ -15,6 +15,8 @@ import java.io.File;
  */
 public final class ReikoTinyAsrEngine {
     private static final Object MODEL_LOCK = new Object();
+    private static final java.util.concurrent.atomic.AtomicInteger ACTIVE_SESSIONS =
+            new java.util.concurrent.atomic.AtomicInteger(0);
     private static volatile long cachedModelPtr = 0L;
     private static volatile String cachedKey = null;
 
@@ -63,6 +65,9 @@ public final class ReikoTinyAsrEngine {
 
     public static void release() {
         synchronized (MODEL_LOCK) {
+            if (ACTIVE_SESSIONS.get() > 0) {
+                return; // 29.41: Guard against native UAF while a dictation session is active
+            }
             if (cachedModelPtr != 0L) {
                 ReikoTinyAsrNative.nativeFreeModel(cachedModelPtr);
                 cachedModelPtr = 0L;
@@ -75,6 +80,7 @@ public final class ReikoTinyAsrEngine {
         private long ptr;
         private final boolean agcEnabled;
         private float smoothedAgcGain = 1.0f;
+        private float[] pcmFloatScratch = new float[640];
         private final StringBuilder committed = new StringBuilder();
         private String lastOpen = "";
         private String lastTail = "";
@@ -82,6 +88,7 @@ public final class ReikoTinyAsrEngine {
         private Session(long ptr, boolean agcEnabled) {
             this.ptr = ptr;
             this.agcEnabled = agcEnabled;
+            ACTIVE_SESSIONS.incrementAndGet();
         }
 
         private static final String BASE_RU_TECH_HOTWORDS =
@@ -143,7 +150,10 @@ public final class ReikoTinyAsrEngine {
         public void pushPcm16(byte[] pcm, int byteLen, LiveListener listener) {
             if (ptr == 0L || pcm == null || byteLen < 2) return;
             int n = byteLen / 2;
-            float[] f = new float[n];
+            if (pcmFloatScratch.length < n) {
+                pcmFloatScratch = new float[n];
+            }
+            float[] f = pcmFloatScratch;
             long sumSq = 0L;
             for (int i = 0; i < n; i++) {
                 short s = (short) ((pcm[i * 2] & 0xFF) | (pcm[i * 2 + 1] << 8));
@@ -191,7 +201,7 @@ public final class ReikoTinyAsrEngine {
                     applyEventsJson(json, null);
                 }
             } finally {
-                ReikoTinyAsrNative.nativeSessionFree(ptr);
+                try { ReikoTinyAsrNative.nativeSessionFree(ptr); } finally { ACTIVE_SESSIONS.decrementAndGet(); }
                 ptr = 0L;
             }
             String res = committed.toString().trim();
@@ -207,7 +217,7 @@ public final class ReikoTinyAsrEngine {
 
         public void closeQuietly() {
             if (ptr != 0L) {
-                ReikoTinyAsrNative.nativeSessionFree(ptr);
+                try { ReikoTinyAsrNative.nativeSessionFree(ptr); } finally { ACTIVE_SESSIONS.decrementAndGet(); }
                 ptr = 0L;
             }
         }

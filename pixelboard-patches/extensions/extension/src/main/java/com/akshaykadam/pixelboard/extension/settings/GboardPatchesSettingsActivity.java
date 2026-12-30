@@ -3880,9 +3880,14 @@ public final class GboardPatchesSettingsActivity extends Activity
                             "Безопасно удалит старые GGUF/LLM, хвосты .part/.tmp, аудио-отладку и кэш Gboard. Настройки, словарь, TinyASR, RuPunct и GigaAM останутся.",
                             true,
                             () -> {
-                                long freed = com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.cleanSafeJunk(ctx);
-                                Toast.makeText(ctx, "Очищено: " + com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.fmtMb(freed) + " ✓", Toast.LENGTH_LONG).show();
-                                renderCurrentScreenSafely();
+                                Toast.makeText(ctx, "Очищаю кэш и старый хлам…", Toast.LENGTH_SHORT).show();
+                                new Thread(() -> {
+                                    long freed = com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.cleanSafeJunk(ctx);
+                                    runOnUiThread(() -> {
+                                        Toast.makeText(ctx, "Очищено: " + com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.fmtMb(freed) + " ✓", Toast.LENGTH_LONG).show();
+                                        renderCurrentScreenSafely();
+                                    });
+                                }, "ReikoStorageClean").start();
                             }));
                     quickRows.add(new GboardPatchesSettingsContract.CommandRow(
                             "Оставить только TinyASR + RuPunct (освободит ~"
@@ -3895,9 +3900,14 @@ public final class GboardPatchesSettingsActivity extends Activity
                                             + com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.fmtMb(r.getTinyOnlyReclaimBytes())
                                             + "). Твой словарь, настройки, TinyASR и RuPunct останутся.")
                                     .setPositiveButton("Очистить", (d, w) -> {
-                                        long freed = com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.cleanToTinyOnly(ctx);
-                                        Toast.makeText(ctx, "Освобождено: " + com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.fmtMb(freed) + " ✓", Toast.LENGTH_LONG).show();
-                                        renderCurrentScreenSafely();
+                                        Toast.makeText(ctx, "Очищаю тяжёлые модели и кэш…", Toast.LENGTH_SHORT).show();
+                                        new Thread(() -> {
+                                            long freed = com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.cleanToTinyOnly(ctx);
+                                            runOnUiThread(() -> {
+                                                Toast.makeText(ctx, "Освобождено: " + com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.fmtMb(freed) + " ✓", Toast.LENGTH_LONG).show();
+                                                renderCurrentScreenSafely();
+                                            });
+                                        }, "ReikoStorageCleanTiny").start();
                                     })
                                     .setNegativeButton("Отмена", null)
                                     .show()));
@@ -3908,33 +3918,39 @@ public final class GboardPatchesSettingsActivity extends Activity
                                 "Удалить GigaAM-v4 (" + com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.fmtMb(r.gigaAmBytes) + ")",
                                 "Если пользуешься только TinyASR, GigaAM-v4 можно смело удалить (всегда можно скачать обратно).",
                                 true,
-                                () -> {
+                                () -> new Thread(() -> {
                                     long freed = com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.deleteGigaAm(ctx);
-                                    Toast.makeText(ctx, "GigaAM-v4 удалена (-" + com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.fmtMb(freed) + ")", Toast.LENGTH_SHORT).show();
-                                    renderCurrentScreenSafely();
-                                }));
+                                    runOnUiThread(() -> {
+                                        Toast.makeText(ctx, "GigaAM-v4 удалена (-" + com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.fmtMb(freed) + ")", Toast.LENGTH_SHORT).show();
+                                        renderCurrentScreenSafely();
+                                    });
+                                }, "ReikoDelGiga").start()));
                     }
                     if (r.speakerSvBytes > 0L) {
                         itemRows.add(new GboardPatchesSettingsContract.CommandRow(
                                 "Удалить 3D-Speaker (" + com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.fmtMb(r.speakerSvBytes) + ")",
                                 "Модель отпечатка голоса (используется только с GigaAM-v4).",
                                 true,
-                                () -> {
+                                () -> new Thread(() -> {
                                     long freed = com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.deleteSpeakerSv(ctx);
-                                    Toast.makeText(ctx, "3D-Speaker удалён (-" + com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.fmtMb(freed) + ")", Toast.LENGTH_SHORT).show();
-                                    renderCurrentScreenSafely();
-                                }));
+                                    runOnUiThread(() -> {
+                                        Toast.makeText(ctx, "3D-Speaker удалён (-" + com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.fmtMb(freed) + ")", Toast.LENGTH_SHORT).show();
+                                        renderCurrentScreenSafely();
+                                    });
+                                }, "ReikoDelSv").start()));
                     }
                     if (r.llmBytes > 0L) {
                         itemRows.add(new GboardPatchesSettingsContract.CommandRow(
                                 "Удалить старые LLM / GGUF (" + com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.fmtMb(r.llmBytes) + ")",
                                 "Остатки локальных LLM-моделей от прошлых сборок.",
                                 true,
-                                () -> {
+                                () -> new Thread(() -> {
                                     long freed = com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.deleteLlm(ctx);
-                                    Toast.makeText(ctx, "LLM-файлы удалены (-" + com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.fmtMb(freed) + ")", Toast.LENGTH_SHORT).show();
-                                    renderCurrentScreenSafely();
-                                }));
+                                    runOnUiThread(() -> {
+                                        Toast.makeText(ctx, "LLM-файлы удалены (-" + com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.fmtMb(freed) + ")", Toast.LENGTH_SHORT).show();
+                                        renderCurrentScreenSafely();
+                                    });
+                                }, "ReikoDelLlm").start()));
                     }
 
                     List<GboardPatchesSettingsContract.Section> secs = new ArrayList<GboardPatchesSettingsContract.Section>();
@@ -4228,7 +4244,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                         GboardExpressiveLookSettings.PREF_KEY_INVERT_TOP_CORNERS, false),
                 value -> {
                     if (patchesPrefs != null && patchesPrefs.edit().putBoolean(
-                            GboardExpressiveLookSettings.PREF_KEY_INVERT_TOP_CORNERS, value).commit()) {
+                            GboardExpressiveLookSettings.PREF_KEY_INVERT_TOP_CORNERS, value).apply()) {
                         renderCurrentScreenSafely();
                     }
                 }));
@@ -4559,118 +4575,6 @@ public final class GboardPatchesSettingsActivity extends Activity
                             } catch (Throwable ignored) {}
                             renderCurrentScreenSafely();
                         })));
-        // 29.40-BENCH: Hybrid ASR Benchmark (built-in 5 modern topics + external ZIP from Downloads/ReikoBench/)
-        draftDiagRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Авто-бенчмарк ASR 29.40 (Встроенный + Внешний ZIP)",
-                "6 вшитых паков (25 треков, вкл. шум/перебивания/эхо/числа) + авто-калибровка параметров (Эталон ± сдвиг) + внешние ZIP.",
-                true,
-                () -> {
-                    final java.util.List<com.akshaykadam.pixelboard.extension.govorun.ReikoAsrBenchmarkRunner.PackSource> packs =
-                            com.akshaykadam.pixelboard.extension.govorun.ReikoAsrBenchmarkRunner.listAvailablePacks(context);
-                    final String[] packLabels = new String[packs.size()];
-                    for (int pi = 0; pi < packs.size(); pi++) {
-                        packLabels[pi] = packs.get(pi).displayName;
-                    }
-                    new AlertDialog.Builder(context)
-                            .setTitle("Выбери аудиопак (29.40-BENCH)")
-                            .setItems(packLabels, (packDlg, packIdx) -> {
-                                final com.akshaykadam.pixelboard.extension.govorun.ReikoAsrBenchmarkRunner.PackSource chosenPack =
-                                        packs.get(packIdx);
-                                final String[] opts = new String[]{
-                                        "🧪 Авто-калибровка (Эталон + сдвиг ± параметров, быстро)",
-                                        "Запустить ВСЁ (А + Б + В)",
-                                        "Только Этап А (прямой PCM16 — быстро, для словаря)",
-                                        "Только Этап Б (динамик телефона → микрофон)",
-                                        "Только Этап В (ТВ / Cast / BT → микрофон, +3 с запас)",
-                                        "Этапы А + Б (без ТВ)"
-                                };
-                                new AlertDialog.Builder(context)
-                                        .setTitle("Режим прогона · " + chosenPack.displayName)
-                                        .setItems(opts, (dlg, which) -> {
-                                            final int mode = (which == 0)
-                                                    ? com.akshaykadam.pixelboard.extension.govorun.ReikoAsrBenchmarkRunner.MODE_AUTO_SWEEP
-                                                    : (which == 1)
-                                                    ? com.akshaykadam.pixelboard.extension.govorun.ReikoAsrBenchmarkRunner.MODE_ALL
-                                                    : (which == 2)
-                                                    ? com.akshaykadam.pixelboard.extension.govorun.ReikoAsrBenchmarkRunner.MODE_A_ONLY
-                                                    : (which == 3)
-                                                    ? com.akshaykadam.pixelboard.extension.govorun.ReikoAsrBenchmarkRunner.MODE_B_ONLY
-                                                    : (which == 4)
-                                                    ? com.akshaykadam.pixelboard.extension.govorun.ReikoAsrBenchmarkRunner.MODE_C_ONLY
-                                                    : com.akshaykadam.pixelboard.extension.govorun.ReikoAsrBenchmarkRunner.MODE_AB;
-                                            boolean needsMic = (mode & (com.akshaykadam.pixelboard.extension.govorun.ReikoAsrBenchmarkRunner.MODE_B_ONLY
-                                                    | com.akshaykadam.pixelboard.extension.govorun.ReikoAsrBenchmarkRunner.MODE_C_ONLY)) != 0;
-                                            if (needsMic && android.os.Build.VERSION.SDK_INT >= 23
-                                                    && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                                                requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, 2937);
-                                                Toast.makeText(context, "Выдай доступ к микрофону и нажми запуск ещё раз", Toast.LENGTH_LONG).show();
-                                                return;
-                                            }
-                                            final AlertDialog progressDlg = new AlertDialog.Builder(context)
-                                                    .setTitle("Выполняется 29.40-BENCH…")
-                                                    .setMessage("Подготовка аудиопака и моделей…")
-                                                    .setCancelable(false)
-                                                    .setNegativeButton("Остановить", (d2, w2) ->
-                                                            com.akshaykadam.pixelboard.extension.govorun.ReikoAsrBenchmarkRunner.requestCancel())
-                                                    .show();
-                                            boolean started = com.akshaykadam.pixelboard.extension.govorun.ReikoAsrBenchmarkRunner.startBenchmark(
-                                                    context,
-                                                    mode,
-                                                    chosenPack,
-                                                    new com.akshaykadam.pixelboard.extension.govorun.ReikoAsrBenchmarkRunner.ProgressCallback() {
-                                                        @Override
-                                                        public void onProgress(String statusText) {
-                                                            try { progressDlg.setMessage(statusText); } catch (Throwable ignored) {}
-                                                        }
-
-                                                        @Override
-                                                        public void onFinished(final com.akshaykadam.pixelboard.extension.govorun.ReikoAsrBenchmarkRunner.BenchResult result) {
-                                                            try { progressDlg.dismiss(); } catch (Throwable ignored) {}
-                                                            new AlertDialog.Builder(context)
-                                                                    .setTitle(result.cancelled ? "Бенчмарк остановлен" : "Бенчмарк завершён")
-                                                                    .setMessage(result.summaryText)
-                                                                    .setPositiveButton("Сохранить и поделиться ZIP", (d3, w3) -> {
-                                                                        Toast.makeText(context, "Сохраняю в Downloads/ReikoBench/…", Toast.LENGTH_SHORT).show();
-                                                                        new Thread(() -> {
-                                                                            try {
-                                                                                final android.net.Uri uri = com.akshaykadam.pixelboard.extension.govorun.ReikoAsrBenchmarkRunner.saveAndBuildZip(context, result);
-                                                                                runOnUiThread(() -> {
-                                                                                    Toast.makeText(context, "Сохранено в Downloads/ReikoBench/", Toast.LENGTH_LONG).show();
-                                                                                    com.akshaykadam.pixelboard.extension.govorun.ReikoAsrBenchmarkRunner.shareZip(context, uri, result.summaryText);
-                                                                                });
-                                                                            } catch (Throwable err) {
-                                                                                runOnUiThread(() -> Toast.makeText(context, "Ошибка сохранения: " + err.getMessage(), Toast.LENGTH_LONG).show());
-                                                                            }
-                                                                        }, "ReikoBenchSave").start();
-                                                                    })
-                                                                    .setNeutralButton("Копировать сводку", (d3, w3) -> {
-                                                                        try {
-                                                                            android.content.ClipboardManager cm = (android.content.ClipboardManager)
-                                                                                    context.getSystemService(Context.CLIPBOARD_SERVICE);
-                                                                            if (cm != null) {
-                                                                                cm.setPrimaryClip(ClipData.newPlainText("ReikoBench 29.40-BENCH", result.summaryText));
-                                                                            }
-                                                                            Toast.makeText(context, "Сводка скопирована", Toast.LENGTH_SHORT).show();
-                                                                        } catch (Throwable ignored) {}
-                                                                    })
-                                                                    .setNegativeButton("Закрыть", null)
-                                                                    .show();
-                                                        }
-                                                    });
-                                            if (!started) {
-                                                try { progressDlg.dismiss(); } catch (Throwable ignored) {}
-                                                Toast.makeText(context, "Бенчмарк уже запущен", Toast.LENGTH_SHORT).show();
-                                            }
-                                        })
-                                        .setNegativeButton("Отмена", null)
-                                        .show();
-                            })
-                            .setNeutralButton("Куда класть ZIP?", (d, w) ->
-                                    Toast.makeText(context, "Сохраняй новые аудиопаки в Downloads/ReikoBench/packs/", Toast.LENGTH_LONG).show())
-                            .setNegativeButton("Отмена", null)
-                            .show();
-                }));
-
         int curThreads = GboardVoiceSelectorSettings.getGigaAmThreads(context);
         draftDiagRows.add(new GboardPatchesSettingsContract.ActionRow(
                 "Проверить устройство (CPU 4 vs 6) — сейчас " + curThreads,
@@ -5527,10 +5431,10 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> aboutRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Версия сборки: (261230-0820-29.40-BENCH) Рэйко",
+                "Версия сборки: (261230-1035-29.41-TINY) Рэйко",
                 "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
                 true,
-                () -> Toast.makeText(context, "Рэйко 261230-0820-29.40-BENCH • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+                () -> Toast.makeText(context, "Рэйко 261230-1035-29.41-TINY • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
 
         // 0925-20: Clean thematic grouping + live 3-variant menu switcher (Табы / Хаб 2×2 / Аккордеон)
         String curLayout = GboardVoiceSelectorSettings.getSettingsLayout(context);
@@ -6063,17 +5967,10 @@ public final class GboardPatchesSettingsActivity extends Activity
                         "LE Audio (Buds Pro 4), поведение музыки, хранение последней записи, пометка 🎙 и выгрузка из RAM.",
                         true,
                         () -> openReikoAudioAfterSubmenu(context, soundHeadsetRows, afterDictationRows)));
-                com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.StorageReport stRep =
-                        com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.scan(context);
+                // 29.41: Avoid synchronous recursive filesystem scan on main UI thread during root settings render
                 voiceMenuRows.add(new GboardPatchesSettingsContract.NavigationRow(
-                        "Хранилище и очистка ("
-                                + com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.fmtMb(stRep.getTotalTrackedBytes())
-                                + ")",
-                        "Разбор по мегабайтам и очистка старых моделей, кэша и логов в 1 нажатие"
-                                + (stRep.getSafeJunkBytes() > 1024L * 1024L
-                                        ? (" · можно безопасно очистить ~"
-                                                + com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.fmtMb(stRep.getSafeJunkBytes()))
-                                        : "."),
+                        "Хранилище и очистка",
+                        "Разбор моделей, логов и кэша по мегабайтам + очистка в 1 нажатие.",
                         true,
                         () -> openReikoStorageSubmenu(context)));
                 sections.add(new GboardPatchesSettingsContract.Section("Разделы «Голос и ИИ» (нажми для входа)", voiceMenuRows));
