@@ -35,7 +35,21 @@ public final class ReikoTextCorrector {
             + "display of download = Display off download\n"
             + "дисплей офф даунлоад = Display off download\n"
             + "гигачат = GigaChat\n"
-            + "gigachat = GigaChat";
+            + "gigachat = GigaChat\n"
+            + "крайний asr = TinyASR\n"
+            + "тайный asr = TinyASR\n"
+            + "тайни asr = TinyASR\n"
+            + "ray pixelboard = ReiPixelBoard\n"
+            + "hotwards = hotwords\n"
+            + "экспорт ваф = экспорт WAV\n"
+            + "сбоя уфера = сбоя буфера\n"
+            + "избоя буфера = сбоя буфера\n"
+            + "цифровой айди = цифровой ID\n"
+            + "четошоп = фотошоп\n"
+            + "джимимини = Gemini\n"
+            + "джиминай = Gemini\n"
+            + "доминай = Gemini\n"
+            + "джимимина = Gemini";
 
     private static final Locale RU = new Locale("ru", "RU");
 
@@ -81,6 +95,10 @@ public final class ReikoTextCorrector {
     private static final Pattern SENTENCE_START = Pattern.compile("([.!?]\\s+)([\\p{L}])");
     private static final Pattern CLAUSE_CONJ = Pattern.compile(
             "(?iu)([^,.;:!?\\n])\\s+(но|однако|потому\\s+что|чтобы|который|которая|которое|которые)(?![\\p{L}\\p{N}])");
+        // 29.36: Fix mid-sentence random capitalization artifacts on common Russian words after chunk joins
+    private static final Pattern MID_SENTENCE_RANDOM_CAP = Pattern.compile(
+            "(?u)(?<=[\\p{L}\\p{N},;:\\-—]\\s)(Звучит|Утекает|Прям|Думаю|Посмотрим|Значит|Просто|Очень|Только|Короче|Вообще|Конечно|Наверное|Получается|То|Это|Вот|Там|Тут|Здесь|Теперь|Потом|Когда|Потому|Чтобы|Если|Или|Хотя|Даже|Уже|Ещё|Тоже|Также)(?![\\p{L}\\p{N}])");
+
     private static final Pattern PHANTOM_ONLY = Pattern.compile(
             "(?iu)^[\\s.,!?;:\"'\\-—]*(oh+|ooh+|okay|ok|mm[\\s-]*hmm+|mmm+|uh+|um+|yeah|yup|yep|hm+|hmm+|ага|угу|эм+|ээ+|хм+)[\\s.,!?;:\"'\\-—]*$");
 
@@ -184,6 +202,7 @@ public final class ReikoTextCorrector {
             }
         }
         s = collapseStutters(s);
+        s = fixMidSentenceRandomCaps(s);
         s = formatBoundaries(s);
         if (isPhantomArtifact(s)) return "";
         s = applyPunctuationMode(ctx, s);
@@ -194,6 +213,20 @@ public final class ReikoTextCorrector {
      * Instant (0 ms) stutter / double-word cleaner ("что, что" -> "что", "я я" -> "я",
      * "чтобы она, чтобы она" -> "чтобы она"), preserving intentional greetings like "Привет, привет".
      */
+    /**
+     * 29.36: Lowercases common Russian words accidentally capitalized mid-sentence on ASR chunk boundaries.
+     */
+    public static String fixMidSentenceRandomCaps(String input) {
+        if (input == null || input.length() < 4) return input == null ? "" : input;
+        Matcher m = MID_SENTENCE_RANDOM_CAP.matcher(input);
+        StringBuffer sb = new StringBuffer();
+        while (m.find()) {
+            m.appendReplacement(sb, Matcher.quoteReplacement(m.group(1).toLowerCase(RU)));
+        }
+        m.appendTail(sb);
+        return sb.toString();
+    }
+
     public static String collapseStutters(String input) {
         if (input == null || input.length() < 3) return input == null ? "" : input;
         String s = input;

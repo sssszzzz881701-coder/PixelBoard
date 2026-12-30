@@ -107,24 +107,6 @@ dependencies {
     } else if (file("libs/sherpa-onnx-2.0.4.aar").exists()) {
         compileOnly(files("libs/sherpa-onnx-2.0.4.aar"))
     }
-    if (file("libs/llama-android-classes.jar").exists()) {
-        implementation(files("libs/llama-android-classes.jar"))
-    }
-    if (file("libs/llama-core.jar").exists()) {
-        implementation(files("libs/llama-core.jar"))
-    }
-    if (file("libs/jackson-databind.jar").exists()) {
-        implementation(files("libs/jackson-databind.jar"))
-    }
-    if (file("libs/jackson-core.jar").exists()) {
-        implementation(files("libs/jackson-core.jar"))
-    }
-    if (file("libs/jackson-annotations.jar").exists()) {
-        implementation(files("libs/jackson-annotations.jar"))
-    }
-    if (file("libs/slf4j-api.jar").exists()) {
-        implementation(files("libs/slf4j-api.jar"))
-    }
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")
 }

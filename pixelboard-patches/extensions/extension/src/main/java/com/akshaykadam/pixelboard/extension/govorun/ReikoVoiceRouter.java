@@ -2677,7 +2677,7 @@ public final class ReikoVoiceRouter {
                                     boolean guardBlocked = (conveyorDroppedBytes > 0L)
                                             || (conveyorDecodeErrors.get() > 0)
                                             || (conveyorSubmittedBytes < pcmBytesTotal - 3200L)
-                                            || (tTrim.length() >= 80 && rTrim.length() < Math.round(tTrim.length() * 0.55));
+                                            || (tTrim.length() >= 60 && rTrim.length() < Math.round(tTrim.length() * 0.85));
                                     boolean changed = !guardBlocked && !rTrim.isEmpty() && !rTrim.equals(tTrim);
                                     if (changed) {
                                         finalText = rTrim;

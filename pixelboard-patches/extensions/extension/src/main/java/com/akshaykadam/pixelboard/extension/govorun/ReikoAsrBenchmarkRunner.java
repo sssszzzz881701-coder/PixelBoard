@@ -2,10 +2,12 @@ package com.akshaykadam.pixelboard.extension.govorun;
 
 import android.app.ActivityManager;
 import android.content.ContentResolver;
+import android.content.ContentUris;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.AssetFileDescriptor;
+import android.database.Cursor;
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioRecord;
@@ -24,6 +26,7 @@ import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -31,76 +34,93 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Date;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 
 /**
- * 29.33-BENCH: Automated self-benchmark runner comparing TinyASR vs GigaAM-v4.
- * Supports:
- *  - Mode A: Direct PCM16 replay (zero room noise, zero AEC).
- *  - Mode B: Speaker -> Mic replay (measures real device acoustics & AEC).
- *  - Saves separate JSON per run + summary.txt/csv + mic 8kHz WAV + complete ZIP
- *    into Downloads/ReikoBench/<timestamp>/ via MediaStore.Downloads.
+ * 29.36-BENCH: Hybrid automated ASR benchmark & dictionary calibration runner (TinyASR vs GigaAM-v4).
+ * - Built-in compact starter pack (5 modern Russian topics + manifest.json inside APK assets/bench/).
+ * - External ZIP pack loader from Downloads/ReikoBench/packs/ or Downloads/ReikoBench/ (no APK rebuild needed).
+ * - Modes: A (direct PCM16), B (Speaker -> Mic), C (External TV/Cast/BT -> Mic).
+ * - Exports rich per-run JSON with ref_text, hyp_text, target_terms, missed_terms, WER/CER/RTF + CSV + ZIP.
  */
 public final class ReikoAsrBenchmarkRunner {
     public static final int MODE_A_ONLY = 1;
     public static final int MODE_B_ONLY = 2;
-    public static final int MODE_ALL = 3;
+    public static final int MODE_C_ONLY = 4;
+    public static final int MODE_AB = 3;
+    public static final int MODE_ALL = 7;
 
     private static final int SAMPLE_RATE = 16000;
     private static final int CHUNK_160MS_BYTES = 5120; // 160 ms @ 16kHz PCM16 mono
     private static final int GIGA_SLICE_BYTES = 22 * SAMPLE_RATE * 2; // 22 s slices like cold conveyor
+    private static final String BUILTIN_MANIFEST = "bench/manifest.json";
 
-    private static final String REF_SHORT =
-            "По-видимому, в 2026 году локальное транскрибирование речи на смартфоне вышло на новый уровень. "
-                    + "Какая модель точнее воспроизведёт сложную фразу: сверхлёгкий TinyASR или тяжёлый GigaAM? "
-                    + "Я мог бы продиктовать текст из 157 символов в течение трёх секунд, но вследствие сбоя буфера "
-                    + "синхронизирующийся JSON-манифест иногда путает слова: вместо «промок» пишет «мог», а вместо "
-                    + "«воспроизведёт» — «вас произведёт». Проверим, как ReiPixelBoard обработает три термина: "
-                    + "hotwords, квантование INT8 и экспорт WAV на 8 килогерц — за 436 миллисекунд или дольше? "
-                    + "Контрольное слово: маяк.";
+    public static final class PackSource {
+        public final boolean isBuiltin;
+        public final String displayName;
+        public final Uri contentUri;
+        public final File localFile;
 
-    private static final String REF_LONG =
-            "По-видимому, в 2026 году локальное транскрибирование речи на смартфоне вышло на новый уровень. "
-                    + "Какая модель точнее воспроизведёт сложную фразу: сверхлёгкий TinyASR или тяжёлый GigaAM? "
-                    + "Я мог бы продиктовать отрывок из 157 символов в течение трёх секунд, но вследствие сбоя буфера "
-                    + "синхронизирующийся JSON-манифест иногда путает омофоны: вместо «промок» пишет «мог», а вместо "
-                    + "«воспроизведёт» — «вас произведёт». Кстати, несмотря на объём модели в 248 мегабайт, "
-                    + "холодный конвейер должен проснуться ровно к 55-й секунде, так же, как и в предыдущем тесте, "
-                    + "чтобы не потерять ни одного нерасшифрованного слога на стыке сегментов. Проверим три термина: "
-                    + "hotwords, квантование INT8 и экспорт WAV на 8 килогерц. "
-                    + "А теперь — короткий ритмичный стих для проверки слуха на стыке пятидесяти пяти секунд: "
-                    + "Сквозь стеклянный шёпот клавиш, где не гаснет синий спектр, взгромоздившись на регистры, "
-                    + "мчится тихий телеграф: шифр скользит по крошкам эха, не споткнувшись о предел, чтобы каждый "
-                    + "звук упрямый точно в строчку залетел. И финальный вопрос: кто справился точнее — быстрый "
-                    + "поток, двухпроходный конвейер или живая диктовка? Контрольное слово: горизонт.";
-
-    public static final class BenchCase {
-        public final String id;
-        public final String assetPath;
-        public final String label;
-        public final String refText;
-
-        BenchCase(String id, String assetPath, String label, String refText) {
-            this.id = id;
-            this.assetPath = assetPath;
-            this.label = label;
-            this.refText = refText;
+        public PackSource(boolean isBuiltin, String displayName, Uri contentUri, File localFile) {
+            this.isBuiltin = isBuiltin;
+            this.displayName = displayName;
+            this.contentUri = contentUri;
+            this.localFile = localFile;
         }
     }
 
-    private static final BenchCase[] CASES = new BenchCase[]{
-            new BenchCase("short_male", "bench/short_male.wav", "Короткий (М, ~40 с)", REF_SHORT),
-            new BenchCase("short_female", "bench/short_female.wav", "Короткий (Ж, ~46 с)", REF_SHORT),
-            new BenchCase("long_male", "bench/long_male.wav", "Длинный (М, ~85 с)", REF_LONG),
-            new BenchCase("long_female", "bench/long_female.wav", "Длинный (Ж, ~93 с)", REF_LONG),
-    };
+    public static final class BenchCase {
+        public final String id;
+        public final String assetPath; // non-null if builtin
+        public final File externalFile; // non-null if external ZIP
+        public final String label;
+        public final String category;
+        public final String speaker;
+        public final String style;
+        public final String refText;
+        public final List<String> targetTerms;
+        public final List<String> negativeControls;
+
+        BenchCase(String id, String assetPath, File externalFile, String label,
+                  String category, String speaker, String style, String refText,
+                  List<String> targetTerms, List<String> negativeControls) {
+            this.id = id;
+            this.assetPath = assetPath;
+            this.externalFile = externalFile;
+            this.label = label;
+            this.category = category;
+            this.speaker = speaker;
+            this.style = style;
+            this.refText = refText;
+            this.targetTerms = targetTerms != null ? targetTerms : new ArrayList<>();
+            this.negativeControls = negativeControls != null ? negativeControls : new ArrayList<>();
+        }
+    }
+
+    private static final class LoadedPack {
+        final String packId;
+        final String packName;
+        final String sourceKind;
+        final List<BenchCase> cases;
+
+        LoadedPack(String packId, String packName, String sourceKind, List<BenchCase> cases) {
+            this.packId = packId;
+            this.packName = packName;
+            this.sourceKind = sourceKind;
+            this.cases = cases;
+        }
+    }
 
     public interface ProgressCallback {
         void onProgress(String statusText);
@@ -143,40 +163,128 @@ public final class ReikoAsrBenchmarkRunner {
         return lastResult;
     }
 
+    /**
+     * Discovers available benchmark packs: always includes built-in 5-topic pack first,
+     * followed by any external ZIP packs placed in Downloads/ReikoBench/ or Downloads/ReikoBench/packs/.
+     */
+    public static List<PackSource> listAvailablePacks(Context ctx) {
+        List<PackSource> out = new ArrayList<>();
+        out.add(new PackSource(true, "📦 Встроенный стартовый пак (5 современных тем)", null, null));
+        Set<String> seenNames = new LinkedHashSet<>();
+
+        // 1. MediaStore.Downloads scan (works reliably on Android 10–16 without broad storage perms)
+        if (Build.VERSION.SDK_INT >= 29) {
+            try {
+                ContentResolver cr = ctx.getContentResolver();
+                String[] proj = new String[]{
+                        MediaStore.Downloads._ID,
+                        MediaStore.Downloads.DISPLAY_NAME,
+                        MediaStore.Downloads.RELATIVE_PATH
+                };
+                String sel = MediaStore.Downloads.RELATIVE_PATH + " LIKE ? AND "
+                        + MediaStore.Downloads.DISPLAY_NAME + " LIKE ?";
+                String[] args = new String[]{"%ReikoBench%", "%.zip"};
+                try (Cursor c = cr.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, proj, sel, args,
+                        MediaStore.Downloads.DATE_MODIFIED + " DESC")) {
+                    if (c != null) {
+                        int idCol = c.getColumnIndexOrThrow(MediaStore.Downloads._ID);
+                        int nameCol = c.getColumnIndexOrThrow(MediaStore.Downloads.DISPLAY_NAME);
+                        while (c.moveToNext()) {
+                            String name = c.getString(nameCol);
+                            if (name == null) continue;
+                            // Skip our own exported result archives
+                            if (name.startsWith("ReikoBench_29.")) continue;
+                            if (!seenNames.add(name)) continue;
+                            long id = c.getLong(idCol);
+                            Uri uri = ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, id);
+                            out.add(new PackSource(false, "🗂 Внешний ZIP: " + name, uri, null));
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }
+
+        // 2. Direct filesystem fallback (Downloads/ReikoBench/packs and Downloads/ReikoBench)
+        try {
+            File dl = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+            File[] dirs = new File[]{
+                    new File(dl, "ReikoBench/packs"),
+                    new File(dl, "ReikoBench"),
+                    new File(ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "ReikoBench/packs")
+            };
+            for (File d : dirs) {
+                if (d == null || !d.isDirectory()) continue;
+                File[] list = d.listFiles();
+                if (list == null) continue;
+                Arrays.sort(list, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+                for (File f : list) {
+                    if (!f.isFile()) continue;
+                    String name = f.getName();
+                    if (!name.toLowerCase(Locale.US).endsWith(".zip")) continue;
+                    if (name.startsWith("ReikoBench_29.")) continue;
+                    if (!seenNames.add(name)) continue;
+                    out.add(new PackSource(false, "🗂 Внешний ZIP: " + name, null, f));
+                }
+            }
+        } catch (Throwable ignored) {}
+
+        return out;
+    }
+
     public static boolean startBenchmark(final Context ctx, final int mode, final ProgressCallback cb) {
+        return startBenchmark(ctx, mode, new PackSource(true, "builtin", null, null), cb);
+    }
+
+    public static boolean startBenchmark(final Context ctx, final int mode, final PackSource packSource, final ProgressCallback cb) {
         if (!RUNNING.compareAndSet(false, true)) {
             return false;
         }
         cancelRequested = false;
         final Context appCtx = ctx.getApplicationContext();
+        final PackSource effectivePack = packSource != null
+                ? packSource
+                : new PackSource(true, "builtin", null, null);
 
         new Thread(() -> {
             String ts = new SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(new Date());
-            String folderName = "29.33_BENCH_" + ts;
+            String folderName = "29.36_BENCH_" + ts;
             List<JSONObject> entries = new ArrayList<>();
             Map<String, byte[]> outFiles = new LinkedHashMap<>();
             StringBuilder summary = new StringBuilder();
             StringBuilder csv = new StringBuilder();
-            csv.append("idx,mode,case_id,engine,dur_ms,decode_ms,rtf,wer_pct,cer_pct,rms_avg,peak_abs,silent_ratio,ram_mb,error\n");
+            csv.append("idx,mode,pack_id,case_id,category,engine,dur_ms,decode_ms,rtf,wer_pct,cer_pct,missed_terms,rms_avg,peak_abs,silent_ratio,ram_mb,error\n");
 
             int stepIdx = 0;
             boolean tinyReady = ReikoTinyAsrEngine.isNativeAvailable() && ReikoTinyAsrManager.isModelReady(appCtx);
             boolean gigaReady = ReikoGigaAmEngine.isRuntimeAvailable() && ReikoGigaAmManager.isModelReady(appCtx);
 
-            postProgress(cb, "Старт авто-бенчмарка 29.33-BENCH…\nTinyASR готов: " + tinyReady + " | GigaAM-v4 готов: " + gigaReady);
+            LoadedPack pack;
+            try {
+                postProgress(cb, "Загрузка аудиопака: " + effectivePack.displayName + "…");
+                pack = loadPack(appCtx, effectivePack);
+            } catch (Throwable loadErr) {
+                RUNNING.set(false);
+                String errMsg = "Ошибка загрузки аудиопака: " + loadErr.getMessage();
+                BenchResult failRes = new BenchResult(true, folderName, errMsg, "");
+                MAIN.post(() -> { if (cb != null) cb.onFinished(failRes); });
+                return;
+            }
+
+            postProgress(cb, "Старт 29.36-BENCH · Пак: " + pack.packName + " (" + pack.cases.size() + " треков)\n"
+                    + "TinyASR: " + tinyReady + " | GigaAM-v4: " + gigaReady);
 
             try {
                 // Stage A: Direct PCM16 replay (clean signal, no AEC, no room noise)
-                if ((mode == MODE_A_ONLY || mode == MODE_ALL) && !cancelRequested) {
-                    for (BenchCase bc : CASES) {
+                if ((mode & MODE_A_ONLY) != 0 && !cancelRequested) {
+                    for (BenchCase bc : pack.cases) {
                         if (cancelRequested) break;
-                        postProgress(cb, "Этап А (прямой PCM16): загрузка " + bc.label + "…");
+                        postProgress(cb, "Этап А (прямой PCM16): " + bc.label + "…");
                         byte[] pcm;
                         try {
-                            pcm = loadWavPcm16FromAssets(appCtx, bc.assetPath);
+                            pcm = loadWavPcm16(appCtx, bc);
                         } catch (Throwable t) {
                             stepIdx++;
-                            recordError(entries, outFiles, csv, stepIdx, "A_direct", bc, "asset", t.getMessage());
+                            recordError(entries, outFiles, csv, stepIdx, "A_direct", pack, bc, "audio_load", t.getMessage());
                             continue;
                         }
                         int durMs = (int) ((pcm.length / 2L) * 1000L / SAMPLE_RATE);
@@ -185,32 +293,32 @@ public final class ReikoAsrBenchmarkRunner {
                         if (tinyReady && !cancelRequested) {
                             stepIdx++;
                             postProgress(cb, "Этап А [" + stepIdx + "]: " + bc.label + " → TinyASR…");
-                            JSONObject obj = runTinyPass(appCtx, stepIdx, "A_direct", bc, pcm, durMs, st);
-                            addEntry(entries, outFiles, csv, obj, stepIdx, "A_direct", bc.id, "tinyasr");
+                            JSONObject obj = runTinyPass(appCtx, stepIdx, "A_direct", pack, bc, pcm, durMs, st);
+                            addEntry(entries, outFiles, csv, obj, stepIdx, "A_direct", pack.packId, bc, "tinyasr");
                         }
                         if (gigaReady && !cancelRequested) {
                             stepIdx++;
                             postProgress(cb, "Этап А [" + stepIdx + "]: " + bc.label + " → GigaAM-v4…");
-                            JSONObject obj = runGigaPass(appCtx, stepIdx, "A_direct", bc, pcm, durMs, st);
-                            addEntry(entries, outFiles, csv, obj, stepIdx, "A_direct", bc.id, "gigaam");
+                            JSONObject obj = runGigaPass(appCtx, stepIdx, "A_direct", pack, bc, pcm, durMs, st);
+                            addEntry(entries, outFiles, csv, obj, stepIdx, "A_direct", pack.packId, bc, "gigaam");
                         }
                     }
                 }
 
                 // Stage B: Real Speaker -> Mic replay (measures OnePlus 15 speaker, body & AEC)
-                if ((mode == MODE_B_ONLY || mode == MODE_ALL) && !cancelRequested) {
-                    for (BenchCase bc : CASES) {
+                if ((mode & MODE_B_ONLY) != 0 && !cancelRequested) {
+                    for (BenchCase bc : pack.cases) {
                         if (cancelRequested) break;
-                        postProgress(cb, "Этап Б (динамик → микрофон): подготовка " + bc.label + "…\nУбери палец с микрофона!");
+                        postProgress(cb, "Этап Б (динамик → микрофон): " + bc.label + "…\nУбери палец с микрофона!");
                         try { Thread.sleep(1000L); } catch (InterruptedException ignored) {}
                         if (cancelRequested) break;
 
                         byte[] micPcm;
                         try {
-                            micPcm = playAndRecordMic(appCtx, bc, cb);
+                            micPcm = playAndRecordMic(appCtx, bc, cb, false);
                         } catch (Throwable t) {
                             stepIdx++;
-                            recordError(entries, outFiles, csv, stepIdx, "B_mic", bc, "record", t.getMessage());
+                            recordError(entries, outFiles, csv, stepIdx, "B_mic", pack, bc, "record", t.getMessage());
                             continue;
                         }
                         if (cancelRequested || micPcm == null || micPcm.length < 3200) {
@@ -224,14 +332,53 @@ public final class ReikoAsrBenchmarkRunner {
                         if (tinyReady && !cancelRequested) {
                             stepIdx++;
                             postProgress(cb, "Этап Б [" + stepIdx + "]: микрофон " + bc.label + " → TinyASR…");
-                            JSONObject obj = runTinyPass(appCtx, stepIdx, "B_mic", bc, micPcm, durMs, st);
-                            addEntry(entries, outFiles, csv, obj, stepIdx, "B_mic", bc.id, "tinyasr");
+                            JSONObject obj = runTinyPass(appCtx, stepIdx, "B_mic", pack, bc, micPcm, durMs, st);
+                            addEntry(entries, outFiles, csv, obj, stepIdx, "B_mic", pack.packId, bc, "tinyasr");
                         }
                         if (gigaReady && !cancelRequested) {
                             stepIdx++;
                             postProgress(cb, "Этап Б [" + stepIdx + "]: микрофон " + bc.label + " → GigaAM-v4…");
-                            JSONObject obj = runGigaPass(appCtx, stepIdx, "B_mic", bc, micPcm, durMs, st);
-                            addEntry(entries, outFiles, csv, obj, stepIdx, "B_mic", bc.id, "gigaam");
+                            JSONObject obj = runGigaPass(appCtx, stepIdx, "B_mic", pack, bc, micPcm, durMs, st);
+                            addEntry(entries, outFiles, csv, obj, stepIdx, "B_mic", pack.packId, bc, "gigaam");
+                        }
+                    }
+                }
+
+                // Stage C: External Speaker / Google Cast / Bluetooth -> Mic replay (auto-sync + 3.0s tail)
+                if ((mode & MODE_C_ONLY) != 0 && !cancelRequested) {
+                    for (BenchCase bc : pack.cases) {
+                        if (cancelRequested) break;
+                        postProgress(cb, "Этап В (ТВ / Cast / BT → микрофон): " + bc.label + "…\nТелефон рядом с ТВ!");
+                        try { Thread.sleep(1500L); } catch (InterruptedException ignored) {}
+                        if (cancelRequested) break;
+
+                        byte[] extPcm;
+                        try {
+                            extPcm = playAndRecordMic(appCtx, bc, cb, true);
+                        } catch (Throwable t) {
+                            stepIdx++;
+                            recordError(entries, outFiles, csv, stepIdx, "C_ext_tv", pack, bc, "record", t.getMessage());
+                            continue;
+                        }
+                        if (cancelRequested || extPcm == null || extPcm.length < 3200) {
+                            continue;
+                        }
+                        int durMs = (int) ((extPcm.length / 2L) * 1000L / SAMPLE_RATE);
+                        AudioStats st = computeStats(extPcm);
+                        byte[] wav8k = encodeWav8kMonoFromPcm16k(extPcm);
+                        outFiles.put("audio/ext_" + bc.id + ".wav", wav8k);
+
+                        if (tinyReady && !cancelRequested) {
+                            stepIdx++;
+                            postProgress(cb, "Этап В [" + stepIdx + "]: ТВ/Cast " + bc.label + " → TinyASR…");
+                            JSONObject obj = runTinyPass(appCtx, stepIdx, "C_ext_tv", pack, bc, extPcm, durMs, st);
+                            addEntry(entries, outFiles, csv, obj, stepIdx, "C_ext_tv", pack.packId, bc, "tinyasr");
+                        }
+                        if (gigaReady && !cancelRequested) {
+                            stepIdx++;
+                            postProgress(cb, "Этап В [" + stepIdx + "]: ТВ/Cast " + bc.label + " → GigaAM-v4…");
+                            JSONObject obj = runGigaPass(appCtx, stepIdx, "C_ext_tv", pack, bc, extPcm, durMs, st);
+                            addEntry(entries, outFiles, csv, obj, stepIdx, "C_ext_tv", pack.packId, bc, "gigaam");
                         }
                     }
                 }
@@ -239,7 +386,8 @@ public final class ReikoAsrBenchmarkRunner {
                 RUNNING.set(false);
             }
 
-            summary.append("=== REIPIXELBOARD 29.33-BENCH ===\n");
+            summary.append("=== REIPIXELBOARD 29.36-BENCH (HYBRID) ===\n");
+            summary.append("Пак: ").append(pack.packName).append(" [").append(pack.packId).append(" · ").append(pack.sourceKind).append("]\n");
             summary.append("Папка: Downloads/ReikoBench/").append(folderName).append("/\n");
             summary.append("Устройство: ").append(Build.MANUFACTURER).append(" ").append(Build.MODEL)
                     .append(" (Android ").append(Build.VERSION.RELEASE).append(", SDK ").append(Build.VERSION.SDK_INT).append(")\n");
@@ -247,11 +395,11 @@ public final class ReikoAsrBenchmarkRunner {
             summary.append("Статус: ").append(cancelRequested ? "ПРЕРВАНО" : "ГОТОВО").append(" | Прогонов: ").append(entries.size()).append("\n\n");
             for (JSONObject o : entries) {
                 summary.append(String.format(Locale.US,
-                        "#%02d [%s] %s · %s → WER=%.1f%% CER=%.1f%% | %d мс (RTF=%.2f) | RMS=%d Peak=%d | %s\n",
+                        "#%02d [%s] %s · %s → WER=%.1f%% CER=%.1f%% | %d мс (RTF=%.2f) | Промах терминов: %d | %s\n",
                         o.optInt("idx"), o.optString("mode"), o.optString("case_id"), o.optString("engine"),
                         o.optDouble("wer_pct", -1), o.optDouble("cer_pct", -1),
                         o.optLong("decode_ms", 0), o.optDouble("rtf", 0),
-                        o.optInt("rms_avg", 0), o.optInt("peak_abs", 0),
+                        o.optInt("missed_terms_count", 0),
                         o.optString("error", "").isEmpty() ? "OK" : "ERR: " + o.optString("error")));
             }
 
@@ -270,8 +418,138 @@ public final class ReikoAsrBenchmarkRunner {
         return true;
     }
 
-    private static JSONObject runTinyPass(Context ctx, int idx, String mode, BenchCase bc, byte[] pcm, int durMs, AudioStats st) {
-        JSONObject obj = baseJson(idx, mode, bc, "tinyasr", durMs, st);
+    private static LoadedPack loadPack(Context ctx, PackSource src) throws Exception {
+        if (src.isBuiltin) {
+            byte[] raw = readAssetBytes(ctx, BUILTIN_MANIFEST);
+            JSONObject manifest = new JSONObject(new String(raw, StandardCharsets.UTF_8));
+            return parseManifest(manifest, "builtin", null);
+        }
+
+        // Unpack external ZIP into private cache dir
+        File cacheRoot = new File(ctx.getCacheDir(), "reiko_bench_ext_pack");
+        deleteRecursive(cacheRoot);
+        cacheRoot.mkdirs();
+
+        try (InputStream rawIn = openPackStream(ctx, src);
+             ZipInputStream zis = new ZipInputStream(rawIn)) {
+            ZipEntry ze;
+            byte[] buf = new byte[8192];
+            while ((ze = zis.getNextEntry()) != null) {
+                if (ze.isDirectory()) {
+                    zis.closeEntry();
+                    continue;
+                }
+                String cleanName = new File(ze.getName()).getName();
+                if (cleanName.isEmpty()) {
+                    zis.closeEntry();
+                    continue;
+                }
+                File outFile = new File(cacheRoot, cleanName);
+                try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                    int r;
+                    while ((r = zis.read(buf)) != -1) {
+                        fos.write(buf, 0, r);
+                    }
+                }
+                zis.closeEntry();
+            }
+        }
+
+        File manifestFile = new File(cacheRoot, "manifest.json");
+        if (manifestFile.isFile()) {
+            byte[] raw = readFileBytes(manifestFile);
+            JSONObject manifest = new JSONObject(new String(raw, StandardCharsets.UTF_8));
+            return parseManifest(manifest, "external_zip", cacheRoot);
+        }
+
+        // Fallback if external ZIP contains raw WAV files without manifest.json
+        File[] files = cacheRoot.listFiles();
+        List<BenchCase> cases = new ArrayList<>();
+        if (files != null) {
+            Arrays.sort(files, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+            for (File f : files) {
+                if (f.isFile() && f.getName().toLowerCase(Locale.US).endsWith(".wav")) {
+                    String id = f.getName().substring(0, f.getName().length() - 4);
+                    cases.add(new BenchCase(id, null, f, id, "external_raw", "unknown", "raw", "", null, null));
+                }
+            }
+        }
+        if (cases.isEmpty()) {
+            throw new IOException("В ZIP нет ни manifest.json, ни WAV-файлов");
+        }
+        return new LoadedPack("ext_raw", src.displayName, "external_zip_no_manifest", cases);
+    }
+
+    private static LoadedPack parseManifest(JSONObject manifest, String sourceKind, File externalDir) throws Exception {
+        String packId = manifest.optString("pack_id", sourceKind);
+        String packName = manifest.optString("pack_name", packId);
+        JSONArray arr = manifest.optJSONArray("tracks");
+        if (arr == null || arr.length() == 0) {
+            throw new IOException("manifest.json не содержит треков");
+        }
+        List<BenchCase> cases = new ArrayList<>();
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject t = arr.getJSONObject(i);
+            String id = t.optString("id", "track_" + (i + 1));
+            String file = t.optString("file", id + ".wav");
+            String label = t.optString("label", id);
+            String category = t.optString("category", "general");
+            String speaker = t.optString("speaker", "unknown");
+            String style = t.optString("style", "normal");
+            String refText = t.optString("reference_text", "");
+            List<String> terms = jsonArrayToList(t.optJSONArray("target_terms"));
+            List<String> negs = jsonArrayToList(t.optJSONArray("negative_controls"));
+
+            if (externalDir == null) {
+                cases.add(new BenchCase(id, "bench/" + file, null, label, category, speaker, style, refText, terms, negs));
+            } else {
+                File f = new File(externalDir, new File(file).getName());
+                if (f.isFile()) {
+                    cases.add(new BenchCase(id, null, f, label, category, speaker, style, refText, terms, negs));
+                }
+            }
+        }
+        if (cases.isEmpty()) {
+            throw new IOException("Ни один WAV-файл из manifest.json не найден");
+        }
+        return new LoadedPack(packId, packName, sourceKind, cases);
+    }
+
+    private static List<String> jsonArrayToList(JSONArray arr) {
+        List<String> out = new ArrayList<>();
+        if (arr == null) return out;
+        for (int i = 0; i < arr.length(); i++) {
+            String v = arr.optString(i, "").trim();
+            if (!v.isEmpty()) out.add(v);
+        }
+        return out;
+    }
+
+    private static InputStream openPackStream(Context ctx, PackSource src) throws IOException {
+        if (src.contentUri != null) {
+            InputStream is = ctx.getContentResolver().openInputStream(src.contentUri);
+            if (is == null) throw new IOException("Не удалось открыть URI внешнего ZIP");
+            return is;
+        }
+        if (src.localFile != null && src.localFile.isFile()) {
+            return new FileInputStream(src.localFile);
+        }
+        throw new IOException("Внешний ZIP не найден");
+    }
+
+    private static void deleteRecursive(File f) {
+        if (f == null || !f.exists()) return;
+        if (f.isDirectory()) {
+            File[] kids = f.listFiles();
+            if (kids != null) {
+                for (File k : kids) deleteRecursive(k);
+            }
+        }
+        try { f.delete(); } catch (Throwable ignored) {}
+    }
+
+    private static JSONObject runTinyPass(Context ctx, int idx, String mode, LoadedPack pack, BenchCase bc, byte[] pcm, int durMs, AudioStats st) {
+        JSONObject obj = baseJson(idx, mode, pack, bc, "tinyasr", durMs, st);
         long t0 = SystemClock.uptimeMillis();
         ReikoTinyAsrEngine.Session session = null;
         try {
@@ -291,7 +569,7 @@ public final class ReikoAsrBenchmarkRunner {
             String text = session.finishAndClose();
             session = null;
             long decodeMs = SystemClock.uptimeMillis() - t0;
-            fillMetrics(obj, bc.refText, text, decodeMs, durMs, getProcessPssMb(ctx));
+            fillMetrics(obj, bc, text, decodeMs, durMs, getProcessPssMb(ctx));
         } catch (Throwable t) {
             try { obj.put("error", String.valueOf(t.getMessage())); } catch (Throwable ignored) {}
         } finally {
@@ -302,8 +580,8 @@ public final class ReikoAsrBenchmarkRunner {
         return obj;
     }
 
-    private static JSONObject runGigaPass(Context ctx, int idx, String mode, BenchCase bc, byte[] pcm, int durMs, AudioStats st) {
-        JSONObject obj = baseJson(idx, mode, bc, "gigaam", durMs, st);
+    private static JSONObject runGigaPass(Context ctx, int idx, String mode, LoadedPack pack, BenchCase bc, byte[] pcm, int durMs, AudioStats st) {
+        JSONObject obj = baseJson(idx, mode, pack, bc, "gigaam", durMs, st);
         long t0 = SystemClock.uptimeMillis();
         try {
             StringBuilder out = new StringBuilder();
@@ -324,15 +602,15 @@ public final class ReikoAsrBenchmarkRunner {
             }
             long decodeMs = SystemClock.uptimeMillis() - t0;
             obj.put("segments", segs);
-            fillMetrics(obj, bc.refText, out.toString().trim(), decodeMs, durMs, getProcessPssMb(ctx));
+            fillMetrics(obj, bc, out.toString().trim(), decodeMs, durMs, getProcessPssMb(ctx));
         } catch (Throwable t) {
             try { obj.put("error", String.valueOf(t.getMessage())); } catch (Throwable ignored) {}
         }
         return obj;
     }
 
-    private static byte[] playAndRecordMic(Context ctx, BenchCase bc, ProgressCallback cb) throws Exception {
-        AssetFileDescriptor afd = ctx.getAssets().openFd(bc.assetPath);
+    private static byte[] playAndRecordMic(Context ctx, BenchCase bc, ProgressCallback cb, boolean isExternalCast) throws Exception {
+        AssetFileDescriptor afd = null;
         MediaPlayer mp = null;
         AudioRecord rec = null;
         ByteArrayOutputStream bos = new ByteArrayOutputStream();
@@ -342,13 +620,23 @@ public final class ReikoAsrBenchmarkRunner {
                     .setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build());
-            mp.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
+            if (bc.externalFile != null) {
+                mp.setDataSource(bc.externalFile.getAbsolutePath());
+            } else {
+                afd = ctx.getAssets().openFd(bc.assetPath);
+                mp.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
+            }
             mp.prepare();
             final int durMs = Math.max(1000, mp.getDuration());
-            final long endAt = SystemClock.uptimeMillis() + durMs + 800L;
+            final long tailMs = isExternalCast ? 3000L : 800L;
+            final long maxWaitMs = isExternalCast ? 4500L : 0L;
+            final long startWall = SystemClock.uptimeMillis();
+            long endAt = startWall + durMs + tailMs + maxWaitMs;
+            boolean syncLocked = !isExternalCast;
+            int loudHits = 0;
 
             int minBuf = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
-            int bufSize = Math.max(minBuf * 4, SAMPLE_RATE * 2); // >= 1s buffer
+            int bufSize = Math.max(minBuf * 4, SAMPLE_RATE * 2);
             rec = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, SAMPLE_RATE,
                     AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufSize);
             if (rec.getState() != AudioRecord.STATE_INITIALIZED) {
@@ -368,20 +656,47 @@ public final class ReikoAsrBenchmarkRunner {
             long lastUi = 0L;
             while (SystemClock.uptimeMillis() < endAt && !cancelRequested) {
                 int read = rec.read(buf, 0, buf.length);
-                if (read > 0) {
-                    bos.write(buf, 0, read);
-                }
                 long now = SystemClock.uptimeMillis();
+                if (read > 0) {
+                    if (!syncLocked) {
+                        int chunkRms = computeChunkRms(buf, read);
+                        if (chunkRms >= 420) {
+                            loudHits++;
+                            if (loudHits >= 2) {
+                                syncLocked = true;
+                                endAt = now + durMs + tailMs;
+                                bos.write(buf, 0, read);
+                            }
+                        } else {
+                            loudHits = 0;
+                        }
+                        if (!syncLocked && (now - startWall) >= maxWaitMs) {
+                            syncLocked = true;
+                            endAt = now + durMs + tailMs;
+                            bos.write(buf, 0, read);
+                        }
+                    } else {
+                        bos.write(buf, 0, read);
+                    }
+                }
                 if (now - lastUi >= 1000L) {
                     lastUi = now;
-                    int elapsed = (int) ((durMs + 800L - Math.max(0L, endAt - now)) / 1000L);
-                    int total = (durMs + 800) / 1000;
-                    postProgress(cb, "Этап Б (динамик → микрофон): " + bc.label + "\nЗапись: " + elapsed + " / " + total + " с");
+                    String stageLabel = isExternalCast ? "Этап В (ТВ/Cast → микр.)" : "Этап Б (динамик → микр.)";
+                    if (!syncLocked) {
+                        int w = (int) ((now - startWall) / 1000L);
+                        postProgress(cb, stageLabel + ": " + bc.label + "\nОжидание звука с ТВ… (" + w + " с)");
+                    } else {
+                        int totalS = (int) ((durMs + tailMs) / 1000L);
+                        int remS = (int) Math.max(0L, (endAt - now) / 1000L);
+                        postProgress(cb, stageLabel + ": " + bc.label + "\nЗапись: " + (totalS - remS) + " / " + totalS + " с");
+                    }
                 }
             }
             return bos.toByteArray();
         } finally {
-            try { afd.close(); } catch (Throwable ignored) {}
+            if (afd != null) {
+                try { afd.close(); } catch (Throwable ignored) {}
+            }
             if (mp != null) {
                 try { if (mp.isPlaying()) mp.stop(); } catch (Throwable ignored) {}
                 try { mp.release(); } catch (Throwable ignored) {}
@@ -399,7 +714,6 @@ public final class ReikoAsrBenchmarkRunner {
         String zipRel = Environment.DIRECTORY_DOWNLOADS + "/ReikoBench";
         String zipName = "ReikoBench_" + result.folderLabel + ".zip";
 
-        // Build ZIP bytes in memory (typically 3-6 MB total for 8kHz mic WAVs + JSON/TXT/CSV)
         ByteArrayOutputStream zipBos = new ByteArrayOutputStream();
         try (ZipOutputStream zos = new ZipOutputStream(zipBos)) {
             for (Map.Entry<String, byte[]> e : result.files.entrySet()) {
@@ -412,7 +726,6 @@ public final class ReikoAsrBenchmarkRunner {
 
         if (Build.VERSION.SDK_INT >= 29) {
             ContentResolver cr = ctx.getContentResolver();
-            // Save individual files in Downloads/ReikoBench/<folder>/
             for (Map.Entry<String, byte[]> e : result.files.entrySet()) {
                 String relPath = e.getKey();
                 int slash = relPath.lastIndexOf('/');
@@ -423,7 +736,6 @@ public final class ReikoAsrBenchmarkRunner {
                         : fName.endsWith(".wav") ? "audio/wav" : "text/plain";
                 writeMediaStoreFile(cr, subDir, fName, mime, e.getValue());
             }
-            // Save ZIP in Downloads/ReikoBench/
             Uri zipUri = writeMediaStoreFile(cr, zipRel, zipName, "application/zip", zipBytes);
             result.savedZipUri = zipUri;
             return zipUri;
@@ -452,8 +764,8 @@ public final class ReikoAsrBenchmarkRunner {
         Intent intent = new Intent(Intent.ACTION_SEND);
         intent.setType("application/zip");
         intent.putExtra(Intent.EXTRA_STREAM, zipUri);
-        intent.putExtra(Intent.EXTRA_SUBJECT, "ReikoBench 29.33");
-        intent.putExtra(Intent.EXTRA_TEXT, summaryText != null ? summaryText : "ReikoBench 29.33");
+        intent.putExtra(Intent.EXTRA_SUBJECT, "ReikoBench 29.36-BENCH");
+        intent.putExtra(Intent.EXTRA_TEXT, summaryText != null ? summaryText : "ReikoBench 29.36-BENCH");
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
         ctx.startActivity(Intent.createChooser(intent, "Поделиться отчётом ReikoBench ZIP"));
     }
@@ -474,58 +786,79 @@ public final class ReikoAsrBenchmarkRunner {
         return uri;
     }
 
-    private static JSONObject baseJson(int idx, String mode, BenchCase bc, String engine, int durMs, AudioStats st) {
+    private static JSONObject baseJson(int idx, String mode, LoadedPack pack, BenchCase bc, String engine, int durMs, AudioStats st) {
         JSONObject o = new JSONObject();
         try {
             o.put("idx", idx);
             o.put("mode", mode);
+            o.put("pack_id", pack.packId);
+            o.put("pack_source", pack.sourceKind);
             o.put("case_id", bc.id);
             o.put("label", bc.label);
+            o.put("category", bc.category);
+            o.put("speaker", bc.speaker);
+            o.put("style", bc.style);
             o.put("engine", engine);
             o.put("dur_ms", durMs);
             o.put("rms_avg", st.rmsAvg);
             o.put("peak_abs", st.peakAbs);
             o.put("silent_ratio", Math.round(st.silentRatio * 1000.0) / 1000.0);
             o.put("ref_text", bc.refText);
+            o.put("target_terms", new JSONArray(bc.targetTerms));
+            o.put("negative_controls", new JSONArray(bc.negativeControls));
         } catch (Throwable ignored) {}
         return o;
     }
 
-    private static void fillMetrics(JSONObject o, String ref, String hyp, long decodeMs, int durMs, double ramMb) {
+    private static void fillMetrics(JSONObject o, BenchCase bc, String hyp, long decodeMs, int durMs, double ramMb) {
         try {
             String safeHyp = hyp == null ? "" : hyp.trim();
-            double wer = computeWerPct(ref, safeHyp);
-            double cer = computeCerPct(ref, safeHyp);
+            String ref = bc.refText == null ? "" : bc.refText;
+            double wer = ref.isEmpty() ? -1.0 : computeWerPct(ref, safeHyp);
+            double cer = ref.isEmpty() ? -1.0 : computeCerPct(ref, safeHyp);
             double rtf = durMs > 0 ? ((double) decodeMs / (double) durMs) : 0.0;
+
+            String normHyp = normalizeText(safeHyp);
+            JSONArray missedTerms = new JSONArray();
+            for (String term : bc.targetTerms) {
+                String nt = normalizeText(term);
+                if (!nt.isEmpty() && !normHyp.contains(nt)) {
+                    missedTerms.put(term);
+                }
+            }
+
             o.put("hyp_text", safeHyp);
             o.put("decode_ms", decodeMs);
             o.put("rtf", Math.round(rtf * 1000.0) / 1000.0);
-            o.put("wer_pct", Math.round(wer * 100.0) / 100.0);
-            o.put("cer_pct", Math.round(cer * 100.0) / 100.0);
+            o.put("wer_pct", wer < 0 ? -1.0 : Math.round(wer * 100.0) / 100.0);
+            o.put("cer_pct", cer < 0 ? -1.0 : Math.round(cer * 100.0) / 100.0);
+            o.put("missed_terms", missedTerms);
+            o.put("missed_terms_count", missedTerms.length());
             o.put("ram_pss_mb", Math.round(ramMb * 10.0) / 10.0);
             o.put("error", "");
         } catch (Throwable ignored) {}
     }
 
     private static void addEntry(List<JSONObject> entries, Map<String, byte[]> files, StringBuilder csv,
-                                 JSONObject o, int idx, String mode, String caseId, String engine) {
+                                 JSONObject o, int idx, String mode, String packId, BenchCase bc, String engine) {
         entries.add(o);
-        String name = String.format(Locale.US, "runs/%02d_%s_%s_%s.json", idx, mode, caseId, engine);
+        String name = String.format(Locale.US, "runs/%02d_%s_%s_%s.json", idx, mode, bc.id, engine);
         files.put(name, o.toString().getBytes(StandardCharsets.UTF_8));
-        csv.append(String.format(Locale.US, "%d,%s,%s,%s,%d,%d,%.3f,%.2f,%.2f,%d,%d,%.3f,%.1f,%s\n",
-                idx, mode, caseId, engine,
+        csv.append(String.format(Locale.US, "%d,%s,%s,%s,%s,%s,%d,%d,%.3f,%.2f,%.2f,%d,%d,%d,%.3f,%.1f,%s\n",
+                idx, mode, packId.replace(',', '_'), bc.id, bc.category.replace(',', '_'), engine,
                 o.optInt("dur_ms"), o.optLong("decode_ms"), o.optDouble("rtf", 0),
                 o.optDouble("wer_pct", -1), o.optDouble("cer_pct", -1),
+                o.optInt("missed_terms_count", 0),
                 o.optInt("rms_avg"), o.optInt("peak_abs"), o.optDouble("silent_ratio", 0),
                 o.optDouble("ram_pss_mb", 0),
                 o.optString("error", "").replace(',', ';').replace('\n', ' ')));
     }
 
     private static void recordError(List<JSONObject> entries, Map<String, byte[]> files, StringBuilder csv,
-                                    int idx, String mode, BenchCase bc, String engine, String err) {
-        JSONObject o = baseJson(idx, mode, bc, engine, 0, new AudioStats(0, 0, 1.0));
+                                    int idx, String mode, LoadedPack pack, BenchCase bc, String engine, String err) {
+        JSONObject o = baseJson(idx, mode, pack, bc, engine, 0, new AudioStats(0, 0, 1.0));
         try { o.put("error", String.valueOf(err)); } catch (Throwable ignored) {}
-        addEntry(entries, files, csv, o, idx, mode, bc.id, engine);
+        addEntry(entries, files, csv, o, idx, mode, pack.packId, bc, engine);
     }
 
     private static void postProgress(ProgressCallback cb, String text) {
@@ -533,7 +866,7 @@ public final class ReikoAsrBenchmarkRunner {
         MAIN.post(() -> cb.onProgress(text));
     }
 
-    private static byte[] loadWavPcm16FromAssets(Context ctx, String assetPath) throws IOException {
+    private static byte[] readAssetBytes(Context ctx, String assetPath) throws IOException {
         ByteArrayOutputStream bos = new ByteArrayOutputStream();
         try (InputStream is = ctx.getAssets().open(assetPath)) {
             byte[] buf = new byte[8192];
@@ -542,8 +875,25 @@ public final class ReikoAsrBenchmarkRunner {
                 bos.write(buf, 0, r);
             }
         }
-        byte[] wav = bos.toByteArray();
-        // Parse RIFF/WAVE chunks cleanly to locate "data" chunk
+        return bos.toByteArray();
+    }
+
+    private static byte[] readFileBytes(File f) throws IOException {
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        try (FileInputStream fis = new FileInputStream(f)) {
+            byte[] buf = new byte[8192];
+            int r;
+            while ((r = fis.read(buf)) != -1) {
+                bos.write(buf, 0, r);
+            }
+        }
+        return bos.toByteArray();
+    }
+
+    private static byte[] loadWavPcm16(Context ctx, BenchCase bc) throws IOException {
+        byte[] wav = (bc.externalFile != null)
+                ? readFileBytes(bc.externalFile)
+                : readAssetBytes(ctx, bc.assetPath);
         int pos = 12;
         while (pos + 8 <= wav.length) {
             String chunkId = new String(wav, pos, 4, StandardCharsets.US_ASCII);
@@ -597,19 +947,29 @@ public final class ReikoAsrBenchmarkRunner {
         return new AudioStats((int) Math.sqrt(sumSq / n), peak, (double) silent / n);
     }
 
+    private static int computeChunkRms(byte[] buf, int len) {
+        int n = len / 2;
+        if (n <= 0) return 0;
+        double sumSq = 0.0;
+        for (int i = 0; i < n; i++) {
+            int s = (short) ((buf[i * 2] & 0xFF) | (buf[i * 2 + 1] << 8));
+            sumSq += (double) s * s;
+        }
+        return (int) Math.sqrt(sumSq / n);
+    }
+
     private static byte[] encodeWav8kMonoFromPcm16k(byte[] pcm16k) {
         int samples16k = pcm16k.length / 2;
         int samples8k = samples16k / 2;
         int dataBytes = samples8k * 2;
         byte[] out = new byte[44 + dataBytes];
-        // RIFF header
         out[0] = 'R'; out[1] = 'I'; out[2] = 'F'; out[3] = 'F';
         putLeInt(out, 4, 36 + dataBytes);
         out[8] = 'W'; out[9] = 'A'; out[10] = 'V'; out[11] = 'E';
         out[12] = 'f'; out[13] = 'm'; out[14] = 't'; out[15] = ' ';
         putLeInt(out, 16, 16);
-        putLeShort(out, 20, 1); // PCM
-        putLeShort(out, 22, 1); // mono
+        putLeShort(out, 20, 1);
+        putLeShort(out, 22, 1);
         putLeInt(out, 24, 8000);
         putLeInt(out, 28, 16000);
         putLeShort(out, 32, 2);
