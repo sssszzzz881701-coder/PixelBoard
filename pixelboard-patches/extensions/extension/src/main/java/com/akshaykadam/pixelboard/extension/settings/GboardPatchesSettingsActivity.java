@@ -3800,18 +3800,20 @@ public final class GboardPatchesSettingsActivity extends Activity
                     List<GboardPatchesSettingsContract.Row> commonRows = new ArrayList<GboardPatchesSettingsContract.Row>();
                     boolean rpReadyPipe = com.akshaykadam.pixelboard.extension.govorun.ReikoRuPunctManager.isModelReady(ctx);
                     boolean rpOnPipe = GboardVoiceSelectorSettings.isRuPunctEnabled(ctx);
-                    commonRows.add(new GboardPatchesSettingsContract.SwitchRow(
-                            "Нейропунктуация RuPunct (29 МБ, ~30 мс)",
+                    commonRows.add(new GboardPatchesSettingsContract.CommandRow(
+                            "Нейропунктуация RuPunct (29 МБ, ~30 мс): "
+                                    + (rpReadyPipe ? (rpOnPipe ? "ВКЛ ✓" : "ВЫКЛ") : "не скачана"),
                             rpReadyPipe
-                                    ? "Автоматически расставляет запятые, точки, вопросы, тире и заглавные буквы после TinyASR и GigaAM-v4."
-                                    : "Модель (~29 МБ) ещё не скачана — нажми пункт ниже или в «Движки диктовки», чтобы загрузить.",
-                            rpOnPipe,
+                                    ? "Нажми, чтобы переключить. Расставляет запятые, точки, вопросы, тире и заглавные буквы после TinyASR и GigaAM-v4."
+                                    : "Нажми, чтобы скачать модель (~29 МБ) и включить нейропунктуацию.",
                             true,
-                            checked -> {
-                                GboardVoiceSelectorSettings.setRuPunctEnabled(ctx, checked);
-                                if (checked && !com.akshaykadam.pixelboard.extension.govorun.ReikoRuPunctManager.isModelReady(ctx)) {
+                            () -> {
+                                if (!com.akshaykadam.pixelboard.extension.govorun.ReikoRuPunctManager.isModelReady(ctx)) {
                                     ReikoVoiceRouter.triggerRuPunctDownload(ctx, this::renderCurrentScreenSafely);
                                 } else {
+                                    boolean next = !GboardVoiceSelectorSettings.isRuPunctEnabled(ctx);
+                                    GboardVoiceSelectorSettings.setRuPunctEnabled(ctx, next);
+                                    Toast.makeText(ctx, next ? "Нейропунктуация RuPunct включена ✓" : "Нейропунктуация RuPunct выключена", Toast.LENGTH_SHORT).show();
                                     renderCurrentScreenSafely();
                                 }
                             }));
@@ -3839,6 +3841,109 @@ public final class GboardPatchesSettingsActivity extends Activity
                     secs.add(new GboardPatchesSettingsContract.Section("Только для GigaAM-v4 (на TinyASR не влияют)", gigaOnlyRows));
                     return new GboardPatchesSettingsContract.Screen(
                             "Конвейер и словарь",
+                            null, null, null, blocks, secs,
+                            GboardPatchesSettingsContract.RefreshPolicy.none(),
+                            GboardPatchesSettingsContract.PanelStyle.FLAT);
+                }));
+    }
+
+    private void openReikoStorageSubmenu(final Context fallbackCtx) {
+        openFeature(new ReikoSubmenuFeature(
+                "Хранилище и очистка",
+                "Сколько занимают модели и кэш клавиатуры",
+                host -> {
+                    Context ctx = host != null && host.getContext() != null ? host.getContext() : fallbackCtx;
+                    com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.StorageReport r =
+                            com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.scan(ctx);
+
+                    String breakdown =
+                            "Всего в данных клавиатуры: " + com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.fmtMb(r.getTotalTrackedBytes()) + "\n"
+                            + "• TinyASR (активный): " + com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.fmtMb(r.tinyAsrBytes) + "\n"
+                            + "• RuPunct ONNX (пунктуация): " + com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.fmtMb(r.ruPunctBytes) + "\n"
+                            + "• GigaAM-v4 (тяжёлый ASR): " + com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.fmtMb(r.gigaAmBytes) + "\n"
+                            + "• 3D-Speaker (отпечаток): " + com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.fmtMb(r.speakerSvBytes) + "\n"
+                            + "• Старые LLM / GGUF: " + com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.fmtMb(r.llmBytes) + "\n"
+                            + "• Хвосты/старые модели: " + com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.fmtMb(r.legacyModelsBytes) + "\n"
+                            + "• Аудио-отладка и логи: " + com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.fmtMb(r.debugLogsBytes) + "\n"
+                            + "• Кэш клавиатуры: " + com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.fmtMb(r.cacheBytes);
+
+                    List<GboardPatchesSettingsContract.StatusBlock> blocks = new ArrayList<GboardPatchesSettingsContract.StatusBlock>();
+                    blocks.add(new GboardPatchesSettingsContract.StatusBlock(
+                            "Разбор хранилища",
+                            breakdown,
+                            GboardPatchesSettingsContract.StatusTone.INFO));
+
+                    List<GboardPatchesSettingsContract.Row> quickRows = new ArrayList<GboardPatchesSettingsContract.Row>();
+                    quickRows.add(new GboardPatchesSettingsContract.CommandRow(
+                            "Очистить старый хлам и кэш (~"
+                                    + com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.fmtMb(r.getSafeJunkBytes()) + ")",
+                            "Безопасно удалит старые GGUF/LLM, хвосты .part/.tmp, аудио-отладку и кэш Gboard. Настройки, словарь, TinyASR, RuPunct и GigaAM останутся.",
+                            true,
+                            () -> {
+                                long freed = com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.cleanSafeJunk(ctx);
+                                Toast.makeText(ctx, "Очищено: " + com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.fmtMb(freed) + " ✓", Toast.LENGTH_LONG).show();
+                                renderCurrentScreenSafely();
+                            }));
+                    quickRows.add(new GboardPatchesSettingsContract.CommandRow(
+                            "Оставить только TinyASR + RuPunct (освободит ~"
+                                    + com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.fmtMb(r.getTinyOnlyReclaimBytes()) + ")",
+                            "Удалит весь хлам, кэш, тяжёлую GigaAM-v4 (~248 МБ) и 3D-Speaker. Останется только лёгкая связка TinyASR + RuPunct (~64 МБ) и твой словарь.",
+                            true,
+                            () -> new AlertDialog.Builder(ctx)
+                                    .setTitle("Оставить только TinyASR + RuPunct?")
+                                    .setMessage("Будут удалены GigaAM-v4, 3D-Speaker, старые LLM-файлы, логи отладки и кэш (освободит ~"
+                                            + com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.fmtMb(r.getTinyOnlyReclaimBytes())
+                                            + "). Твой словарь, настройки, TinyASR и RuPunct останутся.")
+                                    .setPositiveButton("Очистить", (d, w) -> {
+                                        long freed = com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.cleanToTinyOnly(ctx);
+                                        Toast.makeText(ctx, "Освобождено: " + com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.fmtMb(freed) + " ✓", Toast.LENGTH_LONG).show();
+                                        renderCurrentScreenSafely();
+                                    })
+                                    .setNegativeButton("Отмена", null)
+                                    .show()));
+
+                    List<GboardPatchesSettingsContract.Row> itemRows = new ArrayList<GboardPatchesSettingsContract.Row>();
+                    if (r.gigaAmBytes > 0L) {
+                        itemRows.add(new GboardPatchesSettingsContract.CommandRow(
+                                "Удалить GigaAM-v4 (" + com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.fmtMb(r.gigaAmBytes) + ")",
+                                "Если пользуешься только TinyASR, GigaAM-v4 можно смело удалить (всегда можно скачать обратно).",
+                                true,
+                                () -> {
+                                    long freed = com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.deleteGigaAm(ctx);
+                                    Toast.makeText(ctx, "GigaAM-v4 удалена (-" + com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.fmtMb(freed) + ")", Toast.LENGTH_SHORT).show();
+                                    renderCurrentScreenSafely();
+                                }));
+                    }
+                    if (r.speakerSvBytes > 0L) {
+                        itemRows.add(new GboardPatchesSettingsContract.CommandRow(
+                                "Удалить 3D-Speaker (" + com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.fmtMb(r.speakerSvBytes) + ")",
+                                "Модель отпечатка голоса (используется только с GigaAM-v4).",
+                                true,
+                                () -> {
+                                    long freed = com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.deleteSpeakerSv(ctx);
+                                    Toast.makeText(ctx, "3D-Speaker удалён (-" + com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.fmtMb(freed) + ")", Toast.LENGTH_SHORT).show();
+                                    renderCurrentScreenSafely();
+                                }));
+                    }
+                    if (r.llmBytes > 0L) {
+                        itemRows.add(new GboardPatchesSettingsContract.CommandRow(
+                                "Удалить старые LLM / GGUF (" + com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.fmtMb(r.llmBytes) + ")",
+                                "Остатки локальных LLM-моделей от прошлых сборок.",
+                                true,
+                                () -> {
+                                    long freed = com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.deleteLlm(ctx);
+                                    Toast.makeText(ctx, "LLM-файлы удалены (-" + com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.fmtMb(freed) + ")", Toast.LENGTH_SHORT).show();
+                                    renderCurrentScreenSafely();
+                                }));
+                    }
+
+                    List<GboardPatchesSettingsContract.Section> secs = new ArrayList<GboardPatchesSettingsContract.Section>();
+                    secs.add(new GboardPatchesSettingsContract.Section("Быстрая очистка в 1 нажатие", quickRows));
+                    if (!itemRows.isEmpty()) {
+                        secs.add(new GboardPatchesSettingsContract.Section("Удалить по отдельности", itemRows));
+                    }
+                    return new GboardPatchesSettingsContract.Screen(
+                            "Хранилище и очистка",
                             null, null, null, blocks, secs,
                             GboardPatchesSettingsContract.RefreshPolicy.none(),
                             GboardPatchesSettingsContract.PanelStyle.FLAT);
@@ -5310,10 +5415,10 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> aboutRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Версия сборки: (261230-0730-29.39-TINY) Рэйко",
+                "Версия сборки: (261230-0805-29.40-TINY) Рэйко",
                 "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
                 true,
-                () -> Toast.makeText(context, "Рэйко 261230-0730-29.39-TINY • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+                () -> Toast.makeText(context, "Рэйко 261230-0805-29.40-TINY • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
 
         // 0925-20: Clean thematic grouping + live 3-variant menu switcher (Табы / Хаб 2×2 / Аккордеон)
         String curLayout = GboardVoiceSelectorSettings.getSettingsLayout(context);
@@ -5846,6 +5951,19 @@ public final class GboardPatchesSettingsActivity extends Activity
                         "LE Audio (Buds Pro 4), поведение музыки, хранение последней записи, пометка 🎙 и выгрузка из RAM.",
                         true,
                         () -> openReikoAudioAfterSubmenu(context, soundHeadsetRows, afterDictationRows)));
+                com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.StorageReport stRep =
+                        com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.scan(context);
+                voiceMenuRows.add(new GboardPatchesSettingsContract.NavigationRow(
+                        "Хранилище и очистка ("
+                                + com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.fmtMb(stRep.getTotalTrackedBytes())
+                                + ")",
+                        "Разбор по мегабайтам и очистка старых моделей, кэша и логов в 1 нажатие"
+                                + (stRep.getSafeJunkBytes() > 1024L * 1024L
+                                        ? (" · можно безопасно очистить ~"
+                                                + com.akshaykadam.pixelboard.extension.govorun.ReikoStorageCleaner.fmtMb(stRep.getSafeJunkBytes()))
+                                        : "."),
+                        true,
+                        () -> openReikoStorageSubmenu(context)));
                 sections.add(new GboardPatchesSettingsContract.Section("Разделы «Голос и ИИ» (нажми для входа)", voiceMenuRows));
             } else if ("appearance".equals(curTab)) {
                 boolean liveOn = GboardVoiceSelectorSettings.isLivePartialTextEnabled(context);

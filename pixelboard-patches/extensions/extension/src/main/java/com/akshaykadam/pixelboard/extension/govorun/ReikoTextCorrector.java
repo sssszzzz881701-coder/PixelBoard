@@ -359,7 +359,9 @@ public final class ReikoTextCorrector {
         s = collapseStutters(s);
         s = fixMidSentenceRandomCaps(s);
         s = formatBoundaries(s);
+        s = formatOrdinalDictatedList(s);
         s = formatDictatedList(s);
+        s = capitalizeAfterSentenceEnd(s);
         if (isPhantomArtifact(s)) return "";
         s = applyPunctuationMode(ctx, s);
         return s;
@@ -372,6 +374,127 @@ public final class ReikoTextCorrector {
     /**
      * 29.38: Lowercases common Russian words accidentally capitalized mid-sentence on ASR chunk boundaries.
      */
+
+    private static final Pattern ORDINAL_ITEM_MARKER = Pattern.compile(
+            "(?iu)(?:^|[.!?;:\\n]\\s*|\\s+)(?:(?:пункт\\s+)?"
+            + "(первое|второе|третье|четв[её]ртое|пятое|шестое|седьмое|восьмое|девятое|десятое|"
+            + "во-первых|во-вторых|в-третьих|в-четв[её]ртых|в-пятых))"
+            + "\\s*(?:[.,;:]\\s*)?(?:[—–-]\\s*|:\\s*|(?:это\\s+))");
+
+    private static final Pattern SENTENCE_END_LOWER = Pattern.compile(
+            "([.!?…])([ \\t]+)([\\p{Ll}])");
+
+    private static int ordinalToNumber(String word) {
+        if (word == null) return 0;
+        String w = word.toLowerCase(RU).replace('ё', 'е');
+        if (w.equals("первое") || w.equals("во-первых")) return 1;
+        if (w.equals("второе") || w.equals("во-вторых")) return 2;
+        if (w.equals("третье") || w.equals("в-третьих")) return 3;
+        if (w.equals("четвертое") || w.equals("в-четвертых")) return 4;
+        if (w.equals("пятое") || w.equals("в-пятых")) return 5;
+        if (w.equals("шестое")) return 6;
+        if (w.equals("седьмое")) return 7;
+        if (w.equals("восьмое")) return 8;
+        if (w.equals("девятое")) return 9;
+        if (w.equals("десятое")) return 10;
+        return 0;
+    }
+
+    /**
+     * 29.40: Formats dictated ordinal lists like:
+     * "Первое. — это ламинат. Второе. — это комкват. пятое — это шмалат."
+     * into clean numbered lines ("1. Это ламинат.\n2. Это комкват.\n5. Это шмалат.").
+     * Requires >= 2 distinct ordinal markers to avoid false positives on casual sentences.
+     */
+    public static String formatOrdinalDictatedList(String input) {
+        if (input == null || input.length() < 12) return input == null ? "" : input;
+        Matcher m = ORDINAL_ITEM_MARKER.matcher(input);
+        java.util.ArrayList<int[]> spans = new java.util.ArrayList<int[]>();
+        java.util.ArrayList<Integer> nums = new java.util.ArrayList<Integer>();
+        while (m.find()) {
+            int num = ordinalToNumber(m.group(1));
+            if (num <= 0) continue;
+            // Start of the word itself (preserve any preceding punctuation in intro/previous item)
+            int markerStart = m.start();
+            // Advance past leading punctuation/whitespace so previous item keeps its period
+            while (markerStart < m.start(1) && (input.charAt(markerStart) == '.'
+                    || input.charAt(markerStart) == '!'
+                    || input.charAt(markerStart) == '?'
+                    || input.charAt(markerStart) == ';'
+                    || input.charAt(markerStart) == ':'
+                    || Character.isWhitespace(input.charAt(markerStart)))) {
+                markerStart++;
+            }
+            int bodyStart = m.end();
+            // If matched "это " as delimiter, keep "это " inside item body
+            String fullMatch = input.substring(m.start(), m.end());
+            if (fullMatch.toLowerCase(RU).endsWith("это ")) {
+                bodyStart = m.end() - 4;
+            }
+            spans.add(new int[]{markerStart, bodyStart});
+            nums.add(num);
+        }
+        if (spans.size() < 2) return input;
+
+        // Ensure at least two different ordinal numbers appear in ascending order
+        int prev = 0;
+        int distinctAsc = 0;
+        for (int n : nums) {
+            if (n > prev) {
+                distinctAsc++;
+                prev = n;
+            }
+        }
+        if (distinctAsc < 2) return input;
+
+        StringBuilder out = new StringBuilder(input.length() + 24);
+        String prefix = input.substring(0, spans.get(0)[0]).trim();
+        if (!prefix.isEmpty()) {
+            out.append(prefix);
+        }
+        for (int i = 0; i < spans.size(); i++) {
+            int bodyStart = spans.get(i)[1];
+            int bodyEnd = (i + 1 < spans.size()) ? spans.get(i + 1)[0] : input.length();
+            String body = input.substring(bodyStart, bodyEnd).trim();
+            // Strip any stray leading dash or punctuation left over
+            body = body.replaceAll("^[—–\\-.,;:]+\\s*", "").trim();
+            if (body.isEmpty()) continue;
+            if (Character.isLowerCase(body.charAt(0))) {
+                body = body.substring(0, 1).toUpperCase(RU) + body.substring(1);
+            }
+            if (out.length() > 0) out.append('\n');
+            out.append(nums.get(i)).append(". ").append(body);
+        }
+        return out.toString().trim();
+    }
+
+    /**
+     * 29.40: Capitalizes lowercase letters immediately following sentence-ending punctuation
+     * (". ", "! ", "? "), skipping common Russian abbreviations ("т. д.", "т. е.", "т. п.").
+     */
+    public static String capitalizeAfterSentenceEnd(String input) {
+        if (input == null || input.length() < 4) return input == null ? "" : input;
+        Matcher m = SENTENCE_END_LOWER.matcher(input);
+        StringBuffer sb = new StringBuffer();
+        while (m.find()) {
+            String punct = m.group(1);
+            String space = m.group(2);
+            String ch = m.group(3);
+            boolean skipAbbr = false;
+            if (".".equals(punct) && m.start() >= 1) {
+                int before = m.start() - 1;
+                char prevChar = Character.toLowerCase(input.charAt(before));
+                boolean isSingleLetter = (before == 0 || !Character.isLetter(input.charAt(before - 1)));
+                if (isSingleLetter && (prevChar == 'т' || prevChar == 'г' || prevChar == 'с' || prevChar == 'п')) {
+                    skipAbbr = true;
+                }
+            }
+            String rep = skipAbbr ? (punct + space + ch) : (punct + space + ch.toUpperCase(RU));
+            m.appendReplacement(sb, Matcher.quoteReplacement(rep));
+        }
+        m.appendTail(sb);
+        return sb.toString();
+    }
 
     private static final Pattern LIST_INTRO_COLON = Pattern.compile(
             "(?iu)(?:^|[.!?\\n]\\s*)(список|пункты|план|задачи|шаги|варианты|итоги|плюсы|минусы|перечень)\\s*:\\s*([^\\n]+)$");
