@@ -211,10 +211,14 @@ public final class ReikoTextCorrector {
      * 3. Normalizes whitespace.
      */
     public static String applyPostFilter(Context ctx, String input) {
+        return applyPostFilter(ctx, input, false);
+    }
+
+    public static String applyPostFilter(Context ctx, String input, boolean forceEnable) {
         if (input == null) return "";
         String s = input.trim();
         if (s.isEmpty() || isPhantomArtifact(s)) return "";
-        if (ctx != null && !GboardVoiceSelectorSettings.isPostFilterEnabled(ctx)) {
+        if (!forceEnable && ctx != null && !GboardVoiceSelectorSettings.isPostFilterEnabled(ctx)) {
             return s;
         }
         String dictRaw = ctx != null ? GboardVoiceSelectorSettings.getCustomDict(ctx) : DEFAULT_CUSTOM_DICT;
@@ -242,7 +246,7 @@ public final class ReikoTextCorrector {
      */
 
     private static final Pattern LIST_INTRO_COLON = Pattern.compile(
-            "(?iu)(список|пункты|план|задачи|купить|нужно|надо|шаги|варианты|итоги|плюсы|минусы|перечень)\\s*:\\s*([^\\n]+)$");
+            "(?iu)(?:^|[.!?\\n]\\s*)(список|пункты|план|задачи|шаги|варианты|итоги|плюсы|минусы|перечень)\\s*:\\s*([^\\n]+)$");
 
     /**
      * 29.38: Instant (0 ms) deterministic bullet-list formatter.
@@ -256,8 +260,7 @@ public final class ReikoTextCorrector {
         String tail = m.group(2).trim();
         if (tail.length() < 8 || tail.length() > 260) return input;
         // Strip trailing period before splitting items
-        boolean hadTrailingDot = tail.endsWith(".");
-        String cleanTail = hadTrailingDot ? tail.substring(0, tail.length() - 1).trim() : tail;
+        String cleanTail = tail.endsWith(".") ? tail.substring(0, tail.length() - 1).trim() : tail;
         String[] rawItems = cleanTail.split("\\s*(?:,|;|\\s+и\\s+)\\s*");
         if (rawItems.length < 3) return input;
         StringBuilder formatted = new StringBuilder();

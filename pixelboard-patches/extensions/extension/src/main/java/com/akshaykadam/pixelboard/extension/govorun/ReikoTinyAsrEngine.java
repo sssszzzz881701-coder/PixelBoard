@@ -85,24 +85,28 @@ public final class ReikoTinyAsrEngine {
         }
 
         private static final String BASE_RU_TECH_HOTWORDS =
-                "СНИЛС ИНН ОМС Госуслуги кэшбэк промпт багфикс шортсы hotwords INT8 JSON WAV GigaAM TinyASR ReiPixelBoard StarForge";
+                "СНИЛС ИНН ОМС Госуслуги кэшбэк багфикс шортсы hotwords INT8 JSON WAV GigaAM TinyASR ReiPixelBoard StarForge";
 
         public static Session open(Context ctx, String langCode) {
             return open(ctx, langCode, 0, false);
         }
 
         /**
-         * 29.38: Tunable TinyASR session with built-in RU/tech context biasing and selectable beam/lowCpu.
+         * 29.38: Clean default TinyASR session (AGC OFF, user-only hotwords — no forced tech hotwords).
          * Pass beam=2 for snappy live 1st-pass preview when GigaAM-v4 2-Pass is active; beam=0 (default 4) for solo mode.
          */
         public static Session open(Context ctx, String langCode, int beam, boolean lowCpu) {
-            return open(ctx, langCode, beam, lowCpu, 1.8f, true);
+            return open(ctx, langCode, beam, lowCpu, 1.5f, false, false);
         }
 
         /**
-         * 29.38: Full sweepable TinyASR session (beam, lowCpu, contextScore, agcEnabled).
+         * 29.38: Sweepable TinyASR session for BENCH A/B calibration (beam, lowCpu, contextScore, agcEnabled).
          */
         public static Session open(Context ctx, String langCode, int beam, boolean lowCpu, float contextScore, boolean agcEnabled) {
+            return open(ctx, langCode, beam, lowCpu, contextScore, agcEnabled, contextScore > 0.01f);
+        }
+
+        public static Session open(Context ctx, String langCode, int beam, boolean lowCpu, float contextScore, boolean agcEnabled, boolean includeBaseHotwords) {
             long model = getOrInitModel(ctx);
             if (model == 0L) return null;
             long sPtr = ReikoTinyAsrNative.nativeSessionNew(model, langCode, beam, lowCpu);
@@ -111,7 +115,10 @@ public final class ReikoTinyAsrEngine {
                 return null;
             }
             if (contextScore > 0.01f) {
-                StringBuilder cleanHw = new StringBuilder(BASE_RU_TECH_HOTWORDS);
+                StringBuilder cleanHw = new StringBuilder();
+                if (includeBaseHotwords) {
+                    cleanHw.append(BASE_RU_TECH_HOTWORDS);
+                }
                 String hw = GboardVoiceSelectorSettings.getGigaAmHotwords(ctx);
                 if (hw != null && !hw.trim().isEmpty()) {
                     for (String rawLine : hw.split("\r?\n")) {
@@ -121,11 +128,14 @@ public final class ReikoTinyAsrEngine {
                         String term = (eq >= 0) ? line.substring(eq + 1).trim() : line;
                         term = term.replace(';', ' ').trim();
                         if (term.length() >= 3) {
-                            cleanHw.append(' ').append(term);
+                            if (cleanHw.length() > 0) cleanHw.append(' ');
+                            cleanHw.append(term);
                         }
                     }
                 }
-                ReikoTinyAsrNative.nativeSessionSetContext(sPtr, cleanHw.toString(), null, null, contextScore);
+                if (cleanHw.length() > 0) {
+                    ReikoTinyAsrNative.nativeSessionSetContext(sPtr, cleanHw.toString(), null, null, contextScore);
+                }
             }
             return new Session(sPtr, agcEnabled);
         }
@@ -140,27 +150,29 @@ public final class ReikoTinyAsrEngine {
                 sumSq += (long) s * (long) s;
                 f[i] = s / 32768.0f;
             }
-            // 29.38: VAD-gated Soft-AGC with ITU-T G.169 rise-rate cap (<= 10 dB/s) and fast peak release
+            // 29.38: Smooth VAD-gated Soft-AGC (rise <= 10 dB/s, smooth fall <= 24 dB/s, chunkSec-scaled silence decay, tanh soft-clip)
             if (agcEnabled && n > 0) {
                 double rms = Math.sqrt((double) sumSq / n);
-                double chunkSec = n / 16000.0;
-                float maxRiseRatio = (float) Math.pow(10.0, (10.0 * chunkSec) / 20.0); // <= 10 dB/s
-                if (rms >= 220.0) { // speech-gated: never pump silence/room noise!
-                    float desired = (rms < 1100.0) ? (float) Math.min(2.8, 1600.0 / rms) : 1.0f;
+                double chunkSec = Math.max(0.005, n / 16000.0);
+                float maxRiseRatio = (float) Math.pow(10.0, (10.0 * chunkSec) / 20.0);
+                float maxFallRatio = (float) Math.pow(10.0, -(24.0 * chunkSec) / 20.0);
+                float silenceDecay = (float) Math.pow(10.0, -(12.0 * chunkSec) / 20.0);
+                if (rms >= 220.0) {
+                    float desired = (rms < 1100.0) ? (float) Math.min(2.6, 1500.0 / rms) : 1.0f;
                     if (desired > smoothedAgcGain) {
                         smoothedAgcGain = Math.min(desired, smoothedAgcGain * maxRiseRatio);
                     } else {
-                        smoothedAgcGain = desired; // fast fall on loud speech
+                        smoothedAgcGain = Math.max(desired, smoothedAgcGain * maxFallRatio);
                     }
                 } else {
-                    // Gently relax toward 1.0 during silence so background noise isn't amplified
-                    smoothedAgcGain = Math.max(1.0f, smoothedAgcGain * 0.96f);
+                    smoothedAgcGain = Math.max(1.0f, smoothedAgcGain * silenceDecay);
                 }
                 if (smoothedAgcGain > 1.02f) {
                     for (int i = 0; i < n; i++) {
                         float v = f[i] * smoothedAgcGain;
-                        if (v > 0.95f) v = 0.95f;
-                        else if (v < -0.95f) v = -0.95f;
+                        if (Math.abs(v) > 0.85f) {
+                            v = (float) Math.tanh(v);
+                        }
                         f[i] = v;
                     }
                 }

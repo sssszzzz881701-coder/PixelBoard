@@ -306,7 +306,11 @@ public final class ReikoGigaAmManager {
                     if (!isVadReady(app)) {
                         File vadDir = getVadDir(app);
                         if (!vadDir.exists()) vadDir.mkdirs();
-                        downloadSingleFile(SILERO_VAD_URL, getVadFile(app), VAD_FILE_NAME, mainHandler, listener);
+                        try {
+                            downloadSingleFile(SILERO_VAD_URL, getVadFile(app), VAD_FILE_NAME, mainHandler, listener);
+                        } catch (Throwable primaryErr) {
+                            downloadSingleFile(SILERO_VAD_FALLBACK_URL, getVadFile(app), VAD_FILE_NAME, mainHandler, listener);
+                        }
                     }
                 } catch (Throwable ignored) {}
 
