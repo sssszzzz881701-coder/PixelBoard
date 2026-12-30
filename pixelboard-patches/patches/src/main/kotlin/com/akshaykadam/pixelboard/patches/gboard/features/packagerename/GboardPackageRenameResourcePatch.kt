@@ -51,7 +51,7 @@ private fun applyManifestPackageOverride() = with(context) {
                 )
                 applyGboardApplicationDisplayName(
                     manifestDocument = manifestDocument,
-                    displayName = "Рэйко 29.37 Bench",
+                    displayName = "Рэйко 29.37 Tiny",
                 )
             }
         }
@@ -59,7 +59,6 @@ private fun applyManifestPackageOverride() = with(context) {
     applySpellCheckerXmlOverride()
     applyPixelboardStringsOverride()
     applyPixelboardAppIcon()
-    applyReikoBenchAssets()
     sanitizeMissingSplitResources()
 }
 
@@ -661,54 +660,6 @@ private data class SettingsIdentity(
 )
 
 private const val DOUBLE_PREFIX =
-    "com.rpixlboard.com.rpixlboard.keyboard.bench"
+    "com.rpixlboard.com.rpixlboard.keyboard.tiny"
 
 private const val REQUIRED_SPLITS_METADATA = "com.android.vending.splits.required"
-
-context(context: ResourcePatchContext)
-internal fun applyReikoBenchAssets() = with(context) {
-    val benchFiles = listOf(
-        "manifest.json",
-        "01_tech_ai_gadgets.wav",
-        "02_slang_internet.wav",
-        "03_kitchen_recipes_home.wav",
-        "04_daily_services_docs.wav",
-        "05_poem_and_homophones.wav",
-        "manifest_pack01.json",
-        "01_profanity_raw_speech.wav",
-        "02_gamer_it_jargon.wav",
-        "03_street_auto_jargon.wav",
-        "04_fast_colloquial_slurred.wav",
-        "manifest_pack02.json",
-        "01_piter_spb.wav",
-        "02_siberia_ural.wav",
-        "03_south_kuban_rostov.wav",
-        "04_volga_west_regional.wav",
-        "manifest_pack03.json",
-        "01_rostov_everyday_sho.wav",
-        "02_rostov_market_food.wav",
-        "03_rostov_districts_roads.wav",
-        "04_rostov_dialogue_fast.wav",
-        "manifest_pack04.json",
-        "01_fast_ru_encyclopedia.wav",
-        "02_fast_ru_en_dict.wav",
-        "03_fast_ru_en_zh_mix.wav",
-        "manifest_all.json",
-    )
-    val assetsDir = try {
-        this.get("assets")
-    } catch (_: Throwable) {
-        return@with
-    }
-    val targetDir = File(assetsDir, "bench")
-    targetDir.mkdirs()
-    for (fileName in benchFiles) {
-        val stream = GboardPackageRenameMapping::class.java.classLoader.getResourceAsStream("bench/$fileName")
-            ?: continue
-        stream.use { input ->
-            File(targetDir, fileName).outputStream().use { output ->
-                input.copyTo(output)
-            }
-        }
-    }
-}
