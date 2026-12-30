@@ -246,7 +246,7 @@ public final class ReikoStorageCleaner {
     public static long deleteGigaAm(Context ctx) {
         Context app = appCtx(ctx);
         if (app == null) return 0L;
-        try { ReikoGigaAmEngine.release(); } catch (Throwable ignored) {}
+        try { ReikoGigaAmEngine.unloadNow(app); } catch (Throwable ignored) {}
         File dir = ReikoGigaAmManager.getModelDir(app);
         return deleteRecursive(dir);
     }
