@@ -1094,6 +1094,11 @@ public final class ReikoVoiceRouter {
                                         engineMs = SystemClock.uptimeMillis() - tEng0;
                                         long tPost0 = SystemClock.uptimeMillis();
                                         if (seg.floatSamples == null) cutText = filterInterjectionOnly(cutText);
+                                        if (GboardVoiceSelectorSettings.isRuPunctEnabled(appCtx)
+                                                && ReikoRuPunctManager.isModelReady(appCtx)
+                                                && !cutText.isEmpty()) {
+                                            cutText = ReikoRuPunctEngine.restore(appCtx, cutText);
+                                        }
                                         cutText = ReikoTextCorrector.applyPostFilter(appCtx, cutText);
                                         postMs = SystemClock.uptimeMillis() - tPost0;
                                         if (!cutText.isEmpty()) {
@@ -2379,6 +2384,32 @@ public final class ReikoVoiceRouter {
         });
     }
 
+    public static void triggerRuPunctDownload(final Context context, final Runnable onUiRefresh) {
+        if (context == null) return;
+        final Context appCtx = context.getApplicationContext() != null ? context.getApplicationContext() : context;
+        if (ReikoRuPunctManager.isModelReady(appCtx)) {
+            GboardVoiceSelectorSettings.setRuPunctEnabled(appCtx, true);
+            toast(appCtx, "RuPunct ONNX (29 МБ) готова и включена ✓");
+            if (onUiRefresh != null) MAIN.post(onUiRefresh);
+            return;
+        }
+        toast(appCtx, "Скачиваю RuPunct ONNX (~29 МБ)…");
+        ReikoRuPunctManager.downloadAsync(appCtx, new ReikoRuPunctManager.DownloadCallback() {
+            @Override public void onProgress(int pct, String status) {
+                if (onUiRefresh != null) onUiRefresh.run();
+            }
+            @Override public void onSuccess() {
+                GboardVoiceSelectorSettings.setRuPunctEnabled(appCtx, true);
+                toast(appCtx, "RuPunct ONNX готова и включена ✓");
+                if (onUiRefresh != null) onUiRefresh.run();
+            }
+            @Override public void onError(String message) {
+                toast(appCtx, "Ошибка загрузки RuPunct: " + message);
+                if (onUiRefresh != null) onUiRefresh.run();
+            }
+        });
+    }
+
     private static void startInAppTinyAsrDictation(final Context context, final boolean isHoldSmart) {
         final Context appCtx = context.getApplicationContext() != null ? context.getApplicationContext() : context;
         if (!ReikoTinyAsrEngine.isNativeAvailable()) {
@@ -2740,6 +2771,11 @@ public final class ReikoVoiceRouter {
                                 ReikoVoiceLogger.logEvent(appCtx, "2PASS", "skipped", dOff);
                             } catch (Throwable ignored) {}
                         }
+                    }
+                    if (GboardVoiceSelectorSettings.isRuPunctEnabled(appCtx)
+                            && ReikoRuPunctManager.isModelReady(appCtx)
+                            && !finalText.isEmpty()) {
+                        finalText = ReikoRuPunctEngine.restore(appCtx, finalText);
                     }
                     if (GboardVoiceSelectorSettings.isPostFilterEnabled(appCtx)) {
                         finalText = ReikoTextCorrector.applyPostFilter(appCtx, finalText);

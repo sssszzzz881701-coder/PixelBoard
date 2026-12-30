@@ -112,6 +112,8 @@ public final class GboardVoiceSelectorSettings {
     public static final String PREF_MIGRATED_2928 = "pref_reiko_2928_cold_conveyor_migrated";
     public static final String PREF_MIGRATED_2931 = "pref_reiko_2931_min55_migrated";
     public static final boolean DEFAULT_TINYASR_TWO_PASS = true;
+    public static final String PREF_RUPUNCT_ENABLED = "pref_reiko_rupunct_enabled";
+    public static final String PREF_DICT_MIGRATED_2939 = "pref_reiko_2939_dict_merged";
     public static final String ACCENT_TELEGRAM_BLUE = "blue";
     public static final String ACCENT_NEON_PINK = "pink";
     public static final String ENGINE_RAMBLER = "rambler";
@@ -561,7 +563,13 @@ public final class GboardVoiceSelectorSettings {
         if (context == null) return com.akshaykadam.pixelboard.extension.govorun.ReikoTextCorrector.DEFAULT_CUSTOM_DICT;
         SharedPreferences p = prefs(context);
         if (p == null) return com.akshaykadam.pixelboard.extension.govorun.ReikoTextCorrector.DEFAULT_CUSTOM_DICT;
-        return p.getString(PREF_CUSTOM_DICT, com.akshaykadam.pixelboard.extension.govorun.ReikoTextCorrector.DEFAULT_CUSTOM_DICT);
+        String saved = p.getString(PREF_CUSTOM_DICT, com.akshaykadam.pixelboard.extension.govorun.ReikoTextCorrector.DEFAULT_CUSTOM_DICT);
+        if (!p.getBoolean(PREF_DICT_MIGRATED_2939, false)) {
+            String merged = mergeMissingDictRules(saved, com.akshaykadam.pixelboard.extension.govorun.ReikoTextCorrector.DEFAULT_CUSTOM_DICT);
+            p.edit().putString(PREF_CUSTOM_DICT, merged).putBoolean(PREF_DICT_MIGRATED_2939, true).commit();
+            return merged;
+        }
+        return saved;
     }
 
     public static void setCustomDict(Context context, String dict) {
@@ -1284,4 +1292,40 @@ public final class GboardVoiceSelectorSettings {
         SharedPreferences p = prefs(context);
         if (p != null) p.edit().putInt(PREF_TINYASR_TWO_PASS_MIN_SEC, safe).commit();
     }
+
+    // --- 29.39: RuPunct ONNX (29 MB) neural punctuation & expanded dictionary merge ---
+    public static boolean isRuPunctEnabled(Context context) {
+        if (context == null) return true;
+        SharedPreferences p = prefs(context);
+        return p == null || p.getBoolean(PREF_RUPUNCT_ENABLED, true);
+    }
+
+    public static void setRuPunctEnabled(Context context, boolean enabled) {
+        if (context == null) return;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putBoolean(PREF_RUPUNCT_ENABLED, enabled).commit();
+    }
+
+    private static String mergeMissingDictRules(String existing, String defaults) {
+        if (existing == null || existing.trim().isEmpty()) return defaults;
+        if (defaults == null || defaults.trim().isEmpty()) return existing;
+        java.util.HashSet<String> keys = new java.util.HashSet<String>();
+        for (String line : existing.split("\r?\n")) {
+            int eq = line.indexOf('=');
+            if (eq > 0) keys.add(line.substring(0, eq).trim().toLowerCase(java.util.Locale.ROOT));
+        }
+        StringBuilder sb = new StringBuilder(existing.trim());
+        for (String line : defaults.split("\r?\n")) {
+            int eq = line.indexOf('=');
+            if (eq > 0) {
+                String k = line.substring(0, eq).trim().toLowerCase(java.util.Locale.ROOT);
+                if (!k.isEmpty() && !keys.contains(k)) {
+                    sb.append('\n').append(line.trim());
+                    keys.add(k);
+                }
+            }
+        }
+        return sb.toString();
+    }
+
 }

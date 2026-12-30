@@ -3396,6 +3396,36 @@ public final class GboardPatchesSettingsActivity extends Activity
                                     });
                                 }
                             }));
+                    boolean ruPunctReady = com.akshaykadam.pixelboard.extension.govorun.ReikoRuPunctManager.isModelReady(ctx);
+                    boolean ruPunctOn = GboardVoiceSelectorSettings.isRuPunctEnabled(ctx);
+                    dlRows.add(new GboardPatchesSettingsContract.CommandRow(
+                            ruPunctReady
+                                    ? ("RuPunct ONNX (29 МБ): готова ✓" + (ruPunctOn ? " [ВКЛ]" : " [ВЫКЛ]"))
+                                    : (com.akshaykadam.pixelboard.extension.govorun.ReikoRuPunctManager.isDownloading()
+                                            ? ("Загрузка RuPunct: " + com.akshaykadam.pixelboard.extension.govorun.ReikoRuPunctManager.getProgressPct() + "%…")
+                                            : "Скачать RuPunct ONNX (~29 МБ, нейропунктуация)"),
+                            ruPunctReady
+                                    ? ("Мгновенная расстановка запятых, точек, вопросов, тире и заглавных букв (~30 мс). Занято ~"
+                                            + Math.max(1L, com.akshaykadam.pixelboard.extension.govorun.ReikoRuPunctManager.getInstalledBytes(ctx) / (1024L * 1024L)) + " МБ.")
+                                    : "Лёгкая INT8-модель (ekhodzitsky/rupunct-small-onnx, MIT) для пунктуации после TinyASR и GigaAM-v4.",
+                            true,
+                            () -> ReikoVoiceRouter.triggerRuPunctDownload(ctx, this::renderCurrentScreenSafely)));
+                    if (ruPunctReady) {
+                        dlRows.add(new GboardPatchesSettingsContract.CommandRow(
+                                "Удалить файлы RuPunct ONNX",
+                                "Освободит ~31 МБ на диске.",
+                                true,
+                                () -> new AlertDialog.Builder(ctx)
+                                        .setTitle("Удалить RuPunct ONNX?")
+                                        .setMessage("Освободит ~31 МБ на диске. Словарь и базовый пост-фильтр продолжат работать.")
+                                        .setPositiveButton("Удалить", (d, w) -> {
+                                            com.akshaykadam.pixelboard.extension.govorun.ReikoRuPunctManager.deleteModel(ctx);
+                                            Toast.makeText(ctx, "Файлы RuPunct удалены", Toast.LENGTH_SHORT).show();
+                                            renderCurrentScreenSafely();
+                                        })
+                                        .setNegativeButton("Отмена", null)
+                                        .show()));
+                    }
 
                     boolean twoPassOn = GboardVoiceSelectorSettings.isTinyAsrTwoPassEnabled(ctx);
                     int twoPassMinSec = GboardVoiceSelectorSettings.getTinyAsrTwoPassMinSec(ctx);
@@ -3768,6 +3798,23 @@ public final class GboardPatchesSettingsActivity extends Activity
                             GboardPatchesSettingsContract.StatusTone.INFO));
 
                     List<GboardPatchesSettingsContract.Row> commonRows = new ArrayList<GboardPatchesSettingsContract.Row>();
+                    boolean rpReadyPipe = com.akshaykadam.pixelboard.extension.govorun.ReikoRuPunctManager.isModelReady(ctx);
+                    boolean rpOnPipe = GboardVoiceSelectorSettings.isRuPunctEnabled(ctx);
+                    commonRows.add(new GboardPatchesSettingsContract.SwitchRow(
+                            "Нейропунктуация RuPunct (29 МБ, ~30 мс)",
+                            rpReadyPipe
+                                    ? "Автоматически расставляет запятые, точки, вопросы, тире и заглавные буквы после TinyASR и GigaAM-v4."
+                                    : "Модель (~29 МБ) ещё не скачана — нажми пункт ниже или в «Движки диктовки», чтобы загрузить.",
+                            rpOnPipe,
+                            true,
+                            checked -> {
+                                GboardVoiceSelectorSettings.setRuPunctEnabled(ctx, checked);
+                                if (checked && !com.akshaykadam.pixelboard.extension.govorun.ReikoRuPunctManager.isModelReady(ctx)) {
+                                    ReikoVoiceRouter.triggerRuPunctDownload(ctx, this::renderCurrentScreenSafely);
+                                } else {
+                                    renderCurrentScreenSafely();
+                                }
+                            }));
                     List<GboardPatchesSettingsContract.Row> gigaOnlyRows = new ArrayList<GboardPatchesSettingsContract.Row>();
 
                     buildRootScreen();
@@ -5263,10 +5310,10 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> aboutRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Версия сборки: (261230-0648-29.38-TINY) Рэйко",
+                "Версия сборки: (261230-0730-29.39-TINY) Рэйко",
                 "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
                 true,
-                () -> Toast.makeText(context, "Рэйко 261230-0648-29.38-TINY • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+                () -> Toast.makeText(context, "Рэйко 261230-0730-29.39-TINY • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
 
         // 0925-20: Clean thematic grouping + live 3-variant menu switcher (Табы / Хаб 2×2 / Аккордеон)
         String curLayout = GboardVoiceSelectorSettings.getSettingsLayout(context);
