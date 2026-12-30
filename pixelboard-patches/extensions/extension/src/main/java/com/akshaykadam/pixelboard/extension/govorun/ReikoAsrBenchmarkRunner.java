@@ -48,7 +48,7 @@ import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 
 /**
- * 29.37-BENCH: Hybrid automated ASR benchmark & dictionary calibration runner (TinyASR vs GigaAM-v4).
+ * 29.38-BENCH: Hybrid automated ASR benchmark & dictionary calibration runner (TinyASR vs GigaAM-v4).
  * - Built-in compact starter pack (5 modern Russian topics + manifest.json inside APK assets/bench/).
  * - External ZIP pack loader from Downloads/ReikoBench/packs/ or Downloads/ReikoBench/ (no APK rebuild needed).
  * - Modes: A (direct PCM16), B (Speaker -> Mic), C (External TV/Cast/BT -> Mic).
@@ -60,6 +60,7 @@ public final class ReikoAsrBenchmarkRunner {
     public static final int MODE_C_ONLY = 4;
     public static final int MODE_AB = 3;
     public static final int MODE_ALL = 7;
+    public static final int MODE_AUTO_SWEEP = 8; // 29.38: Automatic A/B (Before vs After + Shift ±) calibration
 
     private static final int SAMPLE_RATE = 16000;
     private static final int CHUNK_160MS_BYTES = 5120; // 160 ms @ 16kHz PCM16 mono
@@ -180,7 +181,8 @@ public final class ReikoAsrBenchmarkRunner {
         out.add(new PackSource(true, "🗺️ 3. Региональные слова РФ (4 трека)", null, null, "bench/manifest_pack02.json"));
         out.add(new PackSource(true, "🌻 4. Ростовский акцент и говор (4 трека)", null, null, "bench/manifest_pack03.json"));
         out.add(new PackSource(true, "⚡ 5. Быстрый словарь RU + EN + Китай (3 трека)", null, null, "bench/manifest_pack04.json"));
-        out.add(new PackSource(true, "🚀 ВСЁ СРАЗУ — все 5 паков (20 треков)", null, null, "bench/manifest_all.json"));
+        out.add(new PackSource(true, "🔊 6. Шум, перебивания, эхо и числа (5 треков)", null, null, "bench/manifest_pack05.json"));
+        out.add(new PackSource(true, "🚀 ВСЁ СРАЗУ — все 6 паков (25 треков)", null, null, "bench/manifest_all.json"));
         Set<String> seenNames = new LinkedHashSet<>();
 
         // 1. MediaStore.Downloads scan (works reliably on Android 10–16 without broad storage perms)
@@ -258,12 +260,12 @@ public final class ReikoAsrBenchmarkRunner {
 
         new Thread(() -> {
             String ts = new SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(new Date());
-            String folderName = "29.37_BENCH_" + ts;
+            String folderName = "29.38_BENCH_" + ts;
             List<JSONObject> entries = new ArrayList<>();
             Map<String, byte[]> outFiles = new LinkedHashMap<>();
             StringBuilder summary = new StringBuilder();
             StringBuilder csv = new StringBuilder();
-            csv.append("idx,mode,pack_id,case_id,category,engine,dur_ms,decode_ms,rtf,wer_pct,cer_pct,missed_terms,rms_avg,peak_abs,silent_ratio,ram_mb,error\n");
+            csv.append("idx,mode,pack_id,case_id,category,engine,dur_ms,decode_ms,rtf,wer_pct,cer_pct,term_recall_pct,missed_terms,rms_avg,peak_abs,silent_ratio,ram_mb,error\n");
 
             int stepIdx = 0;
             boolean tinyReady = ReikoTinyAsrEngine.isNativeAvailable() && ReikoTinyAsrManager.isModelReady(appCtx);
@@ -288,10 +290,60 @@ public final class ReikoAsrBenchmarkRunner {
                 return;
             }
 
-            postProgress(cb, "Старт 29.37-BENCH · Пак: " + pack.packName + " (" + pack.cases.size() + " треков)\n"
+            postProgress(cb, "Старт 29.38-BENCH · Пак: " + pack.packName + " (" + pack.cases.size() + " треков)\n"
                     + "TinyASR: " + tinyReady + " | GigaAM-v4: " + gigaReady);
 
             try {
+                // 29.38 Auto-Calibration Sweep (Baseline + Shift ± on clean PCM16 — no manual sliders needed!)
+                if ((mode & MODE_AUTO_SWEEP) != 0 && !cancelRequested) {
+                    for (BenchCase bc : pack.cases) {
+                        if (cancelRequested) break;
+                        postProgress(cb, "Авто-калибровка ± : " + bc.label + "…");
+                        byte[] pcm;
+                        try {
+                            pcm = loadWavPcm16(appCtx, bc);
+                        } catch (Throwable t) {
+                            stepIdx++;
+                            recordError(entries, outFiles, csv, stepIdx, "S_sweep", pack, bc, "audio_load", t.getMessage());
+                            continue;
+                        }
+                        int durMs = (int) ((pcm.length / 2L) * 1000L / SAMPLE_RATE);
+                        AudioStats st = computeStats(pcm);
+                        if (tinyReady && !cancelRequested) {
+                            Object[][] tinyVariants = new Object[][]{
+                                    {"tiny_base", 0, 1.8f, true},
+                                    {"tiny_beam2", 2, 1.8f, true},
+                                    {"tiny_ctx24", 0, 2.4f, true},
+                                    {"tiny_noagc", 0, 1.8f, false}
+                            };
+                            for (Object[] v : tinyVariants) {
+                                if (cancelRequested) break;
+                                String vName = (String) v[0];
+                                int vBeam = (Integer) v[1];
+                                float vCtx = (Float) v[2];
+                                boolean vAgc = (Boolean) v[3];
+                                stepIdx++;
+                                postProgress(cb, "Калибровка [" + stepIdx + "]: " + bc.label + " → " + vName + "…");
+                                JSONObject obj = runTinyPassTuned(appCtx, stepIdx, "S_sweep", pack, bc, pcm, durMs, st, vName, vBeam, vCtx, vAgc);
+                                addEntry(entries, outFiles, csv, obj, stepIdx, "S_sweep", pack.packId, bc, vName);
+                            }
+                        }
+                        if (gigaReady && !cancelRequested) {
+                            stepIdx++;
+                            postProgress(cb, "Калибровка [" + stepIdx + "]: " + bc.label + " → giga_raw…");
+                            JSONObject rawObj = runGigaPassTuned(appCtx, stepIdx, "S_sweep", pack, bc, pcm, durMs, st, "giga_raw", false);
+                            addEntry(entries, outFiles, csv, rawObj, stepIdx, "S_sweep", pack.packId, bc, "giga_raw");
+
+                            if (!cancelRequested) {
+                                stepIdx++;
+                                postProgress(cb, "Калибровка [" + stepIdx + "]: " + bc.label + " → giga_post…");
+                                JSONObject postObj = runGigaPassTuned(appCtx, stepIdx, "S_sweep", pack, bc, pcm, durMs, st, "giga_post", true);
+                                addEntry(entries, outFiles, csv, postObj, stepIdx, "S_sweep", pack.packId, bc, "giga_post");
+                            }
+                        }
+                    }
+                }
+
                 // Stage A: Direct PCM16 replay (clean signal, no AEC, no room noise)
                 if ((mode & MODE_A_ONLY) != 0 && !cancelRequested) {
                     for (BenchCase bc : pack.cases) {
@@ -404,7 +456,7 @@ public final class ReikoAsrBenchmarkRunner {
                 RUNNING.set(false);
             }
 
-            summary.append("=== REIPIXELBOARD 29.37-BENCH (HYBRID) ===\n");
+            summary.append("=== REIPIXELBOARD 29.38-BENCH (HYBRID) ===\n");
             summary.append("Пак: ").append(pack.packName).append(" [").append(pack.packId).append(" · ").append(pack.sourceKind).append("]\n");
             summary.append("Папка: Downloads/ReikoBench/").append(folderName).append("/\n");
             summary.append("Устройство: ").append(Build.MANUFACTURER).append(" ").append(Build.MODEL)
@@ -567,11 +619,17 @@ public final class ReikoAsrBenchmarkRunner {
     }
 
     private static JSONObject runTinyPass(Context ctx, int idx, String mode, LoadedPack pack, BenchCase bc, byte[] pcm, int durMs, AudioStats st) {
-        JSONObject obj = baseJson(idx, mode, pack, bc, "tinyasr", durMs, st);
+        return runTinyPassTuned(ctx, idx, mode, pack, bc, pcm, durMs, st, "tinyasr", 0, 1.8f, true);
+    }
+
+    private static JSONObject runTinyPassTuned(Context ctx, int idx, String mode, LoadedPack pack, BenchCase bc,
+                                               byte[] pcm, int durMs, AudioStats st,
+                                               String engineTag, int beam, float ctxScore, boolean agcOn) {
+        JSONObject obj = baseJson(idx, mode, pack, bc, engineTag, durMs, st);
         long t0 = SystemClock.uptimeMillis();
         ReikoTinyAsrEngine.Session session = null;
         try {
-            session = ReikoTinyAsrEngine.Session.open(ctx, "ru");
+            session = ReikoTinyAsrEngine.Session.open(ctx, "ru", beam, false, ctxScore, agcOn);
             if (session == null) {
                 obj.put("error", "tinyasr_session_null");
                 return obj;
@@ -599,7 +657,13 @@ public final class ReikoAsrBenchmarkRunner {
     }
 
     private static JSONObject runGigaPass(Context ctx, int idx, String mode, LoadedPack pack, BenchCase bc, byte[] pcm, int durMs, AudioStats st) {
-        JSONObject obj = baseJson(idx, mode, pack, bc, "gigaam", durMs, st);
+        return runGigaPassTuned(ctx, idx, mode, pack, bc, pcm, durMs, st, "gigaam", false);
+    }
+
+    private static JSONObject runGigaPassTuned(Context ctx, int idx, String mode, LoadedPack pack, BenchCase bc,
+                                               byte[] pcm, int durMs, AudioStats st,
+                                               String engineTag, boolean applyPostFilter) {
+        JSONObject obj = baseJson(idx, mode, pack, bc, engineTag, durMs, st);
         long t0 = SystemClock.uptimeMillis();
         try {
             StringBuilder out = new StringBuilder();
@@ -621,7 +685,11 @@ public final class ReikoAsrBenchmarkRunner {
             }
             long decodeMs = SystemClock.uptimeMillis() - t0;
             obj.put("segments", segs);
-            fillMetrics(obj, bc, out.toString().trim(), decodeMs, durMs, getProcessPssMb(ctx));
+            String finalHyp = out.toString().trim();
+            if (applyPostFilter && !finalHyp.isEmpty()) {
+                finalHyp = ReikoTextCorrector.applyPostFilter(ctx, finalHyp);
+            }
+            fillMetrics(obj, bc, finalHyp, decodeMs, durMs, getProcessPssMb(ctx));
         } catch (Throwable t) {
             try { obj.put("error", String.valueOf(t.getMessage())); } catch (Throwable ignored) {}
         }
@@ -783,8 +851,8 @@ public final class ReikoAsrBenchmarkRunner {
         Intent intent = new Intent(Intent.ACTION_SEND);
         intent.setType("application/zip");
         intent.putExtra(Intent.EXTRA_STREAM, zipUri);
-        intent.putExtra(Intent.EXTRA_SUBJECT, "ReikoBench 29.37-BENCH");
-        intent.putExtra(Intent.EXTRA_TEXT, summaryText != null ? summaryText : "ReikoBench 29.37-BENCH");
+        intent.putExtra(Intent.EXTRA_SUBJECT, "ReikoBench 29.38-BENCH");
+        intent.putExtra(Intent.EXTRA_TEXT, summaryText != null ? summaryText : "ReikoBench 29.38-BENCH");
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
         ctx.startActivity(Intent.createChooser(intent, "Поделиться отчётом ReikoBench ZIP"));
     }
@@ -851,6 +919,11 @@ public final class ReikoAsrBenchmarkRunner {
             o.put("rtf", Math.round(rtf * 1000.0) / 1000.0);
             o.put("wer_pct", wer < 0 ? -1.0 : Math.round(wer * 100.0) / 100.0);
             o.put("cer_pct", cer < 0 ? -1.0 : Math.round(cer * 100.0) / 100.0);
+            int totalTerms = bc.targetTerms != null ? bc.targetTerms.size() : 0;
+            double termRecall = totalTerms > 0
+                    ? Math.round(((double) (totalTerms - missedTerms.length()) * 1000.0) / totalTerms) / 10.0
+                    : 100.0;
+            o.put("term_recall_pct", termRecall);
             o.put("missed_terms", missedTerms);
             o.put("missed_terms_count", missedTerms.length());
             o.put("ram_pss_mb", Math.round(ramMb * 10.0) / 10.0);
@@ -863,10 +936,11 @@ public final class ReikoAsrBenchmarkRunner {
         entries.add(o);
         String name = String.format(Locale.US, "runs/%02d_%s_%s_%s.json", idx, mode, bc.id, engine);
         files.put(name, o.toString().getBytes(StandardCharsets.UTF_8));
-        csv.append(String.format(Locale.US, "%d,%s,%s,%s,%s,%s,%d,%d,%.3f,%.2f,%.2f,%d,%d,%d,%.3f,%.1f,%s\n",
+        csv.append(String.format(Locale.US, "%d,%s,%s,%s,%s,%s,%d,%d,%.3f,%.2f,%.2f,%.1f,%d,%d,%d,%.3f,%.1f,%s\n",
                 idx, mode, packId.replace(',', '_'), bc.id, bc.category.replace(',', '_'), engine,
                 o.optInt("dur_ms"), o.optLong("decode_ms"), o.optDouble("rtf", 0),
                 o.optDouble("wer_pct", -1), o.optDouble("cer_pct", -1),
+                o.optDouble("term_recall_pct", 100.0),
                 o.optInt("missed_terms_count", 0),
                 o.optInt("rms_avg"), o.optInt("peak_abs"), o.optDouble("silent_ratio", 0),
                 o.optDouble("ram_pss_mb", 0),

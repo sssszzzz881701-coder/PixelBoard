@@ -63,7 +63,16 @@ public final class ReikoTextCorrector {
             + "амафонов = омофонов\n"
             + "с нилс = СНИЛС\n"
             + "с neils = СНИЛС\n"
-            + "police oms = полис ОМС";
+            + "police oms = полис ОМС\n"
+            + "кешбэк = кэшбэк\n"
+            + "хуавей = Huawei\n"
+            + "хуавэй = Huawei\n"
+            + "вайлдбериз = Wildberries\n"
+            + "вайлдберриз = Wildberries\n"
+            + "вайлдберрис = Wildberries\n"
+            + "кьюар = QR\n"
+            + "кюар = QR\n"
+            + "кью ар = QR";
 
     private static final Locale RU = new Locale("ru", "RU");
 
@@ -109,7 +118,7 @@ public final class ReikoTextCorrector {
     private static final Pattern SENTENCE_START = Pattern.compile("([.!?]\\s+)([\\p{L}])");
     private static final Pattern CLAUSE_CONJ = Pattern.compile(
             "(?iu)([^,.;:!?\\n])\\s+(но|однако|потому\\s+что|чтобы|который|которая|которое|которые)(?![\\p{L}\\p{N}])");
-        // 29.37: Fix mid-sentence random capitalization artifacts on common Russian words after chunk joins
+        // 29.38: Fix mid-sentence random capitalization artifacts on common Russian words after chunk joins
     private static final Pattern MID_SENTENCE_RANDOM_CAP = Pattern.compile(
             "(?u)(?<=[\\p{L}\\p{N},;:\\-—]\\s)(Звучит|Утекает|Прям|Думаю|Посмотрим|Значит|Просто|Очень|Только|Короче|Вообще|Конечно|Наверное|Получается|То|Это|Вот|Там|Тут|Здесь|Теперь|Потом|Когда|Потому|Чтобы|Если|Или|Хотя|Даже|Уже|Ещё|Тоже|Также)(?![\\p{L}\\p{N}])");
 
@@ -229,14 +238,14 @@ public final class ReikoTextCorrector {
      * "чтобы она, чтобы она" -> "чтобы она"), preserving intentional greetings like "Привет, привет".
      */
     /**
-     * 29.37: Lowercases common Russian words accidentally capitalized mid-sentence on ASR chunk boundaries.
+     * 29.38: Lowercases common Russian words accidentally capitalized mid-sentence on ASR chunk boundaries.
      */
 
     private static final Pattern LIST_INTRO_COLON = Pattern.compile(
             "(?iu)(список|пункты|план|задачи|купить|нужно|надо|шаги|варианты|итоги|плюсы|минусы|перечень)\\s*:\\s*([^\\n]+)$");
 
     /**
-     * 29.37: Instant (0 ms) deterministic bullet-list formatter.
+     * 29.38: Instant (0 ms) deterministic bullet-list formatter.
      * Formats dictated lists like "список: пункт а, пункт б, пункт в" into clean lines with "- ".
      * Conservative: requires >= 3 concise comma/semicolon-separated items after a list-cue colon.
      */

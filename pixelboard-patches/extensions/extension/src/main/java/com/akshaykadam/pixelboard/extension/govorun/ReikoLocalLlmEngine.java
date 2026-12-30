@@ -9,7 +9,7 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * 29.37: Lightweight No-Op LLM facade for TINYASR_TEST and BENCH builds.
+ * 29.38: Lightweight No-Op LLM facade for TINYASR_TEST and BENCH builds.
  * Local llama.cpp runtime, Jackson and GGUF downloads are completely stripped at build level
  * to keep APK slim, fast and free of RAM spikes / 4-9s inference stalls.
  */
@@ -63,7 +63,7 @@ public final class ReikoLocalLlmEngine {
     }
 
     public static String describeModel(String modelId) {
-        return "Отключено в сборке 29.37 (только правила 0 мс)";
+        return "Отключено в сборке 29.38 (только правила 0 мс)";
     }
 
     public static File getActiveModelFile(Context ctx) {
@@ -75,7 +75,7 @@ public final class ReikoLocalLlmEngine {
     }
 
     public static String getLastLlamaInitError() {
-        return "LLM stripped in 29.37 build";
+        return "LLM stripped in 29.38 build";
     }
 
     public static boolean isDownloading() {
@@ -99,7 +99,7 @@ public final class ReikoLocalLlmEngine {
     }
 
     public static String getStatusSummary(Context ctx) {
-        return "Отключена в сборке 29.37 (лёгкий режим без llama.cpp, словарь 0 мс)";
+        return "Отключена в сборке 29.38 (лёгкий режим без llama.cpp, словарь 0 мс)";
     }
 
     public static void prewarmPageCacheAsync(final Context ctx) {
@@ -132,7 +132,7 @@ public final class ReikoLocalLlmEngine {
 
     public static void downloadActiveModelAsync(final Context ctx, final DownloadListener listener) {
         if (listener != null) {
-            MAIN.post(() -> listener.onError("Локальная LLM вырезана из этой сборки (29.37). Используй ветку LLM_TEST, если нужна LLM."));
+            MAIN.post(() -> listener.onError("Локальная LLM вырезана из этой сборки (29.38). Используй ветку LLM_TEST, если нужна LLM."));
         }
     }
 

@@ -370,7 +370,7 @@ public final class ReikoGigaAmEngine {
 
 
     /**
-     * 29.37: Smart silence-valley splitter for long PCM16 buffers (16 kHz mono, 32000 B/s).
+     * 29.38: Smart silence-valley splitter for long PCM16 buffers (16 kHz mono, 32000 B/s).
      * Avoids cutting words in half at the 22s boundary by scanning a +-2.5s window in 40ms frames
      * for the lowest-RMS quiet valley.
      */

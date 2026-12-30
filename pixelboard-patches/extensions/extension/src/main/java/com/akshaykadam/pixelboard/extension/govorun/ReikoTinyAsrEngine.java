@@ -73,12 +73,15 @@ public final class ReikoTinyAsrEngine {
 
     public static final class Session {
         private long ptr;
+        private final boolean agcEnabled;
+        private float smoothedAgcGain = 1.0f;
         private final StringBuilder committed = new StringBuilder();
         private String lastOpen = "";
         private String lastTail = "";
 
-        private Session(long ptr) {
+        private Session(long ptr, boolean agcEnabled) {
             this.ptr = ptr;
+            this.agcEnabled = agcEnabled;
         }
 
         private static final String BASE_RU_TECH_HOTWORDS =
@@ -89,10 +92,17 @@ public final class ReikoTinyAsrEngine {
         }
 
         /**
-         * 29.37: Tunable TinyASR session with built-in RU/tech context biasing and selectable beam/lowCpu.
+         * 29.38: Tunable TinyASR session with built-in RU/tech context biasing and selectable beam/lowCpu.
          * Pass beam=2 for snappy live 1st-pass preview when GigaAM-v4 2-Pass is active; beam=0 (default 4) for solo mode.
          */
         public static Session open(Context ctx, String langCode, int beam, boolean lowCpu) {
+            return open(ctx, langCode, beam, lowCpu, 1.8f, true);
+        }
+
+        /**
+         * 29.38: Full sweepable TinyASR session (beam, lowCpu, contextScore, agcEnabled).
+         */
+        public static Session open(Context ctx, String langCode, int beam, boolean lowCpu, float contextScore, boolean agcEnabled) {
             long model = getOrInitModel(ctx);
             if (model == 0L) return null;
             long sPtr = ReikoTinyAsrNative.nativeSessionNew(model, langCode, beam, lowCpu);
@@ -100,22 +110,24 @@ public final class ReikoTinyAsrEngine {
                 ReikoVoiceLogger.log(ctx, "ERR", "tinyasr_session: " + ReikoTinyAsrNative.nativeLastError());
                 return null;
             }
-            StringBuilder cleanHw = new StringBuilder(BASE_RU_TECH_HOTWORDS);
-            String hw = GboardVoiceSelectorSettings.getGigaAmHotwords(ctx);
-            if (hw != null && !hw.trim().isEmpty()) {
-                for (String rawLine : hw.split("\r?\n")) {
-                    String line = rawLine.trim();
-                    if (line.isEmpty() || line.startsWith("#")) continue;
-                    int eq = line.indexOf('=');
-                    String term = (eq >= 0) ? line.substring(eq + 1).trim() : line;
-                    term = term.replace(';', ' ').trim();
-                    if (!term.isEmpty()) {
-                        cleanHw.append(' ').append(term);
+            if (contextScore > 0.01f) {
+                StringBuilder cleanHw = new StringBuilder(BASE_RU_TECH_HOTWORDS);
+                String hw = GboardVoiceSelectorSettings.getGigaAmHotwords(ctx);
+                if (hw != null && !hw.trim().isEmpty()) {
+                    for (String rawLine : hw.split("\r?\n")) {
+                        String line = rawLine.trim();
+                        if (line.isEmpty() || line.startsWith("#")) continue;
+                        int eq = line.indexOf('=');
+                        String term = (eq >= 0) ? line.substring(eq + 1).trim() : line;
+                        term = term.replace(';', ' ').trim();
+                        if (term.length() >= 3) {
+                            cleanHw.append(' ').append(term);
+                        }
                     }
                 }
+                ReikoTinyAsrNative.nativeSessionSetContext(sPtr, cleanHw.toString(), null, null, contextScore);
             }
-            ReikoTinyAsrNative.nativeSessionSetContext(sPtr, cleanHw.toString(), null, null, 1.8f);
-            return new Session(sPtr);
+            return new Session(sPtr, agcEnabled);
         }
 
         public void pushPcm16(byte[] pcm, int byteLen, LiveListener listener) {
@@ -128,15 +140,29 @@ public final class ReikoTinyAsrEngine {
                 sumSq += (long) s * (long) s;
                 f[i] = s / 32768.0f;
             }
-            // 29.37: Gentle Soft-AGC for quiet speech (120 <= rms < 900 -> boost toward ~1500, max 2.8x, soft clip 0.95)
-            double rms = n > 0 ? Math.sqrt((double) sumSq / n) : 0.0;
-            if (rms >= 120.0 && rms < 900.0) {
-                float gain = (float) Math.min(2.8, 1500.0 / rms);
-                for (int i = 0; i < n; i++) {
-                    float v = f[i] * gain;
-                    if (v > 0.95f) v = 0.95f;
-                    else if (v < -0.95f) v = -0.95f;
-                    f[i] = v;
+            // 29.38: VAD-gated Soft-AGC with ITU-T G.169 rise-rate cap (<= 10 dB/s) and fast peak release
+            if (agcEnabled && n > 0) {
+                double rms = Math.sqrt((double) sumSq / n);
+                double chunkSec = n / 16000.0;
+                float maxRiseRatio = (float) Math.pow(10.0, (10.0 * chunkSec) / 20.0); // <= 10 dB/s
+                if (rms >= 220.0) { // speech-gated: never pump silence/room noise!
+                    float desired = (rms < 1100.0) ? (float) Math.min(2.8, 1600.0 / rms) : 1.0f;
+                    if (desired > smoothedAgcGain) {
+                        smoothedAgcGain = Math.min(desired, smoothedAgcGain * maxRiseRatio);
+                    } else {
+                        smoothedAgcGain = desired; // fast fall on loud speech
+                    }
+                } else {
+                    // Gently relax toward 1.0 during silence so background noise isn't amplified
+                    smoothedAgcGain = Math.max(1.0f, smoothedAgcGain * 0.96f);
+                }
+                if (smoothedAgcGain > 1.02f) {
+                    for (int i = 0; i < n; i++) {
+                        float v = f[i] * smoothedAgcGain;
+                        if (v > 0.95f) v = 0.95f;
+                        else if (v < -0.95f) v = -0.95f;
+                        f[i] = v;
+                    }
                 }
             }
             String json = ReikoTinyAsrNative.nativeSessionPush(ptr, f, n);
