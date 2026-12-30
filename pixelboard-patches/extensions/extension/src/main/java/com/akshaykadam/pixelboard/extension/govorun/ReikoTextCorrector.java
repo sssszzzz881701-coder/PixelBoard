@@ -49,7 +49,21 @@ public final class ReikoTextCorrector {
             + "джимимини = Gemini\n"
             + "джиминай = Gemini\n"
             + "доминай = Gemini\n"
-            + "джимимина = Gemini";
+            + "джимимина = Gemini\n"
+            + "экспорт vaf = экспорт WAV\n"
+            + "экспорт waf = экспорт WAV\n"
+            + "hot wards = hotwords\n"
+            + "hot words = hotwords\n"
+            + "int 8 = INT8\n"
+            + "json манифесте = JSON-манифесте\n"
+            + "промт = промпт\n"
+            + "баг фикс = багфикс\n"
+            + "шорсы = шортсы\n"
+            + "хозяишки = хозяюшки\n"
+            + "амафонов = омофонов\n"
+            + "с нилс = СНИЛС\n"
+            + "с neils = СНИЛС\n"
+            + "police oms = полис ОМС";
 
     private static final Locale RU = new Locale("ru", "RU");
 
@@ -95,7 +109,7 @@ public final class ReikoTextCorrector {
     private static final Pattern SENTENCE_START = Pattern.compile("([.!?]\\s+)([\\p{L}])");
     private static final Pattern CLAUSE_CONJ = Pattern.compile(
             "(?iu)([^,.;:!?\\n])\\s+(но|однако|потому\\s+что|чтобы|который|которая|которое|которые)(?![\\p{L}\\p{N}])");
-        // 29.36: Fix mid-sentence random capitalization artifacts on common Russian words after chunk joins
+        // 29.37: Fix mid-sentence random capitalization artifacts on common Russian words after chunk joins
     private static final Pattern MID_SENTENCE_RANDOM_CAP = Pattern.compile(
             "(?u)(?<=[\\p{L}\\p{N},;:\\-—]\\s)(Звучит|Утекает|Прям|Думаю|Посмотрим|Значит|Просто|Очень|Только|Короче|Вообще|Конечно|Наверное|Получается|То|Это|Вот|Там|Тут|Здесь|Теперь|Потом|Когда|Потому|Чтобы|Если|Или|Хотя|Даже|Уже|Ещё|Тоже|Также)(?![\\p{L}\\p{N}])");
 
@@ -204,6 +218,7 @@ public final class ReikoTextCorrector {
         s = collapseStutters(s);
         s = fixMidSentenceRandomCaps(s);
         s = formatBoundaries(s);
+        s = formatDictatedList(s);
         if (isPhantomArtifact(s)) return "";
         s = applyPunctuationMode(ctx, s);
         return s;
@@ -214,8 +229,38 @@ public final class ReikoTextCorrector {
      * "чтобы она, чтобы она" -> "чтобы она"), preserving intentional greetings like "Привет, привет".
      */
     /**
-     * 29.36: Lowercases common Russian words accidentally capitalized mid-sentence on ASR chunk boundaries.
+     * 29.37: Lowercases common Russian words accidentally capitalized mid-sentence on ASR chunk boundaries.
      */
+
+    private static final Pattern LIST_INTRO_COLON = Pattern.compile(
+            "(?iu)(список|пункты|план|задачи|купить|нужно|надо|шаги|варианты|итоги|плюсы|минусы|перечень)\\s*:\\s*([^\\n]+)$");
+
+    /**
+     * 29.37: Instant (0 ms) deterministic bullet-list formatter.
+     * Formats dictated lists like "список: пункт а, пункт б, пункт в" into clean lines with "- ".
+     * Conservative: requires >= 3 concise comma/semicolon-separated items after a list-cue colon.
+     */
+    public static String formatDictatedList(String input) {
+        if (input == null || input.indexOf(':') < 0) return input == null ? "" : input;
+        Matcher m = LIST_INTRO_COLON.matcher(input);
+        if (!m.find()) return input;
+        String tail = m.group(2).trim();
+        if (tail.length() < 8 || tail.length() > 260) return input;
+        // Strip trailing period before splitting items
+        boolean hadTrailingDot = tail.endsWith(".");
+        String cleanTail = hadTrailingDot ? tail.substring(0, tail.length() - 1).trim() : tail;
+        String[] rawItems = cleanTail.split("\\s*(?:,|;|\\s+и\\s+)\\s*");
+        if (rawItems.length < 3) return input;
+        StringBuilder formatted = new StringBuilder();
+        formatted.append(input, 0, m.start(2));
+        for (String raw : rawItems) {
+            String item = raw.trim();
+            if (item.isEmpty() || item.length() > 65) return input;
+            formatted.append("\n- ").append(item);
+        }
+        return formatted.toString().trim();
+    }
+
     public static String fixMidSentenceRandomCaps(String input) {
         if (input == null || input.length() < 4) return input == null ? "" : input;
         Matcher m = MID_SENTENCE_RANDOM_CAP.matcher(input);

@@ -368,6 +368,47 @@ public final class ReikoGigaAmEngine {
         }
     }
 
+
+    /**
+     * 29.37: Smart silence-valley splitter for long PCM16 buffers (16 kHz mono, 32000 B/s).
+     * Avoids cutting words in half at the 22s boundary by scanning a +-2.5s window in 40ms frames
+     * for the lowest-RMS quiet valley.
+     */
+    public static int findQuietSplitOffset(byte[] pcm, int startOffset, int targetMaxBytes) {
+        if (pcm == null) return 0;
+        int remaining = pcm.length - startOffset;
+        if (remaining <= targetMaxBytes) {
+            return pcm.length;
+        }
+        int frameBytes = 1280; // 40 ms @ 16 kHz PCM16 mono
+        int minOffset = Math.max(startOffset + 32000 * 12, startOffset + targetMaxBytes - 32000 * 2 - 16000); // target - 2.5s
+        int maxOffset = Math.min(pcm.length - frameBytes, startOffset + targetMaxBytes + 16000); // target + 0.5s
+        if (minOffset >= maxOffset) {
+            int fallback = Math.min(pcm.length, startOffset + targetMaxBytes);
+            return fallback & ~1;
+        }
+        int bestPos = (startOffset + targetMaxBytes) & ~1;
+        double bestRms = Double.MAX_VALUE;
+        for (int pos = (minOffset & ~1); pos <= maxOffset; pos += frameBytes) {
+            int end = Math.min(pcm.length, pos + frameBytes);
+            long sumSq = 0L;
+            int cnt = 0;
+            for (int i = pos; i + 1 < end; i += 2) {
+                short s = (short) ((pcm[i] & 0xFF) | (pcm[i + 1] << 8));
+                sumSq += (long) s * (long) s;
+                cnt++;
+            }
+            if (cnt > 0) {
+                double rms = Math.sqrt((double) sumSq / cnt);
+                if (rms < bestRms) {
+                    bestRms = rms;
+                    bestPos = (pos + (end - pos) / 2) & ~1;
+                }
+            }
+        }
+        return Math.max(startOffset + 3200, Math.min(pcm.length, bestPos));
+    }
+
     public static String decodePcm16(Context ctx, byte[] pcmBytes, int lengthBytes) throws Exception {
         return decodeInternalPcm16(ctx, pcmBytes, lengthBytes, true);
     }

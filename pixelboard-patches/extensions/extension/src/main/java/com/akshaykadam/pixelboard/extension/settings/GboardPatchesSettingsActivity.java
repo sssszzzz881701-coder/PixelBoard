@@ -4407,10 +4407,10 @@ public final class GboardPatchesSettingsActivity extends Activity
                             } catch (Throwable ignored) {}
                             renderCurrentScreenSafely();
                         })));
-        // 29.36-BENCH: Hybrid ASR Benchmark (built-in 5 modern topics + external ZIP from Downloads/ReikoBench/)
+        // 29.37-BENCH: Hybrid ASR Benchmark (built-in 5 modern topics + external ZIP from Downloads/ReikoBench/)
         draftDiagRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Авто-бенчмарк ASR 29.36 (Встроенный + Внешний ZIP)",
-                "5 вшитых современных тем + авто-подхват новых ZIP-паков из Downloads/ReikoBench/packs/. Этапы А (PCM16), Б (динамик), В (ТВ/Cast). Сохраняет JSON с разбором терминов и ZIP.",
+                "Авто-бенчмарк ASR 29.37 (Встроенный + Внешний ZIP)",
+                "5 вшитых паков (20 треков: база, мат/жаргон, регионы, Ростов, быстрый словарь RU+EN+Китай) + внешние ZIP из Downloads/ReikoBench/packs/.",
                 true,
                 () -> {
                     final java.util.List<com.akshaykadam.pixelboard.extension.govorun.ReikoAsrBenchmarkRunner.PackSource> packs =
@@ -4420,7 +4420,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                         packLabels[pi] = packs.get(pi).displayName;
                     }
                     new AlertDialog.Builder(context)
-                            .setTitle("Выбери аудиопак (29.36-BENCH)")
+                            .setTitle("Выбери аудиопак (29.37-BENCH)")
                             .setItems(packLabels, (packDlg, packIdx) -> {
                                 final com.akshaykadam.pixelboard.extension.govorun.ReikoAsrBenchmarkRunner.PackSource chosenPack =
                                         packs.get(packIdx);
@@ -4443,8 +4443,16 @@ public final class GboardPatchesSettingsActivity extends Activity
                                                     : (which == 3)
                                                     ? com.akshaykadam.pixelboard.extension.govorun.ReikoAsrBenchmarkRunner.MODE_C_ONLY
                                                     : com.akshaykadam.pixelboard.extension.govorun.ReikoAsrBenchmarkRunner.MODE_AB;
+                                            boolean needsMic = (mode & (com.akshaykadam.pixelboard.extension.govorun.ReikoAsrBenchmarkRunner.MODE_B_ONLY
+                                                    | com.akshaykadam.pixelboard.extension.govorun.ReikoAsrBenchmarkRunner.MODE_C_ONLY)) != 0;
+                                            if (needsMic && android.os.Build.VERSION.SDK_INT >= 23
+                                                    && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                                                requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, 2937);
+                                                Toast.makeText(context, "Выдай доступ к микрофону и нажми запуск ещё раз", Toast.LENGTH_LONG).show();
+                                                return;
+                                            }
                                             final AlertDialog progressDlg = new AlertDialog.Builder(context)
-                                                    .setTitle("Выполняется 29.36-BENCH…")
+                                                    .setTitle("Выполняется 29.37-BENCH…")
                                                     .setMessage("Подготовка аудиопака и моделей…")
                                                     .setCancelable(false)
                                                     .setNegativeButton("Остановить", (d2, w2) ->
@@ -4485,7 +4493,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                                                                             android.content.ClipboardManager cm = (android.content.ClipboardManager)
                                                                                     context.getSystemService(Context.CLIPBOARD_SERVICE);
                                                                             if (cm != null) {
-                                                                                cm.setPrimaryClip(ClipData.newPlainText("ReikoBench 29.36-BENCH", result.summaryText));
+                                                                                cm.setPrimaryClip(ClipData.newPlainText("ReikoBench 29.37-BENCH", result.summaryText));
                                                                             }
                                                                             Toast.makeText(context, "Сводка скопирована", Toast.LENGTH_SHORT).show();
                                                                         } catch (Throwable ignored) {}
@@ -5364,10 +5372,10 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> aboutRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Версия сборки: (261230-0510-29.36-BENCH) Рэйко",
+                "Версия сборки: (261230-0615-29.37-BENCH) Рэйко",
                 "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
                 true,
-                () -> Toast.makeText(context, "Рэйко 261230-0510-29.36-BENCH • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+                () -> Toast.makeText(context, "Рэйко 261230-0615-29.37-BENCH • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
 
         // 0925-20: Clean thematic grouping + live 3-variant menu switcher (Табы / Хаб 2×2 / Аккордеон)
         String curLayout = GboardVoiceSelectorSettings.getSettingsLayout(context);

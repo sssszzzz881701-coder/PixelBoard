@@ -81,18 +81,28 @@ public final class ReikoTinyAsrEngine {
             this.ptr = ptr;
         }
 
+        private static final String BASE_RU_TECH_HOTWORDS =
+                "СНИЛС ИНН ОМС Госуслуги кэшбэк промпт багфикс шортсы hotwords INT8 JSON WAV GigaAM TinyASR ReiPixelBoard StarForge";
+
         public static Session open(Context ctx, String langCode) {
+            return open(ctx, langCode, 0, false);
+        }
+
+        /**
+         * 29.37: Tunable TinyASR session with built-in RU/tech context biasing and selectable beam/lowCpu.
+         * Pass beam=2 for snappy live 1st-pass preview when GigaAM-v4 2-Pass is active; beam=0 (default 4) for solo mode.
+         */
+        public static Session open(Context ctx, String langCode, int beam, boolean lowCpu) {
             long model = getOrInitModel(ctx);
             if (model == 0L) return null;
-            // beam = 0 uses default beam=4 for high-accuracy full-context second pass
-            long sPtr = ReikoTinyAsrNative.nativeSessionNew(model, langCode, 0, false);
+            long sPtr = ReikoTinyAsrNative.nativeSessionNew(model, langCode, beam, lowCpu);
             if (sPtr == 0L) {
                 ReikoVoiceLogger.log(ctx, "ERR", "tinyasr_session: " + ReikoTinyAsrNative.nativeLastError());
                 return null;
             }
+            StringBuilder cleanHw = new StringBuilder(BASE_RU_TECH_HOTWORDS);
             String hw = GboardVoiceSelectorSettings.getGigaAmHotwords(ctx);
             if (hw != null && !hw.trim().isEmpty()) {
-                StringBuilder cleanHw = new StringBuilder();
                 for (String rawLine : hw.split("\r?\n")) {
                     String line = rawLine.trim();
                     if (line.isEmpty() || line.startsWith("#")) continue;
@@ -100,14 +110,11 @@ public final class ReikoTinyAsrEngine {
                     String term = (eq >= 0) ? line.substring(eq + 1).trim() : line;
                     term = term.replace(';', ' ').trim();
                     if (!term.isEmpty()) {
-                        if (cleanHw.length() > 0) cleanHw.append(' ');
-                        cleanHw.append(term);
+                        cleanHw.append(' ').append(term);
                     }
                 }
-                if (cleanHw.length() > 0) {
-                    ReikoTinyAsrNative.nativeSessionSetContext(sPtr, cleanHw.toString(), null, null, 1.5f);
-                }
             }
+            ReikoTinyAsrNative.nativeSessionSetContext(sPtr, cleanHw.toString(), null, null, 1.8f);
             return new Session(sPtr);
         }
 
@@ -115,9 +122,22 @@ public final class ReikoTinyAsrEngine {
             if (ptr == 0L || pcm == null || byteLen < 2) return;
             int n = byteLen / 2;
             float[] f = new float[n];
+            long sumSq = 0L;
             for (int i = 0; i < n; i++) {
                 short s = (short) ((pcm[i * 2] & 0xFF) | (pcm[i * 2 + 1] << 8));
+                sumSq += (long) s * (long) s;
                 f[i] = s / 32768.0f;
+            }
+            // 29.37: Gentle Soft-AGC for quiet speech (120 <= rms < 900 -> boost toward ~1500, max 2.8x, soft clip 0.95)
+            double rms = n > 0 ? Math.sqrt((double) sumSq / n) : 0.0;
+            if (rms >= 120.0 && rms < 900.0) {
+                float gain = (float) Math.min(2.8, 1500.0 / rms);
+                for (int i = 0; i < n; i++) {
+                    float v = f[i] * gain;
+                    if (v > 0.95f) v = 0.95f;
+                    else if (v < -0.95f) v = -0.95f;
+                    f[i] = v;
+                }
             }
             String json = ReikoTinyAsrNative.nativeSessionPush(ptr, f, n);
             if (json != null && !json.isEmpty()) {
@@ -201,7 +221,7 @@ public final class ReikoTinyAsrEngine {
             for (int i = 0; i < words.length(); i++) {
                 JSONObject w = words.optJSONObject(i);
                 if (w == null) continue;
-                String t = w.optString("text", "").trim();
+                String t = w.optString("text", "").replace("\uFFFD", "").trim();
                 if (t.isEmpty()) continue;
                 if (sb.length() > 0) sb.append(' ');
                 sb.append(t);

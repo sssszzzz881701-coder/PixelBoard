@@ -2456,7 +2456,7 @@ public final class ReikoVoiceRouter {
                         && ReikoGigaAmEngine.isRuntimeAvailable()
                         && ReikoGigaAmManager.isModelReady(appCtx);
                 try {
-                    session = ReikoTinyAsrEngine.Session.open(appCtx, "ru");
+                    session = ReikoTinyAsrEngine.Session.open(appCtx, "ru", gigaAvail ? 2 : 0, false);
                     if (session == null) {
                         fallbackTriggered = true;
                         toast(appCtx, "Не удалось запустить TinyASR — откат на GigaAM-v4");
@@ -2564,8 +2564,10 @@ public final class ReikoVoiceRouter {
                                         conveyorPendingPcm.reset();
                                         quietFrames = 0;
                                         final int maxSegBytes = 704000;
-                                        for (int off = 0; off < allPending.length; off += maxSegBytes) {
-                                            int end = Math.min(allPending.length, off + maxSegBytes);
+                                        int off = 0;
+                                        while (off < allPending.length) {
+                                            int end = ReikoGigaAmEngine.findQuietSplitOffset(allPending, off, maxSegBytes);
+                                            if (end <= off) end = Math.min(allPending.length, off + maxSegBytes);
                                             final byte[] segPcm = (off == 0 && end == allPending.length)
                                                     ? allPending
                                                     : java.util.Arrays.copyOfRange(allPending, off, end);
@@ -2579,6 +2581,7 @@ public final class ReikoVoiceRouter {
                                                     return "";
                                                 }
                                             }));
+                                            off = end;
                                         }
                                     }
                                 }

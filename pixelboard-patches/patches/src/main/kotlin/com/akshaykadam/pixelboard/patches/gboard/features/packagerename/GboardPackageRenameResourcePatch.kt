@@ -51,7 +51,7 @@ private fun applyManifestPackageOverride() = with(context) {
                 )
                 applyGboardApplicationDisplayName(
                     manifestDocument = manifestDocument,
-                    displayName = "Рэйко 29.36 Bench",
+                    displayName = "Рэйко 29.37 Bench",
                 )
             }
         }
@@ -674,6 +674,26 @@ internal fun applyReikoBenchAssets() = with(context) {
         "03_kitchen_recipes_home.wav",
         "04_daily_services_docs.wav",
         "05_poem_and_homophones.wav",
+        "manifest_pack01.json",
+        "01_profanity_raw_speech.wav",
+        "02_gamer_it_jargon.wav",
+        "03_street_auto_jargon.wav",
+        "04_fast_colloquial_slurred.wav",
+        "manifest_pack02.json",
+        "01_piter_spb.wav",
+        "02_siberia_ural.wav",
+        "03_south_kuban_rostov.wav",
+        "04_volga_west_regional.wav",
+        "manifest_pack03.json",
+        "01_rostov_everyday_sho.wav",
+        "02_rostov_market_food.wav",
+        "03_rostov_districts_roads.wav",
+        "04_rostov_dialogue_fast.wav",
+        "manifest_pack04.json",
+        "01_fast_ru_encyclopedia.wav",
+        "02_fast_ru_en_dict.wav",
+        "03_fast_ru_en_zh_mix.wav",
+        "manifest_all.json",
     )
     val assetsDir = try {
         this.get("assets")

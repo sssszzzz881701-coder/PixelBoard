@@ -48,7 +48,7 @@ import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 
 /**
- * 29.36-BENCH: Hybrid automated ASR benchmark & dictionary calibration runner (TinyASR vs GigaAM-v4).
+ * 29.37-BENCH: Hybrid automated ASR benchmark & dictionary calibration runner (TinyASR vs GigaAM-v4).
  * - Built-in compact starter pack (5 modern Russian topics + manifest.json inside APK assets/bench/).
  * - External ZIP pack loader from Downloads/ReikoBench/packs/ or Downloads/ReikoBench/ (no APK rebuild needed).
  * - Modes: A (direct PCM16), B (Speaker -> Mic), C (External TV/Cast/BT -> Mic).
@@ -71,12 +71,18 @@ public final class ReikoAsrBenchmarkRunner {
         public final String displayName;
         public final Uri contentUri;
         public final File localFile;
+        public final String builtinManifestAsset;
 
         public PackSource(boolean isBuiltin, String displayName, Uri contentUri, File localFile) {
+            this(isBuiltin, displayName, contentUri, localFile, BUILTIN_MANIFEST);
+        }
+
+        public PackSource(boolean isBuiltin, String displayName, Uri contentUri, File localFile, String builtinManifestAsset) {
             this.isBuiltin = isBuiltin;
             this.displayName = displayName;
             this.contentUri = contentUri;
             this.localFile = localFile;
+            this.builtinManifestAsset = builtinManifestAsset != null ? builtinManifestAsset : BUILTIN_MANIFEST;
         }
     }
 
@@ -169,7 +175,12 @@ public final class ReikoAsrBenchmarkRunner {
      */
     public static List<PackSource> listAvailablePacks(Context ctx) {
         List<PackSource> out = new ArrayList<>();
-        out.add(new PackSource(true, "📦 Встроенный стартовый пак (5 современных тем)", null, null));
+        out.add(new PackSource(true, "📦 1. Стартовый пак (5 современных тем)", null, null, "bench/manifest.json"));
+        out.add(new PackSource(true, "🤬 2. Мат, эмоции и жаргон (4 трека)", null, null, "bench/manifest_pack01.json"));
+        out.add(new PackSource(true, "🗺️ 3. Региональные слова РФ (4 трека)", null, null, "bench/manifest_pack02.json"));
+        out.add(new PackSource(true, "🌻 4. Ростовский акцент и говор (4 трека)", null, null, "bench/manifest_pack03.json"));
+        out.add(new PackSource(true, "⚡ 5. Быстрый словарь RU + EN + Китай (3 трека)", null, null, "bench/manifest_pack04.json"));
+        out.add(new PackSource(true, "🚀 ВСЁ СРАЗУ — все 5 паков (20 треков)", null, null, "bench/manifest_all.json"));
         Set<String> seenNames = new LinkedHashSet<>();
 
         // 1. MediaStore.Downloads scan (works reliably on Android 10–16 without broad storage perms)
@@ -247,7 +258,7 @@ public final class ReikoAsrBenchmarkRunner {
 
         new Thread(() -> {
             String ts = new SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(new Date());
-            String folderName = "29.36_BENCH_" + ts;
+            String folderName = "29.37_BENCH_" + ts;
             List<JSONObject> entries = new ArrayList<>();
             Map<String, byte[]> outFiles = new LinkedHashMap<>();
             StringBuilder summary = new StringBuilder();
@@ -257,6 +268,13 @@ public final class ReikoAsrBenchmarkRunner {
             int stepIdx = 0;
             boolean tinyReady = ReikoTinyAsrEngine.isNativeAvailable() && ReikoTinyAsrManager.isModelReady(appCtx);
             boolean gigaReady = ReikoGigaAmEngine.isRuntimeAvailable() && ReikoGigaAmManager.isModelReady(appCtx);
+            if (!tinyReady && !gigaReady) {
+                RUNNING.set(false);
+                String errMsg = "Ни одна модель не скачана! Сначала скачай TinyASR и/или GigaAM-v4 в настройках выше, затем запусти бенчмарк.";
+                BenchResult failRes = new BenchResult(true, folderName, errMsg, "");
+                MAIN.post(() -> { if (cb != null) cb.onFinished(failRes); });
+                return;
+            }
 
             LoadedPack pack;
             try {
@@ -270,7 +288,7 @@ public final class ReikoAsrBenchmarkRunner {
                 return;
             }
 
-            postProgress(cb, "Старт 29.36-BENCH · Пак: " + pack.packName + " (" + pack.cases.size() + " треков)\n"
+            postProgress(cb, "Старт 29.37-BENCH · Пак: " + pack.packName + " (" + pack.cases.size() + " треков)\n"
                     + "TinyASR: " + tinyReady + " | GigaAM-v4: " + gigaReady);
 
             try {
@@ -386,7 +404,7 @@ public final class ReikoAsrBenchmarkRunner {
                 RUNNING.set(false);
             }
 
-            summary.append("=== REIPIXELBOARD 29.36-BENCH (HYBRID) ===\n");
+            summary.append("=== REIPIXELBOARD 29.37-BENCH (HYBRID) ===\n");
             summary.append("Пак: ").append(pack.packName).append(" [").append(pack.packId).append(" · ").append(pack.sourceKind).append("]\n");
             summary.append("Папка: Downloads/ReikoBench/").append(folderName).append("/\n");
             summary.append("Устройство: ").append(Build.MANUFACTURER).append(" ").append(Build.MODEL)
@@ -420,7 +438,7 @@ public final class ReikoAsrBenchmarkRunner {
 
     private static LoadedPack loadPack(Context ctx, PackSource src) throws Exception {
         if (src.isBuiltin) {
-            byte[] raw = readAssetBytes(ctx, BUILTIN_MANIFEST);
+            byte[] raw = readAssetBytes(ctx, src.builtinManifestAsset);
             JSONObject manifest = new JSONObject(new String(raw, StandardCharsets.UTF_8));
             return parseManifest(manifest, "builtin", null);
         }
@@ -588,7 +606,8 @@ public final class ReikoAsrBenchmarkRunner {
             int offset = 0;
             int segs = 0;
             while (offset < pcm.length && !cancelRequested) {
-                int len = Math.min(GIGA_SLICE_BYTES, pcm.length - offset);
+                int end = ReikoGigaAmEngine.findQuietSplitOffset(pcm, offset, GIGA_SLICE_BYTES);
+                int len = end - offset;
                 if (len < 3200) break;
                 byte[] slice = new byte[len];
                 System.arraycopy(pcm, offset, slice, 0, len);
@@ -598,7 +617,7 @@ public final class ReikoAsrBenchmarkRunner {
                     out.append(part.trim());
                 }
                 segs++;
-                offset += len;
+                offset = end;
             }
             long decodeMs = SystemClock.uptimeMillis() - t0;
             obj.put("segments", segs);
@@ -764,8 +783,8 @@ public final class ReikoAsrBenchmarkRunner {
         Intent intent = new Intent(Intent.ACTION_SEND);
         intent.setType("application/zip");
         intent.putExtra(Intent.EXTRA_STREAM, zipUri);
-        intent.putExtra(Intent.EXTRA_SUBJECT, "ReikoBench 29.36-BENCH");
-        intent.putExtra(Intent.EXTRA_TEXT, summaryText != null ? summaryText : "ReikoBench 29.36-BENCH");
+        intent.putExtra(Intent.EXTRA_SUBJECT, "ReikoBench 29.37-BENCH");
+        intent.putExtra(Intent.EXTRA_TEXT, summaryText != null ? summaryText : "ReikoBench 29.37-BENCH");
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
         ctx.startActivity(Intent.createChooser(intent, "Поделиться отчётом ReikoBench ZIP"));
     }

@@ -1,6 +1,6 @@
 {
-  "pack_id": "builtin_29_36_modern_ru",
-  "pack_name": "Стартовый набор 29.36 (5 современных тем)",
+  "pack_id": "builtin_29_37_starter",
+  "pack_name": "Стартовый пак (5 современных тем)",
   "pack_version": "29.36",
   "sample_rate": 16000,
   "tracks": [
@@ -138,5 +138,6 @@
       ],
       "duration_sec": 36.48
     }
-  ]
+  ],
+  "version": "29.37"
 }

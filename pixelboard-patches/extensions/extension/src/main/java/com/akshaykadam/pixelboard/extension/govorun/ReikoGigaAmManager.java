@@ -259,7 +259,12 @@ public final class ReikoGigaAmManager {
                         return;
                     }
                     final File target = getVadFile(app);
-                    downloadSingleFile(SILERO_VAD_URL, target, VAD_FILE_NAME, mainHandler, listener);
+                    try {
+                        downloadSingleFile(SILERO_VAD_URL, target, VAD_FILE_NAME, mainHandler, listener);
+                    } catch (Throwable primaryErr) {
+                        ReikoVoiceLogger.log(app, "VAD", "ui_v63_fallback_v4: " + primaryErr.getMessage());
+                        downloadSingleFile(SILERO_VAD_FALLBACK_URL, target, VAD_FILE_NAME, mainHandler, listener);
+                    }
                     mainHandler.post(new Runnable() {
                         @Override
                         public void run() {
