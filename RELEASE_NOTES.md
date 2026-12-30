@@ -1,8 +1,8 @@
-## v1.4.2-voice-step4-eva14-1035-29.41-tiny (`29.41_TINYASR_STABLE`) — 2026-12-30
+## v1.4.2-voice-step4-eva14-1435-29.41-tiny (`29.41_TINYASR_STABLE`) — 2026-12-30
 - **Быстрый набор без лагов (возврат отзывчивости 0925/1012):** убран вечный 260 мс цикл `SELECTION_WATCHER` (Binder IPC `getSelectedText`), `onUpdateSelection` переведён на единый debounce 180 мс, упрощён `isClipboardPanelVisibleStatic`, отключена тяжёлая touch-телеметрия вне debug-режима, все 75 синхронных `SharedPreferences.commit()` переведены на неблокирующий `.apply()`.
 - **Мгновенное и стабильное облачко (`ReikoVoicePillOverlay`):** добавлен монотонный `SESSION_GEN` и защита `DOWNLOAD_HIDE_RUNNABLE` от убийства новой диктовки в пределах 1.4 с; убрана искусственная задержка 160–440 мс (`alpha=0f` + `setStartDelay`) при появлении первого слова; частота перерисовки облачка снижена со 120 Гц до плавных 30 FPS (`LiveTailShimmerSpan` ~20 FPS), значок `GigaAmAiBadgeView` скрывается в режиме TinyASR.
 - **Устранены фризы и риски краша:** `ReikoRuPunctEngine` idle-выгрузка перенесена с UI-потока на фоновый `HandlerThread` + добавлен фоновый прогрев при старте речи (холодный старт больше не тормозит вставку текста); очистка в `ReikoStorageCleaner` вынесена в фоновый поток; в `ReikoTinyAsrEngine` переиспользуется `float[]` буфер и добавлена защита `ACTIVE_SESSIONS` от native UAF; исправлена утечка `context` в `ReikoVoiceRouter` и счётчик `audio_start` в телеметрии.
-- **Синхронизация версий:** все теги, заголовки и `options.json` выровнены на `29.41` (`261230-1035-29.41-TINY`).
+- **Синхронизация версий:** все теги, заголовки и `options.json` выровнены на `29.41` (`261230-1435-29.41-TINY`).
 
 ## v1.4.2-voice-step4-eva14-0648-29.38-tiny (261230-0648-29.38-TINY, 2026-12-30)
 - Возвращён чистый акустический тракт TinyASR: Soft-AGC выключен по умолчанию (убраны скачки на чанках 20 мс), убраны принудительные BASE_RU_TECH_HOTWORDS (используются только пользовательские слова).
