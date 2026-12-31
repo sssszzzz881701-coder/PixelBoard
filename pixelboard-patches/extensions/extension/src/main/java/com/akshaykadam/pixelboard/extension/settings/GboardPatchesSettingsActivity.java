@@ -4628,8 +4628,8 @@ public final class GboardPatchesSettingsActivity extends Activity
                         .setTitle("Как работает диктовка (по шагам)")
                         .setMessage(
                                 "1. Микрофон и калибровка — захват звука и настройка усиления.\n\n"
-                                + "2. Silero VAD — нейросеть отличает голос от шума воды/фона и режет фразы по паузе (по умолчанию 0.70 с).\n\n"
-                                + "3. GigaAM-v4 + Декодер — офлайн-модель распознавания речи. Режим modified_beam_search (2 пути) учитывает приоритетные слова из словаря.\n\n"
+                                + "2. Silero VAD — нейросеть отличает голос от шума воды/фона и режет фразы по паузе (по умолчанию 0.85 с).\n\n"
+                                + "3. GigaAM-v4 + Декодер — офлайн-модель распознавания речи. Режим modified_beam_search (4 пути) учитывает приоритетные слова из словаря.\n\n"
                                 + "4. Словарь диктовки и Пост-фильтр (0 мс) — мгновенно исправляет термины («исходное = замена»), убирает фантомы и лишние точки.\n\n"
                                 + "5. Улучшение текста (ИИ) — необязательная локальная LLM или сервер для связности и стиля.")
                         .setPositiveButton("Понятно", null)
@@ -4695,7 +4695,7 @@ public final class GboardPatchesSettingsActivity extends Activity
         engineVoiceRows.add(new GboardPatchesSettingsContract.ActionRow(
                 "Декодер GigaAM-v4: " + (GboardVoiceSelectorSettings.DECODE_MODIFIED_BEAM.equals(curDecode)
                         ? "modified_beam_search (hotwords)" : "greedy_search (базовый)"),
-                "modified_beam_search (2 пути) усиливает термины из словаря; при сбое сам откатится на greedy.",
+                "modified_beam_search (4 пути) усиливает термины из словаря; при сбое сам откатится на greedy.",
                 true,
                 () -> showChoiceDialog(
                         "Декодер GigaAM-v4",
@@ -5751,10 +5751,10 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> aboutRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Версия сборки: (261231-0705-29.46-TINY) Рэйко",
+                "Версия сборки: (261231-0826-29.47-TINY) Рэйко",
                 "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
                 true,
-                () -> Toast.makeText(context, "Рэйко 261231-0705-29.46-TINY • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+                () -> Toast.makeText(context, "Рэйко 261231-0826-29.47-TINY • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
 
         // 0925-20: Clean thematic grouping + live 3-variant menu switcher (Табы / Хаб 2×2 / Аккордеон)
         String curLayout = GboardVoiceSelectorSettings.getSettingsLayout(context);

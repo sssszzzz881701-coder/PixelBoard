@@ -904,7 +904,8 @@ public final class ReikoVoiceRouter {
             return;
         }
         boolean holdAi = GboardVoiceSelectorSettings.HOLD_BEHAVIOR_AI.equals(
-                GboardVoiceSelectorSettings.getLlmHoldBehavior(appCtx));
+                GboardVoiceSelectorSettings.getLlmHoldBehavior(appCtx))
+                && ReikoLocalLlmEngine.isReadyForInference(appCtx);
         IMPROVE_NEXT_COMMIT.set(holdAi);
         HOLD_SMART_MODE.set(true);
         HOLD_SMART_LOCKED.set(false);
@@ -943,9 +944,52 @@ public final class ReikoVoiceRouter {
         return t.split("\\s+").length;
     }
 
+    /**
+     * 29.47: Deduplicates 1..3 overlapping boundary words produced by 700ms chunk overlap.
+     */
+    private static void appendWithBoundaryDedup(StringBuilder joined, String nextPart) {
+        if (nextPart == null || nextPart.isEmpty()) return;
+        if (joined.length() == 0) {
+            joined.append(nextPart);
+            return;
+        }
+        String[] prevWords = joined.toString().trim().split("\\s+");
+        String[] nextWords = nextPart.trim().split("\\s+");
+        int maxOverlap = Math.min(3, Math.min(prevWords.length, nextWords.length));
+        int overlap = 0;
+        for (int k = maxOverlap; k >= 1; k--) {
+            boolean match = true;
+            for (int i = 0; i < k; i++) {
+                String a = prevWords[prevWords.length - k + i].replaceAll("[^\\p{L}\\p{N}]", "").toLowerCase(java.util.Locale.ROOT);
+                String b = nextWords[i].replaceAll("[^\\p{L}\\p{N}]", "").toLowerCase(java.util.Locale.ROOT);
+                if (a.isEmpty() || !a.equals(b)) {
+                    match = false;
+                    break;
+                }
+            }
+            if (match) {
+                overlap = k;
+                break;
+            }
+        }
+        if (overlap > 0) {
+            if (overlap >= nextWords.length) return;
+            StringBuilder tail = new StringBuilder();
+            for (int i = overlap; i < nextWords.length; i++) {
+                if (tail.length() > 0) tail.append(' ');
+                tail.append(nextWords[i]);
+            }
+            if (tail.length() > 0) {
+                joined.append(' ').append(tail);
+            }
+        } else {
+            joined.append(' ').append(nextPart);
+        }
+    }
+
     private static String resolveFluidModelLabel(Context ctx, boolean isHoldSmart, boolean usingSilero) {
         String base = usingSilero ? "GigaAM-v4 · VAD" : "GigaAM-v4";
-        if (isHoldSmart) return base + " + И✨";
+        if (isHoldSmart && ReikoLocalLlmEngine.isReadyForInference(ctx)) return base + " + И✨";
         return base;
     }
 
@@ -1133,8 +1177,12 @@ public final class ReikoVoiceRouter {
                                                 appendWithSpace(committedChunks, cutText);
                                                 snapshot = committedChunks.toString();
                                             }
+                                            int wordsNow = countWords(snapshot);
+                                            if (isHoldSmart) {
+                                                ReikoVoicePillOverlay.updateHoldLockWordCount(wordsNow);
+                                            }
                                             ReikoFluidCloudController.updateLiveStats(
-                                                    appCtx, countWords(snapshot), resolveFluidModelLabel(appCtx, isHoldSmart, usingSilero));
+                                                    appCtx, wordsNow, resolveFluidModelLabel(appCtx, isHoldSmart, usingSilero));
                                         }
                                     } else {
                                         rejectedBySv.set(true);
@@ -2141,8 +2189,14 @@ public final class ReikoVoiceRouter {
 
     public static void stopGovorunDictationAndImprove() {
         if (!LISTENING.get()) return;
-        IMPROVE_NEXT_COMMIT.set(true);
         Context ctx = activeAppContext;
+        if (ctx != null && !ReikoLocalLlmEngine.isReadyForInference(ctx)) {
+            IMPROVE_NEXT_COMMIT.set(false);
+            ReikoVoiceLogger.log(ctx, "TOGGLE", "stop_and_improve_suppressed_no_llm");
+            stopGovorunDictation("Распознаю…", false);
+            return;
+        }
+        IMPROVE_NEXT_COMMIT.set(true);
         int swipeMode = ReikoAiFloatingOverlay.getSwipeUpDefaultMode(ctx);
         if (ctx != null) {
             ReikoVoiceLogger.log(ctx, "TOGGLE", "stop_and_improve_requested mode=" + swipeMode);
@@ -2702,21 +2756,25 @@ public final class ReikoVoiceRouter {
                             if (conveyorActive && conveyorExec != null) {
                                 int pendingBytes = conveyorPendingPcm.size();
                                 boolean pauseCut = (pendingBytes >= 320000 && quietFrames >= 12); // >=10s + 240ms pause
-                                boolean hardCut = (pendingBytes >= 704000); // >=22s max chunk
+                                boolean hardCut = (pendingBytes >= 736000); // >=23s triggers quiet-valley split near 21s
                                 if (pauseCut || hardCut) {
                                     if (pendingBytes >= 3200) {
                                         final byte[] allPending = conveyorPendingPcm.toByteArray();
                                         conveyorPendingPcm.reset();
                                         quietFrames = 0;
-                                        final int maxSegBytes = 704000;
-                                        int off = 0;
-                                        while (off < allPending.length) {
-                                            int end = ReikoGigaAmEngine.findQuietSplitOffset(allPending, off, maxSegBytes);
-                                            if (end <= off) end = Math.min(allPending.length, off + maxSegBytes);
-                                            final byte[] segPcm = (off == 0 && end == allPending.length)
-                                                    ? allPending
-                                                    : java.util.Arrays.copyOfRange(allPending, off, end);
-                                            conveyorSubmittedBytes += segPcm.length;
+                                        final int overlapBytes = 22400; // 700 ms overlap @ 16kHz PCM16 mono
+                                        if (hardCut && !pauseCut && allPending.length > 672000) {
+                                            // 29.47: Always find lowest-RMS quiet valley around 21s and retain overlap + tail
+                                            int splitAt = ReikoGigaAmEngine.findQuietSplitOffset(allPending, 0, 672000);
+                                            if (splitAt <= 32000 || splitAt >= allPending.length) {
+                                                splitAt = 672000;
+                                            }
+                                            final byte[] segPcm = java.util.Arrays.copyOfRange(allPending, 0, splitAt);
+                                            int nextStart = Math.max(0, (splitAt - overlapBytes) & ~1);
+                                            if (nextStart < allPending.length) {
+                                                conveyorPendingPcm.write(allPending, nextStart, allPending.length - nextStart);
+                                            }
+                                            conveyorSubmittedBytes += splitAt;
                                             conveyorFutures.add(conveyorExec.submit(() -> {
                                                 try {
                                                     String dec = ReikoGigaAmEngine.decodePcm16(appCtx, segPcm, segPcm.length);
@@ -2726,7 +2784,27 @@ public final class ReikoVoiceRouter {
                                                     return "";
                                                 }
                                             }));
-                                            off = end;
+                                        } else {
+                                            final int maxSegBytes = 672000;
+                                            int off = 0;
+                                            while (off < allPending.length) {
+                                                int end = ReikoGigaAmEngine.findQuietSplitOffset(allPending, off, maxSegBytes);
+                                                if (end <= off) end = Math.min(allPending.length, off + maxSegBytes);
+                                                final byte[] segPcm = (off == 0 && end == allPending.length)
+                                                        ? allPending
+                                                        : java.util.Arrays.copyOfRange(allPending, off, end);
+                                                conveyorSubmittedBytes += (end - off);
+                                                conveyorFutures.add(conveyorExec.submit(() -> {
+                                                    try {
+                                                        String dec = ReikoGigaAmEngine.decodePcm16(appCtx, segPcm, segPcm.length);
+                                                        return dec == null ? "" : dec.trim();
+                                                    } catch (Throwable decErr) {
+                                                        conveyorDecodeErrors.incrementAndGet();
+                                                        return "";
+                                                    }
+                                                }));
+                                                off = end;
+                                            }
                                         }
                                     }
                                 }
@@ -2808,8 +2886,7 @@ public final class ReikoVoiceRouter {
                                             long remainMs = Math.max(500L, deadlineMs - SystemClock.uptimeMillis());
                                             String part = fut.get(remainMs, java.util.concurrent.TimeUnit.MILLISECONDS);
                                             if (part != null && !part.trim().isEmpty()) {
-                                                if (joined.length() > 0) joined.append(' ');
-                                                joined.append(part.trim());
+                                                appendWithBoundaryDedup(joined, part.trim());
                                                 segCount++;
                                             }
                                         }
@@ -2824,10 +2901,12 @@ public final class ReikoVoiceRouter {
                                     long dtMs = Math.max(1L, SystemClock.uptimeMillis() - t0);
                                     String rTrim = refined == null ? "" : refined.trim();
                                     String tTrim = finalText.trim();
-                                    // 29.33: Hard safety guard — never overwrite TinyASR if any audio was dropped, errored, or truncated
+                                    boolean midEllipsisCut = rTrim.contains("...") && !tTrim.contains("...");
+                                    // 29.47: Hard safety guard — never overwrite TinyASR if dropped, errored, truncated, or mid-word "..."
                                     boolean guardBlocked = (conveyorDroppedBytes > 0L)
                                             || (conveyorDecodeErrors.get() > 0)
                                             || (conveyorSubmittedBytes < pcmBytesTotal - 3200L)
+                                            || midEllipsisCut
                                             || (tTrim.length() >= 60 && rTrim.length() < Math.round(tTrim.length() * 0.85));
                                     boolean changed = !guardBlocked && !rTrim.isEmpty() && !rTrim.equals(tTrim);
                                     if (changed) {
@@ -2881,11 +2960,38 @@ public final class ReikoVoiceRouter {
                                 } catch (Throwable ignored) {}
                             }
                         } else {
+                            boolean reusedDoneChunks = false;
+                            if (twoPassEnabled && keyboardHiddenDuringSession && !conveyorFutures.isEmpty()) {
+                                boolean allDone = true;
+                                for (java.util.concurrent.Future<String> fut : conveyorFutures) {
+                                    if (!fut.isDone()) { allDone = false; break; }
+                                }
+                                int tailRem = conveyorPendingPcm != null ? conveyorPendingPcm.size() : 0;
+                                if (allDone && tailRem < 3200 && conveyorDroppedBytes == 0L && conveyorDecodeErrors.get() == 0) {
+                                    try {
+                                        StringBuilder joinedDone = new StringBuilder();
+                                        for (java.util.concurrent.Future<String> fut : conveyorFutures) {
+                                            String part = fut.get(50L, java.util.concurrent.TimeUnit.MILLISECONDS);
+                                            if (part != null && !part.trim().isEmpty()) {
+                                                appendWithBoundaryDedup(joinedDone, part.trim());
+                                            }
+                                        }
+                                        String doneTrim = joinedDone.toString().trim();
+                                        String tTrim = finalText.trim();
+                                        boolean okLen = !(tTrim.length() >= 60 && doneTrim.length() < Math.round(tTrim.length() * 0.85));
+                                        if (!doneTrim.isEmpty() && okLen && !(doneTrim.contains("...") && !tTrim.contains("..."))) {
+                                            finalText = doneTrim;
+                                            reusedDoneChunks = true;
+                                        }
+                                    } catch (Throwable ignored) {}
+                                }
+                            }
                             try {
                                 org.json.JSONObject dOff = new org.json.JSONObject()
-                                        .put("reason", keyboardHiddenDuringSession ? "keyboard_hidden_fast_paste" : "disabled")
+                                        .put("reason", reusedDoneChunks ? "keyboard_hidden_reused_giga"
+                                                : (keyboardHiddenDuringSession ? "keyboard_hidden_fast_paste" : "disabled"))
                                         .put("durSec", Math.round(durSec * 10.0) / 10.0);
-                                ReikoVoiceLogger.logEvent(appCtx, "2PASS", "skipped", dOff);
+                                ReikoVoiceLogger.logEvent(appCtx, "2PASS", reusedDoneChunks ? "done" : "skipped", dOff);
                             } catch (Throwable ignored) {}
                         }
                     }

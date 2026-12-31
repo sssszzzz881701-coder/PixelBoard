@@ -143,6 +143,12 @@ public final class ReikoVoicePillOverlay {
     private static boolean showing;
     private static boolean decodingMode;
     private static boolean holdSmartNoTextMode;
+    private static volatile int holdLockWordCount = 0;
+    private static long lastHoldLockTickSec = -1L;
+
+    public static void updateHoldLockWordCount(int words) {
+        holdLockWordCount = Math.max(0, words);
+    }
     private static boolean warningFlickerMode;
     private static volatile int warningFlickerLevel = 0;
     private static long recordingStartMs;
@@ -275,6 +281,18 @@ public final class ReikoVoicePillOverlay {
                         } else if (diff != 0f) {
                             currentOrbLabel.setTranslationX(marqueeCurrentTx = marqueeTargetTx);
                         }
+                    } else if (holdSmartNoTextMode) {
+                        long sec = Math.max(0L, (SystemClock.uptimeMillis() - recordingStartMs) / 1000L);
+                        if (sec != lastHoldLockTickSec || holdLockWordCount > 0) {
+                            lastHoldLockTickSec = sec;
+                            long m = sec / 60L;
+                            long s = sec % 60L;
+                            String wc = holdLockWordCount > 0 ? (" · " + holdLockWordCount + " сл.") : "";
+                            String liveBadge = (directGigaSessionActive ? "G✦ · " : "") + m + ":" + (s < 10 ? "0" : "") + s + wc;
+                            if (!liveBadge.equals(currentOrbLabel.getText().toString())) {
+                                currentOrbLabel.setText(liveBadge);
+                            }
+                        }
                     } else if (!telegramLiveActive) {
                         stepDissolveTypewriter(dtSec);
                     }
@@ -284,7 +302,12 @@ public final class ReikoVoicePillOverlay {
                     long sec = Math.max(0L, (SystemClock.uptimeMillis() - recordingStartMs) / 1000L);
                     long m = sec / 60L;
                     long s = sec % 60L;
-                    currentTimerView.setText(m + ":" + (s < 10 ? "0" : "") + s);
+                    if (holdSmartNoTextMode) {
+                        String wc = holdLockWordCount > 0 ? (" · " + holdLockWordCount + " сл.") : "";
+                        currentTimerView.setText("G✦ · " + m + ":" + (s < 10 ? "0" : "") + s + wc);
+                    } else {
+                        currentTimerView.setText(m + ":" + (s < 10 ? "0" : "") + s);
+                    }
                 }
                 if (currentWaveform != null) {
                     currentWaveform.stepAndInvalidate(latestRms, decodingMode);
@@ -1389,6 +1412,8 @@ public final class ReikoVoicePillOverlay {
                 recordingStartMs = SystemClock.uptimeMillis();
                 decodingMode = false;
                 holdSmartNoTextMode = true;
+                holdLockWordCount = 0;
+                lastHoldLockTickSec = -1L;
                 boolean isGigaHold = modelLabel != null && modelLabel.contains("GigaAM");
                 directGigaSessionActive = isGigaHold;
                 if (isGigaHold) conveyorBadgeActive = true;
@@ -1414,7 +1439,9 @@ public final class ReikoVoicePillOverlay {
                     currentGigaBadge.setGigaMode(conveyorBadgeActive || twoPassRefiningMode || directGigaSessionActive);
                 }
                 if (currentRoot != null) {
-                    collapsePillToCompactWaveform();
+                    if (currentOrbLabel != null) {
+                        currentOrbLabel.setText(isGigaHold ? "G✦ · 0:00" : "0:00");
+                    }
                     startFrameLoop();
                     return;
                 }
@@ -1810,7 +1837,7 @@ public final class ReikoVoicePillOverlay {
         // 0925-24: Shift waveform leftward (aligned under Notes ←) & cancel × rightward (aligned under Готово)
         int haloPadLeft = Math.round((isFieldMode ? 14f : (isToolbarMode ? 14f : 12f)) * d);
         int haloPadRight = Math.round((isFieldMode ? 14f : (isToolbarMode ? 14f : 10f)) * d);
-        int haloPadY = Math.round((isFieldMode ? 14f : (isToolbarMode ? 16f : 22f)) * d);
+        int haloPadY = Math.round(8f * d);
         int pillHeightPx = contentHeightPx + haloPadY * 2;
         int topMarginPx = computeAnchorTopInDecor(w, decor, pillHeightPx, d, isToolbarMode, isFieldMode);
 
@@ -2383,7 +2410,7 @@ public final class ReikoVoicePillOverlay {
                     topR = Math.min(255, topR + 20);
                     topB = Math.min(255, topB + 26);
                 }
-                int baseAlpha = Math.max(96, Math.min(246, Math.round(255 * opacityRatio * (isBar ? 1.04f : 0.96f))));
+                int baseAlpha = Math.max(210, Math.min(248, Math.round(255 * Math.max(0.93f, opacityRatio))));
                 int botAlpha = Math.max(82, Math.min(242, Math.round(baseAlpha * 0.92f)));
 
 
