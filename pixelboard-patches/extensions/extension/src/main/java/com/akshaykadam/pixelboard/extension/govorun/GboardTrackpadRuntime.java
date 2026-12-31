@@ -350,6 +350,7 @@ public final class GboardTrackpadRuntime {
                 if (ReikoVoiceRouter.isGovorunListening()) return;
                 micLongPressFired = true;
                 ReikoVoiceRouter.startHoldToTalkSmartDictation(ime);
+                ReikoAiFloatingOverlay.updateSwipeUpHoldLock(ime, micDownX, micDownY, 0f, false);
                 refreshGovorunBadge(lastMicView.get(), ime);
             }
         };
@@ -711,6 +712,20 @@ public final class GboardTrackpadRuntime {
                     if (moveDp > 18f) {
                         micHandler.removeCallbacks(micLongPressRunnable);
                     }
+                    // 29.42: Telegram-style swipe up to lock Hold-to-GigaAM hands-free (2 min)
+                    if (micLongPressFired && ReikoVoiceRouter.isHoldSmartActive() && !ReikoVoiceRouter.isHoldSmartLocked()) {
+                        float progress = Math.max(0f, Math.min(1f, (-dyDp - 8f) / 44f));
+                        boolean armed = dyDp <= -52f;
+                        if (armed) {
+                            ReikoVoicePillOverlay.haptic(ime, ReikoVoicePillOverlay.HAPTIC_STOP);
+                            ReikoVoiceRouter.lockHoldSmartDictation();
+                            ReikoAiFloatingOverlay.updateSwipeUpHoldLock(ime, micDownX, micDownY, 1f, true);
+                            micHandler.postDelayed(() -> ReikoAiFloatingOverlay.hideGestureOverlays(), 320L);
+                        } else {
+                            ReikoAiFloatingOverlay.updateSwipeUpHoldLock(ime, micDownX, micDownY, progress, false);
+                        }
+                        return true;
+                    }
                     if (micListeningAtDown && ReikoVoiceRouter.isGovorunListening()) {
                         if (micGestureMode == 0) {
                             if (dxDp < -16f && Math.abs(dxDp) >= Math.abs(dyDp)) {
@@ -757,7 +772,7 @@ public final class GboardTrackpadRuntime {
                     } else if (gMode == 2 && gArmed) {
                         ReikoVoiceRouter.stopGovorunDictationAndImprove();
                         refreshGovorunBadge(lastMicView.get(), ime);
-                    } else if (wasLong && ReikoVoiceRouter.isHoldSmartActive()) {
+                    } else if (wasLong && ReikoVoiceRouter.isHoldSmartActive() && !ReikoVoiceRouter.isHoldSmartLocked()) {
                         ReikoVoiceRouter.stopHoldToTalkSmartDictation();
                         refreshGovorunBadge(lastMicView.get(), ime);
                     } else if (gMode == 0 && !wasLong) {
@@ -782,7 +797,7 @@ public final class GboardTrackpadRuntime {
                     micGestureArmed = false;
                     micListeningAtDown = false;
                     ReikoAiFloatingOverlay.hideGestureOverlays();
-                    if (wasLong && ReikoVoiceRouter.isHoldSmartActive()) {
+                    if (wasLong && ReikoVoiceRouter.isHoldSmartActive() && !ReikoVoiceRouter.isHoldSmartLocked()) {
                         ReikoVoiceRouter.stopHoldToTalkSmartDictation();
                         refreshGovorunBadge(lastMicView.get(), ime);
                     }

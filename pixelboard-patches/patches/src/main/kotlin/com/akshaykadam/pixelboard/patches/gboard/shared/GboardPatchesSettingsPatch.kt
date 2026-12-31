@@ -12,6 +12,7 @@ import com.akshaykadam.pixelboard.patches.shared.resourcePatch
 import com.akshaykadam.pixelboard.patches.shared.Constants.COMPATIBILITY_GBOARD
 import com.akshaykadam.pixelboard.patches.shared.Constants.GBOARD_18610_RELEASE
 import com.akshaykadam.pixelboard.patches.shared.Constants.GBOARD_1883_RELEASE
+import com.akshaykadam.pixelboard.patches.shared.Constants.GBOARD_1884_RELEASE
 import org.w3c.dom.Attr
 import org.w3c.dom.Document
 import org.w3c.dom.Element
@@ -20,6 +21,7 @@ import com.akshaykadam.pixelboard.patches.gboard.features.emoji.gboardCandidateE
 import com.akshaykadam.pixelboard.patches.gboard.features.emoji.gboardEmojiFrequentPatch
 import com.akshaykadam.pixelboard.patches.gboard.features.emoji.gboardEmojiSearchFallbackPatch
 import com.akshaykadam.pixelboard.patches.gboard.features.clipboard.gboardClipboardClearBytecodePatch
+import com.akshaykadam.pixelboard.patches.gboard.features.clipboard.gboardClipboardSyncPatch
 import com.akshaykadam.pixelboard.patches.gboard.features.clipboard.gboardClipboardHistorySliderPatch
 import com.akshaykadam.pixelboard.patches.gboard.features.clipboard.gboardClipboardRecentLimitPatch
 import com.akshaykadam.pixelboard.patches.gboard.features.clipboard.gboardClipboardTextLimitPatch
@@ -56,6 +58,7 @@ internal val gboardPatchesSettingsPatch = resourcePatch(
         gboardEmojiFrequentPatch,
         gboardEmojiSearchFallbackPatch,
         gboardClipboardClearBytecodePatch,
+        gboardClipboardSyncPatch,
         gboardClipboardHistorySliderPatch,
         gboardClipboardRecentLimitPatch,
         gboardClipboardTextLimitPatch,
@@ -176,7 +179,7 @@ private fun applyPatchesSettingsPatch(includeUpdater: Boolean) = with(context) {
     applySpellCheckerXmlOverride()
     applyEmojiSuggestionXmlOverride(settingsStringValues)
     applyClipboardXmlOverride(settingsStringValues)
-    applyLauncherIconXmlOverride(settingsStringValues)
+    applyPreferencesXmlOverrides(settingsStringValues)
     applyPixelboardStringsOverride(includeUpdater)
 }
 
@@ -490,7 +493,7 @@ internal fun applySpellCheckerXmlOverride() = with(context) {
             // If it is already a resource reference, keep it so TypedArray.getResourceId() succeeds.
             if (currentLabel == null || !currentLabel.startsWith("@string/")) {
                 val labelId = when (packageMetadata.versionName) {
-                    GBOARD_1883_RELEASE -> "d79"
+                    GBOARD_1883_RELEASE, GBOARD_1884_RELEASE -> "d79"
                     GBOARD_18610_RELEASE -> "d56"
                     else -> "d61"
                 }
@@ -529,7 +532,7 @@ internal fun applyClipboardXmlOverride(stringValues: Map<String, String>) = with
             for (i in 0 until switches.length) {
                 val element = switches.item(i) as? Element ?: continue
                 val key = resolveGboardSettingsKey(element.androidAttribute("key"), stringValues)
-                if (key == "pref_key_enable_clipboard") {
+                if (key == "enable_screenshot_in_clipboard" || key == "pref_key_enable_clipboard") {
                     element.setAndroidAttribute("defaultValue", "true")
                 }
             }
@@ -539,10 +542,11 @@ internal fun applyClipboardXmlOverride(stringValues: Map<String, String>) = with
 }
 
 context(context: ResourcePatchContext)
-internal fun applyLauncherIconXmlOverride(stringValues: Map<String, String>) = with(context) {
+private fun applyPreferencesXmlOverrides(stringValues: Map<String, String>) = with(context) {
     try {
         document("res/xml/setting_preferences.xml").use { doc ->
             applyLauncherIconDefaultValue(doc, stringValues)
+            keepTrackpadPreferenceVisible(doc, stringValues)
         }
     } catch (_: Throwable) {
     }
@@ -561,6 +565,29 @@ internal fun applyLauncherIconDefaultValue(
     }
 }
 
+internal fun keepTrackpadPreferenceVisible(
+    document: Document,
+    stringValues: Map<String, String>,
+) {
+    val switches = document.getElementsByTagName("SwitchPreferenceCompat")
+    for (i in 0 until switches.length) {
+        val switch = switches.item(i) as? Element ?: continue
+        val key = resolveGboardSettingsKey(switch.androidAttribute("key"), stringValues)
+        if (key != "enable_free_cursor_by_long_press_space") continue
+
+        // Gboard normally hides the switch if Free Cursor is off. Keep it reachable
+        // so the same preference can switch between native glide and the trackpad.
+        switch.childElements("extra")
+            .filter {
+                it.androidAttribute("name") == "hide_if_flag_is_false" &&
+                    resolveGboardSettingsKey(it.androidAttribute("value"), stringValues) == "free_cursor=false"
+            }
+            .forEach { switch.removeChild(it) }
+        switch.removeAndroidAttribute("summary")
+        switch.setAndroidAttribute("defaultValue", "true")
+    }
+}
+
 context(context: ResourcePatchContext)
 internal fun applyPixelboardStringsOverride(includeUpdater: Boolean = false) = with(context) {
     val resDir = try {
@@ -576,7 +603,7 @@ internal fun applyPixelboardStringsOverride(includeUpdater: Boolean = false) = w
 
     val version = packageMetadata.versionName
     val (spellCheckerStringNames, spellCheckerSettingsStringNames, settingsStringNames) = when (version) {
-        GBOARD_1883_RELEASE -> Triple(setOf("string_0x7f140d79"), setOf("string_0x7f140d83"), setOf("string_0x7f140cb4"))
+        GBOARD_1883_RELEASE, GBOARD_1884_RELEASE -> Triple(setOf("string_0x7f140d79"), setOf("string_0x7f140d83"), setOf("string_0x7f140cb4"))
         GBOARD_18610_RELEASE -> Triple(setOf("string_0x7f140d56"), setOf("string_0x7f140d60"), setOf("string_0x7f140c92"))
         else -> Triple(
             setOf("string_0x7f140d61", "string_0x7f140d5e"),
@@ -738,7 +765,7 @@ internal fun Element.setAndroidAttribute(localName: String, value: String) {
     }
 }
 
-internal const val PIXELBOARD_SETTINGS_TITLE = "Настройки (261230-1435-29.41-TINY) Рэйко"
+internal const val PIXELBOARD_SETTINGS_TITLE = "Настройки (261231-0155-29.43-TINY) Рэйко"
 internal const val PIXELBOARD_SPELL_CHECKER_LABEL = "Проверка орфографии Рэйко"
 internal const val PIXELBOARD_SPELL_CHECKER_SETTINGS_LABEL = "Настройки проверки орфографии Рэйко"
 internal const val GBOARD_SETTINGS_ACTIVITY_CLASS =

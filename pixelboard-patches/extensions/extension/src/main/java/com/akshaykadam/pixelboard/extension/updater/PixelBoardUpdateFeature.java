@@ -328,7 +328,7 @@ public final class PixelBoardUpdateFeature implements GboardPatchesSettingsContr
                 GboardSettingsText.get(context, R.string.gboard_patches_update_info_installed_version),
                 "v" + installedVersion,
                 true));
-        String baseGboardVer = "v18.8.3 (релиз)";
+        String baseGboardVer = "v18.8.4 (релиз)";
         if (context != null) {
             try {
                 PackageInfo pi = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
@@ -436,7 +436,7 @@ public final class PixelBoardUpdateFeature implements GboardPatchesSettingsContr
         return "* **Тихий трекпад (исправлен)**: свайп вверх больше не скрывает клавиатуру в Gemini, убран скрытый тоггл 320 мс, добавлен cooldown 120 мс при быстром наборе.\n"
                 + "* **Выделение двумя пальцами**: сброс аккумуляторов при перехвате пальцев, deadzone и обнуление состояния при потере фокуса.\n"
                 + "* **Границы и оверлей**: убрана обрезка 0.87f, исправлено выравнивание плавающей клавиатуры и сброс темы при переключении.\n"
-                + "* **Совместимость с Gboard 18.8.3**: выключен конфликтующий Signature Bypass, invert_top_corners выключен по умолчанию (#330).\n"
+                + "* **Перенос на PixelBoard 1.4.3 (Gboard 18.8.4 + 18.8.3)**: буфер обмена 24 часа по умолчанию, фиксы Rambler и AI Writing Tools после перезагрузки, опция предпросмотра буфера в Переводчике.\n"
                 + "* **Производительность и CI**: убран покадровый applyClipboardPolish() на 120 Гц, жёсткая проверка подписи в GitHub Actions.";
     }
 }

@@ -144,6 +144,7 @@ public final class ReikoVoicePillOverlay {
     private static boolean decodingMode;
     private static boolean holdSmartNoTextMode;
     private static boolean warningFlickerMode;
+    private static volatile int warningFlickerLevel = 0;
     private static long recordingStartMs;
     private static volatile int latestRms;
     private static float smoothedEnergy = 0f;
@@ -210,11 +211,12 @@ public final class ReikoVoicePillOverlay {
                     // keep warning red pulse strictly gated to near-limit warning.
                     long upMs = SystemClock.uptimeMillis();
                     if (warningFlickerMode && !decodingMode) {
-                        float flash = 0.5f + 0.5f * (float) Math.sin(upMs * 0.016);
-                        float scale = 1.01f + flash * 0.05f;
+                        boolean urgent = warningFlickerLevel >= 2;
+                        float flash = 0.5f + 0.5f * (float) Math.sin(upMs * (urgent ? 0.026 : 0.012));
+                        float scale = urgent ? (1.02f + flash * 0.07f) : (1.01f + flash * 0.04f);
                         currentCloudBg.setScaleX(scale);
                         currentCloudBg.setScaleY(scale);
-                        currentCloudBg.setAlpha(0.76f + flash * 0.24f);
+                        currentCloudBg.setAlpha(urgent ? (0.58f + flash * 0.42f) : (0.76f + flash * 0.24f));
                         currentCloudBg.setWarningRed(true);
                     } else {
                         if (!cloudExpandAnimActive) {
@@ -1420,12 +1422,18 @@ public final class ReikoVoicePillOverlay {
     }
 
     public static void setWarningFlicker(final boolean active) {
+        setWarningFlickerLevel(active ? 1 : 0);
+    }
+
+    public static void setWarningFlickerLevel(final int level) {
+        final int clamped = Math.max(0, Math.min(2, level));
+        warningFlickerLevel = clamped;
         MAIN.post(new Runnable() {
             @Override
             public void run() {
-                warningFlickerMode = active;
+                warningFlickerMode = clamped > 0;
                 if (currentCloudBg != null) {
-                    currentCloudBg.setWarningRed(active);
+                    currentCloudBg.setWarningRed(clamped > 0);
                 }
             }
         });

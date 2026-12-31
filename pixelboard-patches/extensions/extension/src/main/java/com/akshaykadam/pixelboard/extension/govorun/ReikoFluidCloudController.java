@@ -58,6 +58,7 @@ public final class ReikoFluidCloudController {
     private static volatile int currentWordCount = 0;
     private static volatile String currentModelLabel = "GigaAM-v4";
     private static volatile boolean holdSmartMode = false;
+    private static volatile boolean holdLockedMode = false;
     private static volatile long holdDeadlineWallMs = 0L;
     private static volatile boolean warningRedMode = false;
     private static volatile long lastUpdatePostedMs = 0L;
@@ -91,6 +92,7 @@ public final class ReikoFluidCloudController {
             ensureReceiver(appCtx);
             startWallMs = System.currentTimeMillis();
             holdSmartMode = isHoldSmart;
+            holdLockedMode = false;
             holdDeadlineWallMs = (isHoldSmart && countdownMs > 0L) ? (startWallMs + countdownMs) : 0L;
             warningRedMode = false;
             currentWordCount = 0;
@@ -147,6 +149,23 @@ public final class ReikoFluidCloudController {
         });
     }
 
+    public static void setHoldLocked(final Context ctx, final boolean locked) {
+        if (ctx == null) return;
+        if (holdLockedMode == locked) return;
+        holdLockedMode = locked;
+        final Context appCtx = ctx.getApplicationContext();
+        MAIN.post(new Runnable() {
+            @Override
+            public void run() {
+                if (!active || decodingActive) return;
+                try {
+                    postNotification(appCtx, false, true);
+                    ReikoVoiceLogger.log(appCtx, "FLUID", "hold_locked=" + locked);
+                } catch (Throwable ignored) {}
+            }
+        });
+    }
+
     public static void setWarningRed(final Context ctx, final boolean red) {
         if (ctx == null) return;
         if (warningRedMode == red) return;
@@ -191,6 +210,7 @@ public final class ReikoFluidCloudController {
                 active = false;
                 decodingActive = false;
                 holdSmartMode = false;
+                holdLockedMode = false;
                 warningRedMode = false;
                 holdDeadlineWallMs = 0L;
                 currentWordCount = 0;
@@ -300,18 +320,22 @@ public final class ReikoFluidCloudController {
                 useChrono = false;
                 accentColor = COLOR_DECODING;
             } else if (warningRedMode) {
-                title = "И✨ Скоро автостоп!";
-                text = "Осталось ≤ 5 сек · отпустите для вставки";
+                title = (holdLockedMode ? "🔒 " : "И✨ ") + "Скоро автостоп!";
+                text = holdLockedMode
+                        ? "Осталось ≤ 20 сек · тап по микрофону для вставки"
+                        : "Осталось ≤ 20 сек · отпустите для вставки";
                 useChrono = true;
                 countDown = true;
-                whenMs = holdDeadlineWallMs > 0L ? holdDeadlineWallMs : (System.currentTimeMillis() + 5000L);
+                whenMs = holdDeadlineWallMs > 0L ? holdDeadlineWallMs : (System.currentTimeMillis() + 20000L);
                 accentColor = COLOR_WARNING_RED;
             } else {
-                title = "И✨ Умная диктовка" + (wc > 0 ? (" · " + wc + " сл.") : "");
-                text = "Удерживайте · " + modelInfo;
+                title = (holdLockedMode ? "🔒 " : "И✨ ") + modelInfo + (wc > 0 ? (" · " + wc + " сл.") : "");
+                text = holdLockedMode
+                        ? "Зафиксировано · тап по микрофону для стопа"
+                        : "Удерживайте или ↑ на замочек";
                 useChrono = true;
                 countDown = true;
-                whenMs = holdDeadlineWallMs > 0L ? holdDeadlineWallMs : (System.currentTimeMillis() + 60000L);
+                whenMs = holdDeadlineWallMs > 0L ? holdDeadlineWallMs : (System.currentTimeMillis() + 120000L);
                 accentColor = COLOR_ACCENT;
             }
         } else {

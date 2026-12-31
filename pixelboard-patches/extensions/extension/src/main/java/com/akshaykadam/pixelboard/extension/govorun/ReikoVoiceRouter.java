@@ -445,7 +445,9 @@ public final class ReikoVoiceRouter {
     private static volatile boolean keyboardHiddenDuringSession;
     private static final AtomicBoolean IMPROVE_NEXT_COMMIT = new AtomicBoolean(false);
     private static final AtomicBoolean STOP_REQUESTED = new AtomicBoolean(false);
+    private static final long HOLD_SMART_MAX_MS = 120000L;
     private static final AtomicBoolean HOLD_SMART_MODE = new AtomicBoolean(false);
+    private static final AtomicBoolean HOLD_SMART_LOCKED = new AtomicBoolean(false);
     private static final AtomicBoolean SUPPRESS_NEXT_START_CUE = new AtomicBoolean(false);
     private static volatile long vibMuteUntilUptimeMs = 0L;
     private static final AtomicBoolean DOWNLOADING_MODEL = new AtomicBoolean(false);
@@ -515,6 +517,10 @@ public final class ReikoVoiceRouter {
         lastToggleUptimeMs = now;
         ReikoVoiceLogger.incToggle();
         if (LISTENING.get()) {
+            if (HOLD_SMART_MODE.get()) {
+                stopHoldToTalkSmartDictation();
+                return;
+            }
             ReikoVoiceLogger.log(context, "TOGGLE", "stop_requested");
             stopGovorunDictation((activeOneShotMode || activeInAppGigaAm) ? "Распознаю…" : "Остановлено", false);
             return;
@@ -871,6 +877,22 @@ public final class ReikoVoiceRouter {
         return LISTENING.get() && HOLD_SMART_MODE.get();
     }
 
+    public static boolean isHoldSmartLocked() {
+        return LISTENING.get() && HOLD_SMART_MODE.get() && HOLD_SMART_LOCKED.get();
+    }
+
+    public static void lockHoldSmartDictation() {
+        if (!LISTENING.get() || !HOLD_SMART_MODE.get()) return;
+        if (HOLD_SMART_LOCKED.compareAndSet(false, true)) {
+            Context ctx = activeAppContext;
+            if (ctx != null) {
+                ReikoVoiceLogger.log(ctx, "TOGGLE", "hold_smart_locked");
+                ReikoFluidCloudController.setHoldLocked(ctx, true);
+            }
+            ReikoAiFloatingOverlay.setMicPulseOverlayVisible(GboardTrackpadRuntime.getCurrentIme(), true);
+        }
+    }
+
     public static void startHoldToTalkSmartDictation(final Context context) {
         if (context == null) return;
         if (LISTENING.get()) return;
@@ -885,8 +907,10 @@ public final class ReikoVoiceRouter {
                 GboardVoiceSelectorSettings.getLlmHoldBehavior(appCtx));
         IMPROVE_NEXT_COMMIT.set(holdAi);
         HOLD_SMART_MODE.set(true);
+        HOLD_SMART_LOCKED.set(false);
         TAP_TOGGLE_MODE.set(false);
-        ReikoAiFloatingOverlay.setMicPulseOverlayVisible(GboardTrackpadRuntime.getCurrentIme(), false);
+        ReikoAiFloatingOverlay.setMicPulseWarningLevel(0);
+        ReikoAiFloatingOverlay.setMicPulseOverlayVisible(GboardTrackpadRuntime.getCurrentIme(), true);
         ReikoVoiceLogger.log(appCtx, "TOGGLE", "hold_smart_start");
         // 29.33: Hold-to-Talk always runs GigaAM-v4 directly when ready (no auto-download on hold).
         if (ReikoGigaAmEngine.isRuntimeAvailable() && ReikoGigaAmManager.isModelReady(appCtx)) {
@@ -898,6 +922,8 @@ public final class ReikoVoiceRouter {
 
     public static void stopHoldToTalkSmartDictation() {
         if (!LISTENING.get() || !HOLD_SMART_MODE.get()) return;
+        HOLD_SMART_LOCKED.set(false);
+        ReikoAiFloatingOverlay.setMicPulseWarningLevel(0);
         Context ctx = activeAppContext;
         boolean wantHoldAi = IMPROVE_NEXT_COMMIT.get();
         if (ctx != null) {
@@ -973,7 +999,7 @@ public final class ReikoVoiceRouter {
         LISTENING.set(true);
         playCueBeep(appCtx, true);
         if (isHoldSmart) {
-            ReikoVoicePillOverlay.showHoldSmartListening(appCtx, 60000L, resolveFluidModelLabel(appCtx, true, true));
+            ReikoVoicePillOverlay.showHoldSmartListening(appCtx, HOLD_SMART_MAX_MS, resolveFluidModelLabel(appCtx, true, true));
         } else {
             ReikoVoicePillOverlay.showListening(appCtx);
         }
@@ -1179,7 +1205,7 @@ public final class ReikoVoiceRouter {
                     boolean vadActive = usingSilero;
                     final AtomicBoolean partialBusy = new AtomicBoolean(false);
                     long sileroSilenceStartMs = 0L;
-                    int holdWarnStage = 0; // 0=none, 1=5s red/flicker, 2=3s vib, 3=2s vib, 4=1s vib
+                    int holdWarnStage = 0; // 0=none, 1=20s warn, 2=8s urgent, 3=3s vib, 4=2s vib, 5=1s vib
                     final boolean holdVibWarnOn = isHoldSmart && GboardVoiceSelectorSettings.isHoldSmartVibrateWarnEnabled(appCtx);
                     final String fluidModelLabel = resolveFluidModelLabel(appCtx, isHoldSmart, usingSilero);
 
@@ -1189,24 +1215,30 @@ public final class ReikoVoiceRouter {
                             long loopNowMs = SystemClock.uptimeMillis();
                             if (isHoldSmart) {
                                 long elapsedMs = loopNowMs - startMs;
-                                long remainMs = 60000L - elapsedMs;
-                                if (remainMs <= 5000L && holdWarnStage < 1) {
+                                long remainMs = HOLD_SMART_MAX_MS - elapsedMs;
+                                if (remainMs <= 20000L && holdWarnStage < 1) {
                                     holdWarnStage = 1;
-                                    ReikoVoicePillOverlay.setWarningFlicker(true);
+                                    ReikoVoicePillOverlay.setWarningFlickerLevel(1);
+                                    ReikoAiFloatingOverlay.setMicPulseWarningLevel(1);
                                     ReikoFluidCloudController.setWarningRed(appCtx, true);
                                 }
-                                if (holdVibWarnOn && remainMs <= 3000L && holdWarnStage < 2) {
+                                if (remainMs <= 8000L && holdWarnStage < 2) {
                                     holdWarnStage = 2;
-                                    fireLightWarningTick(appCtx);
-                                } else if (holdVibWarnOn && remainMs <= 2000L && holdWarnStage < 3) {
+                                    ReikoVoicePillOverlay.setWarningFlickerLevel(2);
+                                    ReikoAiFloatingOverlay.setMicPulseWarningLevel(2);
+                                }
+                                if (holdVibWarnOn && remainMs <= 3000L && holdWarnStage < 3) {
                                     holdWarnStage = 3;
                                     fireLightWarningTick(appCtx);
-                                } else if (holdVibWarnOn && remainMs <= 1000L && holdWarnStage < 4) {
+                                } else if (holdVibWarnOn && remainMs <= 2000L && holdWarnStage < 4) {
                                     holdWarnStage = 4;
                                     fireLightWarningTick(appCtx);
+                                } else if (holdVibWarnOn && remainMs <= 1000L && holdWarnStage < 5) {
+                                    holdWarnStage = 5;
+                                    fireLightWarningTick(appCtx);
                                 }
-                                if (elapsedMs >= 60000L) {
-                                    ReikoVoiceLogger.log(appCtx, "HOLD_SMART", "auto_stop_60s");
+                                if (elapsedMs >= HOLD_SMART_MAX_MS) {
+                                    ReikoVoiceLogger.log(appCtx, "HOLD_SMART", "auto_stop_120s");
                                     stopHoldToTalkSmartDictation();
                                     break;
                                 }
@@ -2440,7 +2472,7 @@ public final class ReikoVoiceRouter {
         playCueBeep(appCtx, true);
         if (isHoldSmart) {
             String tinyHoldLabel = IMPROVE_NEXT_COMMIT.get() ? "TinyASR + И✨" : "TinyASR";
-            ReikoVoicePillOverlay.showHoldSmartListening(appCtx, 60000L, tinyHoldLabel);
+            ReikoVoicePillOverlay.showHoldSmartListening(appCtx, HOLD_SMART_MAX_MS, tinyHoldLabel);
         } else {
             ReikoVoicePillOverlay.showListening(appCtx);
         }
@@ -2538,11 +2570,44 @@ public final class ReikoVoiceRouter {
                         ReikoRuPunctEngine.prewarmAsync(appCtx);
                     }
                     long lastRmsUiPostMs = 0L;
+                    long tinyStartMs = SystemClock.uptimeMillis();
+                    int tinyHoldWarnStage = 0;
+                    final boolean tinyHoldVibWarnOn = isHoldSmart && GboardVoiceSelectorSettings.isHoldSmartVibrateWarnEnabled(appCtx);
                     // 29.28: 20 ms chunk (640 B @ 16kHz PCM16) for <100 ms stop/collapse response
                     byte[] chunk = new byte[640];
                     while (LISTENING.get() && !STOP_REQUESTED.get() && !CANCELLED.get() && sessionId.equals(activeSessionId)) {
                         int read = rec.read(chunk, 0, chunk.length);
                         if (read <= 0) continue;
+                        if (isHoldSmart) {
+                            long elapsedMs = SystemClock.uptimeMillis() - tinyStartMs;
+                            long remainMs = HOLD_SMART_MAX_MS - elapsedMs;
+                            if (remainMs <= 20000L && tinyHoldWarnStage < 1) {
+                                tinyHoldWarnStage = 1;
+                                ReikoVoicePillOverlay.setWarningFlickerLevel(1);
+                                ReikoAiFloatingOverlay.setMicPulseWarningLevel(1);
+                                ReikoFluidCloudController.setWarningRed(appCtx, true);
+                            }
+                            if (remainMs <= 8000L && tinyHoldWarnStage < 2) {
+                                tinyHoldWarnStage = 2;
+                                ReikoVoicePillOverlay.setWarningFlickerLevel(2);
+                                ReikoAiFloatingOverlay.setMicPulseWarningLevel(2);
+                            }
+                            if (tinyHoldVibWarnOn && remainMs <= 3000L && tinyHoldWarnStage < 3) {
+                                tinyHoldWarnStage = 3;
+                                fireLightWarningTick(appCtx);
+                            } else if (tinyHoldVibWarnOn && remainMs <= 2000L && tinyHoldWarnStage < 4) {
+                                tinyHoldWarnStage = 4;
+                                fireLightWarningTick(appCtx);
+                            } else if (tinyHoldVibWarnOn && remainMs <= 1000L && tinyHoldWarnStage < 5) {
+                                tinyHoldWarnStage = 5;
+                                fireLightWarningTick(appCtx);
+                            }
+                            if (elapsedMs >= HOLD_SMART_MAX_MS) {
+                                ReikoVoiceLogger.log(appCtx, "HOLD_SMART", "tiny_auto_stop_120s");
+                                stopHoldToTalkSmartDictation();
+                                break;
+                            }
+                        }
                         pcmBytesTotal += read;
                         if (debugWavCapture != null && debugWavCapture.size() < maxDebugWavBytes) {
                             int toWrite = Math.min(read, maxDebugWavBytes - debugWavCapture.size());

@@ -39,6 +39,7 @@ class GboardAdvancedVoicePatchContractTest {
                 GBOARD_VERSION_1863_RELEASE,
                 GBOARD_VERSION_18610_RELEASE,
                 GBOARD_VERSION_1883_RELEASE,
+                GBOARD_VERSION_1884_RELEASE,
             ),
             compatiblePackages.getAsJsonArray(GBOARD_PACKAGE).map { it.asString },
         )
@@ -98,5 +99,6 @@ class GboardAdvancedVoicePatchContractTest {
         const val GBOARD_VERSION_1863_RELEASE = "18.6.3.1002251336-release-arm64-v8a"
         const val GBOARD_VERSION_18610_RELEASE = "18.6.10.1002251336-release-arm64-v8a"
         const val GBOARD_VERSION_1883_RELEASE = "18.8.3.1022711984-release-arm64-v8a"
+        const val GBOARD_VERSION_1884_RELEASE = "18.8.4.1022711984-release-arm64-v8a"
     }
 }

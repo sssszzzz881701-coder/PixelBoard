@@ -92,6 +92,8 @@ public final class ReikoAiFloatingOverlay {
     private static FrameLayout swipeUpCircleHost;
     private static SoftPurpleCircleBgView swipeUpCircleBg;
     private static TextView swipeUpLabel;
+    private static TextView swipeUpIconText;
+    private static volatile int micPulseWarningLevel = 0;
 
     private static String currentSelectedText;
     private static String undoOriginalText;
@@ -186,6 +188,22 @@ public final class ReikoAiFloatingOverlay {
         });
     }
 
+    /**
+     * 29.42: Escalating mic pulse/blink warning near 2-min hold limit (0=normal, 1=<=20s, 2=<=8s urgent).
+     */
+    public static void setMicPulseWarningLevel(final int level) {
+        final int clamped = Math.max(0, Math.min(2, level));
+        micPulseWarningLevel = clamped;
+        MAIN.post(new Runnable() {
+            @Override
+            public void run() {
+                if (micPulseRingsView != null) {
+                    micPulseRingsView.setWarningLevel(clamped);
+                }
+            }
+        });
+    }
+
     public static void setMicPulseOverlayVisible(final InputMethodService ime, final boolean visible) {
         MAIN.post(new Runnable() {
             @Override
@@ -210,6 +228,7 @@ public final class ReikoAiFloatingOverlay {
                         popup.showAtLocation(decor, Gravity.TOP | Gravity.START, leftPx, topPx);
                         micPulsePopup = popup;
                         micPulseRingsView = view;
+                        view.setWarningLevel(micPulseWarningLevel);
                         view.startPulse();
                     } catch (Throwable ignored) {}
                 } else {
@@ -491,7 +510,11 @@ public final class ReikoAiFloatingOverlay {
                         swipeUpCircleHost = circleHost;
                         swipeUpCircleBg = circleBg;
                         swipeUpLabel = label;
+                        swipeUpIconText = txt;
                     } catch (Throwable ignored) {}
+                }
+                if (swipeUpIconText != null) {
+                    swipeUpIconText.setText("И✦");
                 }
                 if (swipeUpCircleHost != null) {
                     float scale = armed ? 1.18f : (0.94f + 0.16f * progress);
@@ -504,6 +527,102 @@ public final class ReikoAiFloatingOverlay {
                 if (swipeUpLabel != null) {
                     String shortMode = ReikoTextCorrector.getShortModeLabel(getSwipeUpDefaultMode(ime));
                     swipeUpLabel.setText(armed ? ("↑ Отпустите: " + shortMode) : ("↑ " + shortMode));
+                    swipeUpLabel.setTextColor(armed ? Color.WHITE : Color.parseColor("#E9D5FF"));
+                }
+            }
+        });
+    }
+
+    /**
+     * 29.42: Telegram-style swipe-up lock capsule above the mic button during Hold-to-GigaAM.
+     */
+    public static void updateSwipeUpHoldLock(
+            final InputMethodService ime,
+            final float micDownX,
+            final float micDownY,
+            final float progress,
+            final boolean armed) {
+        if (ime == null) return;
+        MAIN.post(new Runnable() {
+            @Override
+            public void run() {
+                ViewGroup decor = getDecorView(ime);
+                if (decor == null || !decor.isAttachedToWindow() || decor.getWindowToken() == null) return;
+                removeSwipeLeftOnly();
+                float d = ime.getResources().getDisplayMetrics().density;
+                int boxW = Math.round(98f * d);
+                int boxH = Math.round(78f * d);
+
+                if (swipeUpPopup == null || !swipeUpPopup.isShowing() || swipeUpTarget == null) {
+                    removeSwipeUpOnly();
+                    LinearLayout box = new LinearLayout(ime);
+                    box.setOrientation(LinearLayout.VERTICAL);
+                    box.setGravity(Gravity.CENTER_HORIZONTAL);
+                    box.setClipChildren(false);
+                    box.setClipToPadding(false);
+
+                    TextView label = new TextView(ime);
+                    label.setText("↑ Замочек");
+                    label.setTextColor(Color.parseColor("#F5F3FF"));
+                    label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+                    label.setTypeface(Typeface.DEFAULT_BOLD);
+                    label.setShadowLayer(4f * d, 0f, 1f * d, Color.argb(215, 10, 6, 20));
+                    LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    lLp.bottomMargin = Math.round(4f * d);
+                    box.addView(label, lLp);
+
+                    int circlePx = Math.round(44f * d);
+                    FrameLayout circleHost = new FrameLayout(ime);
+                    circleHost.setLayoutParams(new LinearLayout.LayoutParams(circlePx, circlePx));
+                    circleHost.setClipChildren(false);
+                    circleHost.setClipToPadding(false);
+
+                    SoftPurpleCircleBgView circleBg = new SoftPurpleCircleBgView(ime, false);
+                    circleHost.addView(circleBg, new FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+                    TextView txt = new TextView(ime);
+                    txt.setGravity(Gravity.CENTER);
+                    txt.setText("🔓");
+                    txt.setTextColor(Color.WHITE);
+                    txt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f);
+                    circleHost.addView(txt, new FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+                    box.addView(circleHost);
+
+                    PopupWindow popup = new PopupWindow(box, boxW, boxH, false);
+                    configurePanelPopup(popup, false, false);
+
+                    int[] micScreen = resolveMicAnchorOnScreen(ime, decor, micDownX, micDownY);
+                    int screenW = ime.getResources().getDisplayMetrics().widthPixels;
+                    int leftPx = Math.max(Math.round(8f * d),
+                            Math.min(micScreen[0] - boxW / 2, screenW - boxW - Math.round(8f * d)));
+                    int topPx = Math.max(Math.round(24f * d), micScreen[2] - boxH - Math.round(26f * d));
+                    try {
+                        popup.showAtLocation(decor, Gravity.TOP | Gravity.START, leftPx, topPx);
+                        swipeUpPopup = popup;
+                        swipeUpTarget = box;
+                        swipeUpCircleHost = circleHost;
+                        swipeUpCircleBg = circleBg;
+                        swipeUpLabel = label;
+                        swipeUpIconText = txt;
+                    } catch (Throwable ignored) {}
+                }
+                if (swipeUpCircleHost != null) {
+                    float scale = armed ? 1.18f : (0.92f + 0.18f * progress);
+                    swipeUpCircleHost.setScaleX(scale);
+                    swipeUpCircleHost.setScaleY(scale);
+                }
+                if (swipeUpCircleBg != null) {
+                    swipeUpCircleBg.setArmed(armed);
+                }
+                if (swipeUpIconText != null) {
+                    swipeUpIconText.setText(armed ? "🔒" : "🔓");
+                }
+                if (swipeUpLabel != null) {
+                    swipeUpLabel.setText(armed ? "🔒 Зафиксировано!" : "↑ Замочек");
                     swipeUpLabel.setTextColor(armed ? Color.WHITE : Color.parseColor("#E9D5FF"));
                 }
             }
@@ -1399,6 +1518,7 @@ public final class ReikoAiFloatingOverlay {
     }
 
     private static void removeMicPulseOnly() {
+        micPulseWarningLevel = 0;
         if (micPulseRingsView != null) {
             micPulseRingsView.stopPulse();
             micPulseRingsView = null;
@@ -1466,6 +1586,7 @@ public final class ReikoAiFloatingOverlay {
         swipeUpCircleHost = null;
         swipeUpCircleBg = null;
         swipeUpLabel = null;
+        swipeUpIconText = null;
     }
 
     private static void removeGestureOverlaysInternal() {
@@ -1763,21 +1884,36 @@ public final class ReikoAiFloatingOverlay {
      */
     private static final class MicPulseRingsView extends View {
         private final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint flashFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final float density;
         private ValueAnimator animator;
         private float phase = 0f;
+        private int warningLevel = 0;
 
         MicPulseRingsView(Context context) {
             super(context);
             this.density = context.getResources().getDisplayMetrics().density;
             ringPaint.setStyle(Paint.Style.STROKE);
             ringPaint.setStrokeWidth(2.4f * density);
+            flashFillPaint.setStyle(Paint.Style.FILL);
+        }
+
+        void setWarningLevel(int level) {
+            int clamped = Math.max(0, Math.min(2, level));
+            if (warningLevel == clamped) return;
+            warningLevel = clamped;
+            ringPaint.setStrokeWidth((clamped == 2 ? 4.2f : (clamped == 1 ? 3.4f : 2.4f)) * density);
+            if (animator != null) {
+                startPulse();
+            } else {
+                invalidate();
+            }
         }
 
         void startPulse() {
             stopPulse();
             ValueAnimator va = ValueAnimator.ofFloat(0f, 1f);
-            va.setDuration(1300L);
+            va.setDuration(warningLevel == 2 ? 280L : (warningLevel == 1 ? 580L : 1300L));
             va.setRepeatCount(ValueAnimator.INFINITE);
             va.setInterpolator(new LinearInterpolator());
             va.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
@@ -1807,16 +1943,38 @@ public final class ReikoAiFloatingOverlay {
             float cy = h * 0.5f;
             float minR = 17f * density;
             float maxR = Math.min(w, h) * 0.48f;
-            float[] offsets = new float[] { 0f, 0.5f };
+            // 29.42: Pulsing red core flash when approaching 2-min auto-stop
+            if (warningLevel >= 1) {
+                float blink = 0.5f + 0.5f * (float) Math.sin(phase * Math.PI * 2.0);
+                int fillAlpha = warningLevel == 2
+                        ? Math.round(45f + 135f * blink)
+                        : Math.round(25f + 75f * blink);
+                flashFillPaint.setColor(Color.argb(fillAlpha, 239, 68, 68));
+                canvas.drawCircle(cx, cy, minR * (1.0f + 0.22f * blink), flashFillPaint);
+            }
+            float[] offsets = warningLevel >= 1
+                    ? new float[] { 0f, 0.33f, 0.66f }
+                    : new float[] { 0f, 0.5f };
             for (int i = 0; i < offsets.length; i++) {
                 float p = (phase + offsets[i]) % 1.0f;
                 float r = minR + (maxR - minR) * p;
-                int alpha = Math.round(225f * (1f - p));
+                int maxA = warningLevel == 2 ? 255 : (warningLevel == 1 ? 240 : 225);
+                int alpha = Math.round(maxA * (1f - p));
                 if (alpha > 4) {
-                    // 29.28: Pure pink (#F472B6) + red-pink (#F43F5E) ripple rings (no turquoise)
-                    ringPaint.setColor(i == 0
-                            ? Color.argb(alpha, 244, 114, 182)
-                            : Color.argb(alpha, 244, 63, 94));
+                    if (warningLevel == 2) {
+                        ringPaint.setColor(i % 2 == 0
+                                ? Color.argb(alpha, 239, 68, 68)
+                                : Color.argb(alpha, 251, 146, 60));
+                    } else if (warningLevel == 1) {
+                        ringPaint.setColor(i % 2 == 0
+                                ? Color.argb(alpha, 244, 63, 94)
+                                : Color.argb(alpha, 239, 68, 68));
+                    } else {
+                        // 29.28: Pure pink (#F472B6) + red-pink (#F43F5E) ripple rings (no turquoise)
+                        ringPaint.setColor(i == 0
+                                ? Color.argb(alpha, 244, 114, 182)
+                                : Color.argb(alpha, 244, 63, 94));
+                    }
                     canvas.drawCircle(cx, cy, r, ringPaint);
                 }
             }
