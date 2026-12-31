@@ -114,6 +114,8 @@ public final class GboardVoiceSelectorSettings {
     public static final boolean DEFAULT_TINYASR_TWO_PASS = true;
     public static final String PREF_RUPUNCT_ENABLED = "pref_reiko_rupunct_enabled";
     public static final String PREF_DICT_MIGRATED_2939 = "pref_reiko_2939_dict_merged";
+    public static final String PREF_DICT_SCHEMA_VER = "pref_reiko_dict_schema_ver";
+    private static final int CURRENT_DICT_SCHEMA_VER = 2945;
     public static final String ACCENT_TELEGRAM_BLUE = "blue";
     public static final String ACCENT_NEON_PINK = "pink";
     public static final String ENGINE_RAMBLER = "rambler";
@@ -564,9 +566,12 @@ public final class GboardVoiceSelectorSettings {
         SharedPreferences p = prefs(context);
         if (p == null) return com.akshaykadam.pixelboard.extension.govorun.ReikoTextCorrector.DEFAULT_CUSTOM_DICT;
         String saved = p.getString(PREF_CUSTOM_DICT, com.akshaykadam.pixelboard.extension.govorun.ReikoTextCorrector.DEFAULT_CUSTOM_DICT);
-        if (!p.getBoolean(PREF_DICT_MIGRATED_2939, false)) {
+        if (p.getInt(PREF_DICT_SCHEMA_VER, 0) < CURRENT_DICT_SCHEMA_VER) {
             String merged = mergeMissingDictRules(saved, com.akshaykadam.pixelboard.extension.govorun.ReikoTextCorrector.DEFAULT_CUSTOM_DICT);
-            p.edit().putString(PREF_CUSTOM_DICT, merged).putBoolean(PREF_DICT_MIGRATED_2939, true).apply();
+            p.edit().putString(PREF_CUSTOM_DICT, merged)
+                    .putBoolean(PREF_DICT_MIGRATED_2939, true)
+                    .putInt(PREF_DICT_SCHEMA_VER, CURRENT_DICT_SCHEMA_VER)
+                    .apply();
             return merged;
         }
         return saved;

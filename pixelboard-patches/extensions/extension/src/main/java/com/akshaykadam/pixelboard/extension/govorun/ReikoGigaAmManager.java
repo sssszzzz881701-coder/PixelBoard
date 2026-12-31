@@ -167,6 +167,7 @@ public final class ReikoGigaAmManager {
         // 29.3: Validate hotwords against tokens.txt alphabet to prevent sherpa-onnx bug #4582 (OOV truncation boost)
         java.util.HashSet<Character> allowedChars = loadTokenAlphabet(new File(dir, "tokens.txt"));
         StringBuilder sb = new StringBuilder();
+        java.util.LinkedHashSet<String> seen = new java.util.LinkedHashSet<String>();
         int count = 0;
         String[] lines = rawHotwords.replace("\r", "\n").replace(";", "\n").split("\n");
         for (String line : lines) {
@@ -178,8 +179,10 @@ public final class ReikoGigaAmManager {
             if (eq > 0) t = t.substring(eq + 1).trim();
             if (t.isEmpty()) continue;
             if (!isHotwordAlphabetValid(t, allowedChars)) continue;
-            sb.append(t).append('\n');
-            count++;
+            if (seen.add(t.toLowerCase(java.util.Locale.ROOT))) {
+                sb.append(t).append('\n');
+                count++;
+            }
         }
         if (count == 0) {
             if (hw.exists()) hw.delete();

@@ -63,7 +63,7 @@ public final class ReikoLocalLlmEngine {
     }
 
     public static String describeModel(String modelId) {
-        return "Отключено в сборке 29.41 (только правила 0 мс)";
+        return "Отключено в сборке tiny (только правила 0 мс)";
     }
 
     public static File getActiveModelFile(Context ctx) {
@@ -75,7 +75,7 @@ public final class ReikoLocalLlmEngine {
     }
 
     public static String getLastLlamaInitError() {
-        return "LLM stripped in 29.41 build";
+        return "LLM stripped in tiny build";
     }
 
     public static boolean isDownloading() {
@@ -99,7 +99,7 @@ public final class ReikoLocalLlmEngine {
     }
 
     public static String getStatusSummary(Context ctx) {
-        return "Отключена в сборке 29.41 (лёгкий режим без llama.cpp, словарь 0 мс)";
+        return "Отключена в сборке tiny (лёгкий режим без llama.cpp, словарь 0 мс)";
     }
 
     public static void prewarmPageCacheAsync(final Context ctx) {
@@ -132,7 +132,7 @@ public final class ReikoLocalLlmEngine {
 
     public static void downloadActiveModelAsync(final Context ctx, final DownloadListener listener) {
         if (listener != null) {
-            MAIN.post(() -> listener.onError("Локальная LLM вырезана из этой сборки (29.41). Используй ветку LLM_TEST, если нужна LLM."));
+            MAIN.post(() -> listener.onError("Локальная LLM вырезана из этой сборки (tiny). Используй ветку LLM_TEST, если нужна LLM."));
         }
     }
 

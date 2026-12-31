@@ -646,8 +646,12 @@ public final class GboardPatchesSettingsContract {
             this.headerBadge = headerBadge;
             this.headerTitle = headerTitle;
             this.headerSummary = headerSummary;
-            this.statusBlocks = Collections.unmodifiableList(new ArrayList<>(statusBlocks));
-            this.sections = Collections.unmodifiableList(new ArrayList<>(sections));
+            this.statusBlocks = statusBlocks == null
+                    ? Collections.emptyList()
+                    : Collections.unmodifiableList(new ArrayList<>(statusBlocks));
+            this.sections = sections == null
+                    ? Collections.emptyList()
+                    : Collections.unmodifiableList(new ArrayList<>(sections));
             this.refreshPolicy = refreshPolicy == null ? RefreshPolicy.none() : refreshPolicy;
             this.panelStyle = panelStyle == null ? PanelStyle.FLAT : panelStyle;
             this.primaryAction = primaryAction;

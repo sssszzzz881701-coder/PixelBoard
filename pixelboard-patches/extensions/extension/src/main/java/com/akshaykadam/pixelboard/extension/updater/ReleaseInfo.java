@@ -292,6 +292,17 @@ public final class ReleaseInfo implements Serializable {
             }
         }
 
+        int[] reiko1 = extractReikoBuild(clean1);
+        int[] reiko2 = extractReikoBuild(clean2);
+        if (reiko1 != null && reiko2 != null) {
+            if (reiko1[0] != reiko2[0]) {
+                return Integer.compare(reiko1[0], reiko2[0]);
+            }
+            if (reiko1[1] != reiko2[1]) {
+                return Integer.compare(reiko1[1], reiko2[1]);
+            }
+        }
+
         String ts1 = extractBuildTimestamp(clean1);
         String ts2 = extractBuildTimestamp(clean2);
         if (ts1.isEmpty() && ts2.isEmpty()) {
@@ -303,6 +314,20 @@ public final class ReleaseInfo implements Serializable {
         return ts1.compareTo(ts2);
     }
 
+    private static int[] extractReikoBuild(String cleaned) {
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("(?:^|-)(\\d{2,3})\\.(\\d+)(?:-|$)")
+                .matcher(cleaned);
+        int[] found = null;
+        while (m.find()) {
+            found = new int[] {
+                    parseIntegerSegment(m.group(1)),
+                    parseIntegerSegment(m.group(2))
+            };
+        }
+        return found;
+    }
+
     private static String[] extractCoreSemver(String cleaned) {
         int dash = cleaned.indexOf('-');
         String core = dash >= 0 ? cleaned.substring(0, dash) : cleaned;
@@ -311,7 +336,7 @@ public final class ReleaseInfo implements Serializable {
 
     private static String extractBuildTimestamp(String cleaned) {
         java.util.regex.Matcher m = java.util.regex.Pattern
-                .compile("(\\d{6}-\\d{4})$")
+                .compile("(\\d{6}-\\d{4})")
                 .matcher(cleaned);
         return m.find() ? m.group(1) : "";
     }

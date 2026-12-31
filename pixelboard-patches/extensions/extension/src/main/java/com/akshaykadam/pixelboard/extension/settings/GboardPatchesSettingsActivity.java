@@ -3580,7 +3580,214 @@ public final class GboardPatchesSettingsActivity extends Activity
 
                     return new GboardPatchesSettingsContract.Screen(
                             "Файлы моделей",
-                            null, null, null, null, secs,
+                            null, null, null, Collections.emptyList(), secs,
+                            GboardPatchesSettingsContract.RefreshPolicy.none(),
+                            GboardPatchesSettingsContract.PanelStyle.FLAT);
+                }));
+    }
+
+    private String reikoDictSearchQuery = "";
+
+    private void saveUnifiedDictRaw(Context ctx, String raw) {
+        GboardVoiceSelectorSettings.setCustomDict(ctx, raw);
+        GboardVoiceSelectorSettings.setGigaAmHotwords(ctx, raw);
+        ReikoGigaAmManager.syncHotwordsFile(ctx, raw);
+    }
+
+    private void openReikoDictionarySubmenu(final Context fallbackCtx, final Runnable openRawEditorFallback) {
+        reikoDictSearchQuery = "";
+        openFeature(new ReikoSubmenuFeature(
+                "Словарь диктовки",
+                () -> {
+                    final Context ctx = GboardPatchesSettingsActivity.this != null ? GboardPatchesSettingsActivity.this : fallbackCtx;
+                    String rawCur = GboardVoiceSelectorSettings.getCustomDict(ctx);
+                    if (rawCur == null || rawCur.trim().isEmpty()) {
+                        rawCur = com.akshaykadam.pixelboard.extension.govorun.ReikoTextCorrector.DEFAULT_CUSTOM_DICT;
+                    }
+                    final String[] allLines = rawCur.replace("\r", "\n").split("\n", -1);
+                    final List<Integer> entryLineIndices = new ArrayList<Integer>();
+                    int replaceCount = 0;
+                    int hotwordCount = 0;
+                    for (int i = 0; i < allLines.length; i++) {
+                        String t = allLines[i].trim();
+                        if (t.isEmpty() || t.startsWith("#")) continue;
+                        entryLineIndices.add(i);
+                        if (t.indexOf('=') > 0) replaceCount++;
+                        else hotwordCount++;
+                    }
+
+                    List<GboardPatchesSettingsContract.StatusBlock> blocks = new ArrayList<GboardPatchesSettingsContract.StatusBlock>();
+                    blocks.add(new GboardPatchesSettingsContract.StatusBlock(
+                            "Словарь диктовки · " + entryLineIndices.size() + " записей",
+                            "Автозамен: " + replaceCount + " · Отдельных терминов: " + hotwordCount
+                                    + ". Листай свободно — клавиатура не выскочит. Нажми на запись для правки или удаления.",
+                            GboardPatchesSettingsContract.StatusTone.INFO));
+
+                    List<GboardPatchesSettingsContract.Row> ctrlRows = new ArrayList<GboardPatchesSettingsContract.Row>();
+                    ctrlRows.add(new GboardPatchesSettingsContract.ToggleRow(
+                            "Применять словарь и пост-фильтр (0 мс)",
+                            "Мгновенные автозамены после TinyASR и GigaAM + hotwords для GigaAM-v4.",
+                            true,
+                            GboardVoiceSelectorSettings.isPostFilterEnabled(ctx),
+                            checked -> {
+                                GboardVoiceSelectorSettings.setPostFilterEnabled(ctx, checked);
+                                renderCurrentScreenSafely();
+                            }));
+                    ctrlRows.add(new GboardPatchesSettingsContract.ActionRow(
+                            "+ Добавить слово или замену",
+                            "Добавить новое правило «исходное → замена» или термин.",
+                            true,
+                            () -> {
+                                final float dd = ctx.getResources().getDisplayMetrics().density;
+                                android.widget.LinearLayout box = new android.widget.LinearLayout(ctx);
+                                box.setOrientation(android.widget.LinearLayout.VERTICAL);
+                                int pH = Math.round(18f * dd);
+                                box.setPadding(pH, Math.round(10f * dd), pH, Math.round(6f * dd));
+                                final android.widget.EditText etSrc = new android.widget.EditText(ctx);
+                                etSrc.setHint("Как слышится (или термин)");
+                                etSrc.setSingleLine(true);
+                                final android.widget.EditText etDst = new android.widget.EditText(ctx);
+                                etDst.setHint("Замена (оставь пустым для hotword)");
+                                etDst.setSingleLine(true);
+                                box.addView(etSrc);
+                                box.addView(etDst);
+                                new AlertDialog.Builder(ctx)
+                                        .setTitle("Новое правило словаря")
+                                        .setView(box)
+                                        .setPositiveButton("Добавить", (d, w) -> {
+                                            String s = etSrc.getText() == null ? "" : etSrc.getText().toString().trim();
+                                            String r = etDst.getText() == null ? "" : etDst.getText().toString().trim();
+                                            if (s.isEmpty()) return;
+                                            String line = r.isEmpty() ? s : (s + " = " + r);
+                                            String cur = GboardVoiceSelectorSettings.getCustomDict(ctx);
+                                            String next = (cur == null || cur.trim().isEmpty()) ? line : (cur.trim() + "\n" + line);
+                                            saveUnifiedDictRaw(ctx, next);
+                                            Toast.makeText(ctx, "Добавлено: " + line, Toast.LENGTH_SHORT).show();
+                                            renderCurrentScreenSafely();
+                                        })
+                                        .setNegativeButton("Отмена", null)
+                                        .show();
+                            }));
+                    final String q = reikoDictSearchQuery == null ? "" : reikoDictSearchQuery.trim();
+                    ctrlRows.add(new GboardPatchesSettingsContract.ActionRow(
+                            q.isEmpty() ? "Поиск по словарю" : ("Поиск: «" + q + "» (нажми чтобы изменить/сбросить)"),
+                            q.isEmpty() ? "Быстро найти правило по исходному слову или замене." : "Оставь поле пустым, чтобы показать весь словарь.",
+                            true,
+                            () -> {
+                                final android.widget.EditText etSearch = new android.widget.EditText(ctx);
+                                etSearch.setSingleLine(true);
+                                etSearch.setHint("Например: гига, gradle, репо…");
+                                etSearch.setText(q);
+                                new AlertDialog.Builder(ctx)
+                                        .setTitle("Поиск по словарю")
+                                        .setView(etSearch)
+                                        .setPositiveButton("Найти", (d, w) -> {
+                                            reikoDictSearchQuery = etSearch.getText() == null ? "" : etSearch.getText().toString().trim();
+                                            renderCurrentScreenSafely();
+                                        })
+                                        .setNeutralButton("Сбросить", (d, w) -> {
+                                            reikoDictSearchQuery = "";
+                                            renderCurrentScreenSafely();
+                                        })
+                                        .setNegativeButton("Отмена", null)
+                                        .show();
+                            }));
+                    if (openRawEditorFallback != null) {
+                        ctrlRows.add(new GboardPatchesSettingsContract.ActionRow(
+                                "Редактировать списком (текст)",
+                                "Для массовой вставки или копирования всего словаря сразу.",
+                                true,
+                                openRawEditorFallback));
+                    }
+
+                    List<GboardPatchesSettingsContract.Row> dictRows = new ArrayList<GboardPatchesSettingsContract.Row>();
+                    String qLower = q.toLowerCase(java.util.Locale.ROOT);
+                    for (final int lineIdx : entryLineIndices) {
+                        final String rawLine = allLines[lineIdx].trim();
+                        if (!qLower.isEmpty() && !rawLine.toLowerCase(java.util.Locale.ROOT).contains(qLower)) {
+                            continue;
+                        }
+                        int eq = rawLine.indexOf('=');
+                        final String left = eq > 0 ? rawLine.substring(0, eq).trim() : rawLine;
+                        final String right = eq > 0 ? rawLine.substring(eq + 1).trim() : "";
+                        String title = eq > 0 ? (left + "  →  " + right) : left;
+                        String summary = eq > 0 ? "Автозамена (0 мс) · нажми для правки или удаления" : "Термин (hotword) · нажми для правки или удаления";
+                        dictRows.add(new GboardPatchesSettingsContract.ActionRow(
+                                title,
+                                summary,
+                                true,
+                                () -> {
+                                    final float dd = ctx.getResources().getDisplayMetrics().density;
+                                    android.widget.LinearLayout box = new android.widget.LinearLayout(ctx);
+                                    box.setOrientation(android.widget.LinearLayout.VERTICAL);
+                                    int pH = Math.round(18f * dd);
+                                    box.setPadding(pH, Math.round(10f * dd), pH, Math.round(6f * dd));
+                                    final android.widget.EditText etSrc = new android.widget.EditText(ctx);
+                                    etSrc.setHint("Как слышится (или термин)");
+                                    etSrc.setSingleLine(true);
+                                    etSrc.setText(left);
+                                    final android.widget.EditText etDst = new android.widget.EditText(ctx);
+                                    etDst.setHint("Замена (пусто для hotword)");
+                                    etDst.setSingleLine(true);
+                                    etDst.setText(right);
+                                    box.addView(etSrc);
+                                    box.addView(etDst);
+                                    new AlertDialog.Builder(ctx)
+                                            .setTitle("Редактировать правило")
+                                            .setView(box)
+                                            .setPositiveButton("Сохранить", (d, w) -> {
+                                                String s = etSrc.getText() == null ? "" : etSrc.getText().toString().trim();
+                                                String r = etDst.getText() == null ? "" : etDst.getText().toString().trim();
+                                                if (s.isEmpty()) return;
+                                                allLines[lineIdx] = r.isEmpty() ? s : (s + " = " + r);
+                                                StringBuilder sb = new StringBuilder();
+                                                for (int k = 0; k < allLines.length; k++) {
+                                                    if (k > 0) sb.append('\n');
+                                                    sb.append(allLines[k]);
+                                                }
+                                                saveUnifiedDictRaw(ctx, sb.toString());
+                                                Toast.makeText(ctx, "Правило обновлено", Toast.LENGTH_SHORT).show();
+                                                renderCurrentScreenSafely();
+                                            })
+                                            .setNeutralButton("Удалить", (d, w) -> {
+                                                new AlertDialog.Builder(ctx)
+                                                        .setTitle("Удалить правило?")
+                                                        .setMessage("Удалить запись «" + title + "» из словаря?")
+                                                        .setPositiveButton("Удалить", (d2, w2) -> {
+                                                            StringBuilder sb = new StringBuilder();
+                                                            for (int k = 0; k < allLines.length; k++) {
+                                                                if (k == lineIdx) continue;
+                                                                if (sb.length() > 0) sb.append('\n');
+                                                                sb.append(allLines[k]);
+                                                            }
+                                                            saveUnifiedDictRaw(ctx, sb.toString());
+                                                            Toast.makeText(ctx, "Правило удалено", Toast.LENGTH_SHORT).show();
+                                                            renderCurrentScreenSafely();
+                                                        })
+                                                        .setNegativeButton("Отмена", null)
+                                                        .show();
+                                            })
+                                            .setNegativeButton("Отмена", null)
+                                            .show();
+                                }));
+                    }
+                    if (dictRows.isEmpty()) {
+                        dictRows.add(new GboardPatchesSettingsContract.ActionRow(
+                                "Ничего не найдено",
+                                "По запросу «" + q + "» записей нет. Нажми «Поиск по словарю» → «Сбросить».",
+                                false,
+                                () -> {}));
+                    }
+
+                    List<GboardPatchesSettingsContract.Section> secs = new ArrayList<GboardPatchesSettingsContract.Section>();
+                    secs.add(new GboardPatchesSettingsContract.Section("Управление словарём", ctrlRows));
+                    secs.add(new GboardPatchesSettingsContract.Section(
+                            q.isEmpty() ? ("Записи словаря (" + dictRows.size() + ")") : ("Найдено (" + dictRows.size() + ")"),
+                            dictRows));
+
+                    return new GboardPatchesSettingsContract.Screen(
+                            "Словарь диктовки",
+                            null, null, null, blocks, secs,
                             GboardPatchesSettingsContract.RefreshPolicy.none(),
                             GboardPatchesSettingsContract.PanelStyle.FLAT);
                 }));
@@ -3659,57 +3866,63 @@ public final class GboardPatchesSettingsActivity extends Activity
                     }
 
                     List<GboardPatchesSettingsContract.Row> modelRows = new ArrayList<GboardPatchesSettingsContract.Row>();
-                    String[][] mDefs = new String[][] {
-                            { "qwen3_1_7b", "Qwen3-1.7B Q4_0 (~1.06 ГБ)", "Оптимальный баланс скорости и качества русской правки. Работает с кнопкой И✨, оговорками и автоулучшением." },
-                            { "qwen35_2b", "Qwen3.5-2B Q4_0 (~1.21 ГБ)", "Лучшая русская морфология, стиль и пунктуация. Требует больше RAM (~1.6 ГБ)." },
-                            { "gemma3_1b", "Gemma 3 1B Q4 (~806 МБ)", "Самая лёгкая и быстрая модель, минимальный расход оперативной памяти." }
-                    };
-                    for (final String[] md : mDefs) {
-                        final String mid = md[0];
-                        boolean selected = mid.equals(curModel);
-                        java.io.File mf = ReikoLocalLlmEngine.getModelFile(ctx, mid);
-                        boolean dl = mf.exists() && mf.length() > 100L * 1024L * 1024L;
-                        String badge = dl ? (" [скачана · " + (mf.length() / (1024L * 1024L)) + " МБ]") : " [не скачана]";
-                        modelRows.add(new GboardPatchesSettingsContract.ToggleRow(
-                                md[1] + badge,
-                                md[2],
-                                true,
-                                selected,
-                                checked -> {
-                                    if (checked) {
-                                        GboardVoiceSelectorSettings.setLocalLlmModel(ctx, mid);
-                                        ReikoLocalLlmEngine.unloadAsync("model_switch");
-                                        renderCurrentScreenSafely();
-                                    }
+                    if (hasRuntime) {
+                        String[][] mDefs = new String[][] {
+                                { "qwen3_1_7b", "Qwen3-1.7B Q4_0 (~1.06 ГБ)", "Оптимальный баланс скорости и качества русской правки. Работает с кнопкой И✨, оговорками и автоулучшением." },
+                                { "qwen35_2b", "Qwen3.5-2B Q4_0 (~1.21 ГБ)", "Лучшая русская морфология, стиль и пунктуация. Требует больше RAM (~1.6 ГБ)." },
+                                { "gemma3_1b", "Gemma 3 1B Q4 (~806 МБ)", "Самая лёгкая и быстрая модель, минимальный расход оперативной памяти." }
+                        };
+                        for (final String[] md : mDefs) {
+                            final String mid = md[0];
+                            boolean selected = mid.equals(curModel);
+                            java.io.File mf = ReikoLocalLlmEngine.getModelFile(ctx, mid);
+                            boolean dl = mf.exists() && mf.length() > 100L * 1024L * 1024L;
+                            String badge = dl ? (" [скачана · " + (mf.length() / (1024L * 1024L)) + " МБ]") : " [не скачана]";
+                            modelRows.add(new GboardPatchesSettingsContract.ToggleRow(
+                                    md[1] + badge,
+                                    md[2],
+                                    true,
+                                    selected,
+                                    checked -> {
+                                        if (checked) {
+                                            GboardVoiceSelectorSettings.setLocalLlmModel(ctx, mid);
+                                            ReikoLocalLlmEngine.unloadAsync("model_switch");
+                                            renderCurrentScreenSafely();
+                                        }
+                                    }));
+                        }
+                        boolean llmDownloadingNow = ReikoLocalLlmEngine.isDownloading();
+                        modelRows.add(new GboardPatchesSettingsContract.CommandRow(
+                                activeDownloaded
+                                        ? "Активная модель уже на диске ✓"
+                                        : (llmDownloadingNow ? "Идёт загрузка GGUF…" : ("Скачать выбранную GGUF-модель (" + ReikoLocalLlmEngine.describeModel(curModel) + ")")),
+                                llmDownloadingNow
+                                        ? "Дождись окончания текущей загрузки."
+                                        : "Разовая загрузка с HuggingFace (нативный llama.cpp готов ✓).",
+                                !activeDownloaded && !llmDownloadingNow,
+                                () -> {
+                                    Toast.makeText(ctx, "Загрузка " + ReikoLocalLlmEngine.describeModel(curModel) + "…", Toast.LENGTH_SHORT).show();
+                                    ReikoLocalLlmEngine.downloadActiveModelAsync(ctx, new ReikoLocalLlmEngine.DownloadListener() {
+                                        @Override public void onProgress(int pct, long doneMb, long totalMb) {
+                                            if (pct % 25 == 0) Toast.makeText(ctx, "Загрузка LLM: " + pct + "% (" + doneMb + "/" + totalMb + " МБ)", Toast.LENGTH_SHORT).show();
+                                        }
+                                        @Override public void onComplete(java.io.File modelFile) {
+                                            Toast.makeText(ctx, "Модель LLM готова ✓", Toast.LENGTH_LONG).show();
+                                            renderCurrentScreenSafely();
+                                        }
+                                        @Override public void onError(String message) {
+                                            Toast.makeText(ctx, "Ошибка загрузки: " + message, Toast.LENGTH_LONG).show();
+                                            renderCurrentScreenSafely();
+                                        }
+                                    });
                                 }));
+                    } else {
+                        modelRows.add(new GboardPatchesSettingsContract.ActionRow(
+                                "GGUF-модели скрыты в лёгкой сборке (tiny)",
+                                "В этом APK нет llama.cpp ради максимальной скорости 120 FPS и экономии RAM. Работают правила словаря (0 мс) и внешний HTTP-сервер.",
+                                false,
+                                () -> {}));
                     }
-                    boolean llmDownloadingNow = ReikoLocalLlmEngine.isDownloading();
-                    modelRows.add(new GboardPatchesSettingsContract.CommandRow(
-                            activeDownloaded
-                                    ? "Активная модель уже на диске ✓"
-                                    : (llmDownloadingNow ? "Идёт загрузка GGUF…" : ("Скачать выбранную GGUF-модель (" + ReikoLocalLlmEngine.describeModel(curModel) + ")")),
-                            llmDownloadingNow
-                                    ? "Дождись окончания текущей загрузки."
-                                    : (hasRuntime
-                                            ? "Разовая загрузка с HuggingFace (нативный llama.cpp готов ✓)."
-                                            : "Внимание: в этом APK нет нативного llama.cpp — скачанный файл понадобится только после сборки с llama.cpp."),
-                            !activeDownloaded && !llmDownloadingNow,
-                            () -> {
-                                Toast.makeText(ctx, "Загрузка " + ReikoLocalLlmEngine.describeModel(curModel) + "…", Toast.LENGTH_SHORT).show();
-                                ReikoLocalLlmEngine.downloadActiveModelAsync(ctx, new ReikoLocalLlmEngine.DownloadListener() {
-                                    @Override public void onProgress(int pct, long doneMb, long totalMb) {
-                                        if (pct % 25 == 0) Toast.makeText(ctx, "Загрузка LLM: " + pct + "% (" + doneMb + "/" + totalMb + " МБ)", Toast.LENGTH_SHORT).show();
-                                    }
-                                    @Override public void onComplete(java.io.File modelFile) {
-                                        Toast.makeText(ctx, hasRuntime ? "Модель LLM готова ✓" : "Файл скачан (нужен llama.cpp runtime)", Toast.LENGTH_LONG).show();
-                                        renderCurrentScreenSafely();
-                                    }
-                                    @Override public void onError(String message) {
-                                        Toast.makeText(ctx, "Ошибка загрузки: " + message, Toast.LENGTH_LONG).show();
-                                        renderCurrentScreenSafely();
-                                    }
-                                });
-                            }));
                     java.util.List<String> dlList = ReikoLocalLlmEngine.listDownloadedModelIds(ctx);
                     if (!dlList.isEmpty()) {
                         modelRows.add(new GboardPatchesSettingsContract.CommandRow(
@@ -3751,8 +3964,10 @@ public final class GboardPatchesSettingsActivity extends Activity
                             }));
                     boolean holdAi = GboardVoiceSelectorSettings.HOLD_BEHAVIOR_AI.equals(GboardVoiceSelectorSettings.getLlmHoldBehavior(ctx));
                     autoRows.add(new GboardPatchesSettingsContract.ToggleRow(
-                            "Удержание микрофона включает ИИ-улучшение",
-                            "Вкл — удерживаешь микрофон, диктуешь, отпускаешь → текст улучшается. Выкл — удержание работает как обычная диктовка без плашки «Обрабатываю…».",
+                            hasRuntime ? "Удержание микрофона включает ИИ-улучшение" : "Удержание микрофона включает правку правилами (0 мс)",
+                            hasRuntime
+                                    ? "Вкл — удерживаешь микрофон, диктуешь, отпускаешь → текст улучшается. Выкл — обычная диктовка."
+                                    : "В tiny-сборке при удержании применяются мгновенные правила словаря и чистки оговорок (0 мс) без LLM.",
                             true,
                             holdAi,
                             checked -> {
@@ -3761,8 +3976,8 @@ public final class GboardPatchesSettingsActivity extends Activity
                                 renderCurrentScreenSafely();
                             }));
                     autoRows.add(new GboardPatchesSettingsContract.ToggleRow(
-                            "Вибро-предупреждение (удержание И✨)",
-                            "Только для GigaAM-v4: 3 коротких вибросигнала за 3-2-1 с до лимита 60 с при удержании микрофона.",
+                            "Вибро-предупреждение до лимита (2 мин)",
+                            "Для TinyASR и GigaAM-v4: 3 мягких вибросигнала за 3-2-1 с до лимита 120 с (2 мин) при удержании микрофона.",
                             true,
                             GboardVoiceSelectorSettings.isHoldSmartVibrateWarnEnabled(ctx),
                             checked -> {
@@ -4564,9 +4779,9 @@ public final class GboardPatchesSettingsActivity extends Activity
         };
         engineVoiceRows.add(new GboardPatchesSettingsContract.ActionRow(
                 "Словарь диктовки (единый)",
-                "Термины (hotwords) и автозамены «исходное = замена» в одном месте, как в Говоруне.",
+                "Отдельный экран: безопасный просмотр, поиск, добавление и правка правил (0 мс).",
                 true,
-                openUnifiedDictDialog));
+                () -> openReikoDictionarySubmenu(context, openUnifiedDictDialog)));
         String curAudioSrc = GboardVoiceSelectorSettings.getGigaAmAudioSource(context);
         engineVoiceRows.add(new GboardPatchesSettingsContract.ActionRow(
                 "Источник микрофона: " + (GboardVoiceSelectorSettings.AUDIO_SOURCE_MIC.equals(curAudioSrc)
@@ -5535,10 +5750,10 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> aboutRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Версия сборки: (261231-0425-29.44-TINY) Рэйко",
+                "Версия сборки: (261231-0530-29.45-TINY) Рэйко",
                 "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
                 true,
-                () -> Toast.makeText(context, "Рэйко 261231-0425-29.44-TINY • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+                () -> Toast.makeText(context, "Рэйко 261231-0530-29.45-TINY • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
 
         // 0925-20: Clean thematic grouping + live 3-variant menu switcher (Табы / Хаб 2×2 / Аккордеон)
         String curLayout = GboardVoiceSelectorSettings.getSettingsLayout(context);
@@ -5660,7 +5875,7 @@ public final class GboardPatchesSettingsActivity extends Activity
         int audioDbgCount = com.akshaykadam.pixelboard.extension.govorun.ReikoAudioDebugStore.getSavedCount(context);
         govorunRows.add(new GboardPatchesSettingsContract.ToggleRow(
                 "Записывать аудио для отладки (8 кГц)",
-                "Сохраняет последние 8 диктовок (WAV 8 кГц + распознанный текст + RMS) для настройки чувствительности к стукам и шёпоту. По умолчанию выкл.",
+                "Сохраняет последние 30 диктовок (WAV 8 кГц + распознанный текст + RMS) с автоудалением через 48 ч. По умолчанию выкл.",
                 true,
                 audioDbgOn,
                 value -> {
@@ -6828,10 +7043,11 @@ public final class GboardPatchesSettingsActivity extends Activity
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1) {
             card.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
         }
-        int bgColor = block.getTone() == GboardPatchesSettingsContract.StatusTone.WARNING
-                ? toneBackground(block.getTone())
-                : palette.surfaceAlt;
-        card.setBackground(buildCardDrawable(bgColor, 0, dp(24)));
+        int bgColor = toneBackground(block.getTone());
+        int strokeColor = block.getTone() == GboardPatchesSettingsContract.StatusTone.WARNING
+                ? Color.parseColor("#6A4B3B")
+                : Color.parseColor("#5E3A47");
+        card.setBackground(buildCardDrawable(bgColor, strokeColor, dp(20)));
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             card.setClipToOutline(true);
         }
@@ -6851,7 +7067,9 @@ public final class GboardPatchesSettingsActivity extends Activity
 
         TextView titleView = new TextView(this);
         titleView.setText(block.getTitle());
-        titleView.setTextColor(palette.textPrimary);
+        titleView.setTextColor(block.getTone() == GboardPatchesSettingsContract.StatusTone.INFO
+                ? Color.parseColor("#F09BB0")
+                : palette.textPrimary);
         titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
         titleView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         titleView.setGravity(Gravity.START);
@@ -7511,16 +7729,19 @@ public final class GboardPatchesSettingsActivity extends Activity
     private TextView buildSectionTitle(String text) {
         TextView titleView = new TextView(this);
         titleView.setText(text);
-        titleView.setTextColor(palette.accent);
-        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
-        titleView.setTypeface(Typeface.DEFAULT_BOLD);
+        titleView.setTextColor(Color.parseColor("#F09BB0"));
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        titleView.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         titleView.setAllCaps(false);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            titleView.setLetterSpacing(0.02f);
+        }
         titleView.setGravity(Gravity.START);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1) {
             titleView.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
-            titleView.setPaddingRelative(dp(20), dp(16), dp(20), dp(6));
+            titleView.setPaddingRelative(dp(20), dp(18), dp(20), dp(6));
         } else {
-            titleView.setPadding(dp(20), dp(16), dp(20), dp(6));
+            titleView.setPadding(dp(20), dp(18), dp(20), dp(6));
         }
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -8077,7 +8298,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                     Color.parseColor("#1A1618"), // surface
                     Color.parseColor("#251F22"), // surfaceAlt (карточки)
                     0,                           // surfaceStroke
-                    Color.parseColor("#2F2429"), // infoContainer
+                    Color.parseColor("#2A1E24"), // infoContainer
                     Color.parseColor("#3A2A24"), // warningContainer
                     Color.parseColor("#251F22"), // advancedContainer
                     Color.parseColor("#F2E9EC"), // textPrimary

@@ -43,7 +43,8 @@ public final class ReikoAudioDebugStore {
     private static final String FLAG_FILE = "reiko_audio_debug_enabled.txt";
     private static final String DIR_NAME = "reiko_audio_debug";
     private static final String MANIFEST_NAME = "manifest.jsonl";
-    private static final int MAX_FILES = 8;
+    private static final int MAX_FILES = 30;
+    private static final long DEFAULT_TTL_MS = 48L * 60L * 60L * 1000L;
     private static final Object LOCK = new Object();
 
     private ReikoAudioDebugStore() {}
@@ -112,10 +113,39 @@ public final class ReikoAudioDebugStore {
         } catch (Throwable ignored) {}
     }
 
+    private static void pruneExpiredLocked(File dir, long nowMs) {
+        if (dir == null || !dir.exists()) return;
+        long cutoffMs = nowMs - DEFAULT_TTL_MS;
+        java.util.HashSet<String> deleted = new java.util.HashSet<String>();
+        File[] wavs = listWavFiles(dir);
+        if (wavs != null) {
+            for (File w : wavs) {
+                if (w.lastModified() < cutoffMs) {
+                    if (w.delete()) {
+                        deleted.add(w.getName());
+                    }
+                }
+            }
+        }
+        if (!deleted.isEmpty()) {
+            File manifest = new File(dir, MANIFEST_NAME);
+            List<String> lines = readLines(manifest);
+            List<String> kept = new ArrayList<String>(lines.size());
+            for (String line : lines) {
+                try {
+                    String wav = new JSONObject(line).optString("wav", "");
+                    if (!deleted.contains(wav)) kept.add(line);
+                } catch (Throwable ignored) {}
+            }
+            writeLines(manifest, kept);
+        }
+    }
+
     public static int getSavedCount(Context ctx) {
         synchronized (LOCK) {
             File d = debugDir(ctx);
             if (d == null || !d.exists()) return 0;
+            pruneExpiredLocked(d, System.currentTimeMillis());
             File[] wavs = listWavFiles(d);
             return wavs == null ? 0 : wavs.length;
         }
@@ -147,6 +177,7 @@ public final class ReikoAudioDebugStore {
             try {
                 File dir = debugDir(ctx);
                 if (dir == null) return;
+                pruneExpiredLocked(dir, System.currentTimeMillis());
 
                 // Compute peak RMS & silent ratio on 16kHz PCM
                 int numSamples = lengthBytes / 2;
@@ -226,6 +257,7 @@ public final class ReikoAudioDebugStore {
         synchronized (LOCK) {
             try {
                 File dir = debugDir(ctx);
+                pruneExpiredLocked(dir, System.currentTimeMillis());
                 ByteArrayOutputStream baos = new ByteArrayOutputStream(64 * 1024);
                 ZipOutputStream zos = new ZipOutputStream(baos);
                 try {
