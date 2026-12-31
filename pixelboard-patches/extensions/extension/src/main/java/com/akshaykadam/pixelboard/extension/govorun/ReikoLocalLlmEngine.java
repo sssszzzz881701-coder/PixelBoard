@@ -64,13 +64,13 @@ public final class ReikoLocalLlmEngine {
 
     public static final long IDLE_UNLOAD_MS = 300_000L;
     private static final long MIN_VALID_GGUF_BYTES = 100L * 1024L * 1024L;
-    private static final String USER_AGENT = "ReiPixelBoard/29.53-gpu";
+    private static final String USER_AGENT = "ReiPixelBoard/29.54-gpu";
 
     private static final Pattern SELF_CORRECTION_TRIGGER = Pattern.compile(
             "(?iu)(?<![\\p{L}])(ой[,\\s]+нет|ой[,\\s]+то\\s+есть|то\\s+есть|а[,\\s]+нет|нет[,\\s]+погоди|нет[,\\s]+подожди|нет[,\\s]+стоп|стоп[,\\s]+нет|точнее|вернее|в\\s+смысле|не\\s+то[,\\s]+а|извини[,\\s]+нет|короче[,\\s]+не)(?![\\p{L}])");
 
     private static final Pattern BAD_ASSISTANT_PREFIX = Pattern.compile(
-            "(?iu)^(конечно|вот\\s+исправленн|исправленный\\s+текст|я\\s+могу|как\\s+ии|привет[!,.]|хорошо[,!.]|sure[,!]|here\\s+is)\\b.*");
+            "(?isu)^(конечно\\b|вот\\s+исправленн\\S*|исправленный\\s+текст\\b|я\\s+могу\\b|как\\s+ии\\b|привет[!,.\\s]|хорошо[,!.\\s]|sure[,!\\s]|here\\s+is\\b).*");
 
     private static final Pattern THINKING_PROCESS_PREFIX = Pattern.compile(
             "(?is)^thinking\\s+process\\s*:.*?(?:\\n\\n+|\\z)");
@@ -83,6 +83,7 @@ public final class ReikoLocalLlmEngine {
     });
     private static final Object MODEL_LOCK = new Object();
     private static final AtomicBoolean DOWNLOADING = new AtomicBoolean(false);
+    private static final AtomicBoolean TRIM_CB_REGISTERED = new AtomicBoolean(false);
     private static final AtomicBoolean CANCEL_DL = new AtomicBoolean(false);
 
     private static volatile long lastUsedUptimeMs;
@@ -384,6 +385,36 @@ public final class ReikoLocalLlmEngine {
         }, "reiko-llm-dl").start();
     }
 
+    private static void ensureTrimCallbackRegistered(final Context app) {
+        if (app == null || !TRIM_CB_REGISTERED.compareAndSet(false, true)) return;
+        try {
+            app.registerComponentCallbacks(new android.content.ComponentCallbacks2() {
+                @Override
+                public void onTrimMemory(int level) {
+                    ReikoLocalLlmEngine.onTrimMemory(level);
+                }
+
+                @Override
+                public void onConfigurationChanged(android.content.res.Configuration newConfig) {}
+
+                @Override
+                public void onLowMemory() {
+                    ReikoLocalLlmEngine.onTrimMemory(android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE);
+                }
+            });
+        } catch (Throwable ignored) {
+            TRIM_CB_REGISTERED.set(false);
+        }
+    }
+
+    public static void onTrimMemory(int level) {
+        // 29.54: Release native LLM buffers on low-memory trim signals from Android/ColorOS
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
+                && ReikoLlamaNative.isModelLoaded()) {
+            unloadAsync("trim_memory_" + level);
+        }
+    }
+
     public static void unloadAsync(final String reason) {
         MAIN.removeCallbacks(IDLE_UNLOAD_RUNNABLE);
         LLM_EXEC.execute(() -> {
@@ -420,11 +451,25 @@ public final class ReikoLocalLlmEngine {
         }
         final Context app = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
         lastAppCtx = app;
+        ensureTrimCallbackRegistered(app);
+
+        final long uiTimeoutMs = ReikoLlamaNative.isModelLoaded() ? 9500L : 14000L;
+        final AtomicBoolean delivered = new AtomicBoolean(false);
+        final Runnable uiTimeoutGuard = () -> {
+            if (delivered.compareAndSet(false, true)) {
+                try {
+                    ReikoVoiceLogger.log(app, "LLM", "ui_timeout_fallback in_len=" + input.length() + " limit_ms=" + uiTimeoutMs);
+                } catch (Throwable ignored) {}
+                cb.onResult(ruleFallback, false, uiTimeoutMs);
+            }
+        };
+        MAIN.postDelayed(uiTimeoutGuard, uiTimeoutMs);
 
         LLM_EXEC.execute(() -> {
             long t0 = SystemClock.uptimeMillis();
             String result = null;
             boolean usedGpu = false;
+            String metricsJson = "{}";
             try {
                 String endpoint = GboardVoiceSelectorSettings.getLocalLlmEndpoint(app);
                 if (endpoint != null && (endpoint.startsWith("http://") || endpoint.startsWith("https://"))) {
@@ -433,6 +478,7 @@ public final class ReikoLocalLlmEngine {
                 if ((result == null || result.isEmpty()) && isModelDownloaded(app) && isNativeLlamaRuntimeAvailable()) {
                     result = callInProcessLlama(app, input, mode);
                     usedGpu = ReikoLlamaNative.wasLastRunGpu();
+                    metricsJson = ReikoLlamaNative.getLastMetricsJson();
                 }
             } catch (Throwable t) {
                 try {
@@ -440,40 +486,78 @@ public final class ReikoLocalLlmEngine {
                 } catch (Throwable ignored) {}
             }
             long ms = SystemClock.uptimeMillis() - t0;
+            MAIN.removeCallbacks(uiTimeoutGuard);
+            if (delivered.get()) {
+                return;
+            }
             if (result != null && !result.trim().isEmpty()) {
                 bumpIdleUnloadTimer();
                 final String cleaned = stripFormattingTags(result.trim());
-                if (isSafeLlmRewrite(input, cleaned)) {
-                    try {
-                        ReikoVoiceLogger.logEvent(app, "LLM", "rewritten",
-                                new JSONObject()
-                                        .put("mode", mode)
-                                        .put("ms", ms)
-                                        .put("gpu", usedGpu)
-                                        .put("out_len", cleaned.length()));
-                    } catch (Throwable ignored) {}
-                    MAIN.post(() -> cb.onResult(cleaned, true, ms));
+                String rejectReason = checkSafetyRejectReason(input, cleaned, mode);
+                if (rejectReason == null) {
+                    if (delivered.compareAndSet(false, true)) {
+                        try {
+                            JSONObject ev = new JSONObject()
+                                    .put("mode", mode)
+                                    .put("ms", ms)
+                                    .put("gpu", usedGpu)
+                                    .put("in_len", input.length())
+                                    .put("out_len", cleaned.length());
+                            try { ev.put("metrics", new JSONObject(metricsJson)); } catch (Throwable ignored) {}
+                            ReikoVoiceLogger.logEvent(app, "LLM", "rewritten", ev);
+                        } catch (Throwable ignored) {}
+                        MAIN.post(() -> cb.onResult(cleaned, true, ms));
+                    }
                     return;
                 } else {
                     try {
-                        ReikoVoiceLogger.log(app, "LLM", "safety_guard_reject in_len=" + input.length() + " out_len=" + cleaned.length());
+                        JSONObject ev = new JSONObject()
+                                .put("mode", mode)
+                                .put("ms", ms)
+                                .put("gpu", usedGpu)
+                                .put("in_len", input.length())
+                                .put("out_len", cleaned.length())
+                                .put("reject_reason", rejectReason);
+                        try { ev.put("metrics", new JSONObject(metricsJson)); } catch (Throwable ignored) {}
+                        ReikoVoiceLogger.logEvent(app, "LLM", "safety_guard_reject", ev);
                     } catch (Throwable ignored) {}
                 }
             }
-            MAIN.post(() -> cb.onResult(ruleFallback, false, ms));
+            if (delivered.compareAndSet(false, true)) {
+                MAIN.post(() -> cb.onResult(ruleFallback, false, ms));
+            }
         });
     }
 
-    private static boolean isSafeLlmRewrite(String input, String output) {
-        if (output == null || output.isEmpty()) return false;
-        if (BAD_ASSISTANT_PREFIX.matcher(output).matches()) return false;
+    private static String checkSafetyRejectReason(String input, String output, int mode) {
+        if (output == null || output.isEmpty()) return "empty";
+        if (output.contains("<|im_start|>") || output.contains("<|im_end|>")
+                || output.contains("<|endoftext|>") || output.contains("<|eot_id|>")
+                || output.contains("<think>")) {
+            return "tag_leak";
+        }
+        if (BAD_ASSISTANT_PREFIX.matcher(output).matches()) return "bad_prefix";
         int inLen = Math.max(1, input.trim().length());
         int outLen = output.length();
         double ratio = outLen / (double) inLen;
-        if (ratio < 0.22 || ratio > 1.50) return false;
+        double maxRatio = (mode == ReikoTextCorrector.MODE_SHORTER) ? 1.15 : (inLen < 30 ? 1.85 : 1.50);
+        if (ratio < 0.22) return "ratio_low";
+        if (ratio > maxRatio) return "ratio_high";
         boolean inCyr = hasCyrillic(input);
-        if (inCyr && !hasCyrillic(output)) return false;
-        return true;
+        if (inCyr && !hasCyrillic(output)) return "no_cyrillic";
+        return null;
+    }
+
+    private static boolean isSafeLlmRewrite(String input, String output) {
+        return checkSafetyRejectReason(input, output, ReikoTextCorrector.MODE_FIX) == null;
+    }
+
+    static int computeSafeMaxTokens(String userText, int mode) {
+        int chars = userText == null ? 0 : userText.trim().length();
+        if (mode == ReikoTextCorrector.MODE_SHORTER) {
+            return Math.max(24, Math.min(200, (int) Math.ceil(chars / 2.6) + 16));
+        }
+        return Math.max(32, Math.min(256, (int) Math.ceil(chars / 2.1) + 20));
     }
 
     private static boolean hasCyrillic(String s) {
@@ -558,7 +642,7 @@ public final class ReikoLocalLlmEngine {
         payload.put("temperature", 0.0);
         payload.put("repeat_penalty", 1.03);
         payload.put("chat_template_kwargs", new JSONObject().put("enable_thinking", false));
-        payload.put("max_tokens", Math.max(64, Math.min(384, (int) Math.ceil(userText.length() * 1.25) + 24)));
+        payload.put("max_tokens", computeSafeMaxTokens(userText, mode));
 
         byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
         OutputStream os = conn.getOutputStream();
@@ -597,7 +681,7 @@ public final class ReikoLocalLlmEngine {
 
         String modelId = GboardVoiceSelectorSettings.getLocalLlmModel(app);
         String prompt = buildInProcessPrompt(modelId, userText, mode);
-        int maxTokens = Math.max(64, Math.min(384, (int) Math.ceil(userText.length() * 1.25) + 24));
+        int maxTokens = computeSafeMaxTokens(userText, mode);
 
         boolean wantVulkan = GboardVoiceSelectorSettings.isLocalLlmVulkanPreferred(app);
         if (wantVulkan && GboardVoiceSelectorSettings.isLlmGpuInitGuardSet(app)) {

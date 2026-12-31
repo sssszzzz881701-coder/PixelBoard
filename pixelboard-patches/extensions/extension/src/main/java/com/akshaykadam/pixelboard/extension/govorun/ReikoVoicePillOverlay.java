@@ -1373,8 +1373,10 @@ public final class ReikoVoicePillOverlay {
                 smoothedEnergy = 0f;
                 showing = true;
                 telegramLiveActive = false;
-                String activeModelLabel = GboardVoiceSelectorSettings.ENGINE_TINYASR.equals(
-                        GboardVoiceSelectorSettings.getActiveEngine(fallbackCtx)) ? "TinyASR" : "GigaAM-v4";
+                String curEng = GboardVoiceSelectorSettings.getActiveEngine(fallbackCtx);
+                String activeModelLabel = GboardVoiceSelectorSettings.ENGINE_TINYASR.equals(curEng)
+                        ? "TinyASR"
+                        : (GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(curEng) ? "Говорун 2" : "GigaAM-v4");
                 // 29.24: Cloud overlay is completely independent of Fluid Cloud / Promoted Notifications.
                 try {
                     ReikoFluidCloudController.showListeningSync(fallbackCtx, false, 0L, activeModelLabel);

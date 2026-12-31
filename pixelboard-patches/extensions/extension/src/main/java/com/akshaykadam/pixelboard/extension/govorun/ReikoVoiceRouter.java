@@ -436,6 +436,8 @@ public final class ReikoVoiceRouter {
     private static volatile ServiceConnection activeConnection;
     private static volatile Context activeAppContext;
     private static volatile String activeSessionId;
+    private static volatile String activeOneShotSessionId;
+    private static volatile Runnable activeOneShotWatchdog;
     private static volatile Thread audioThread;
     private static volatile boolean activeOneShotMode;
     private static volatile boolean activeInAppGigaAm;
@@ -574,12 +576,31 @@ public final class ReikoVoiceRouter {
             return;
         }
         final Context appCtx = context.getApplicationContext();
+        // 29.54: Cancel & clean any stale Govorun oneshot/connection/watchdog before starting a new session
+        Runnable prevWd = activeOneShotWatchdog;
+        if (prevWd != null) {
+            MAIN.removeCallbacks(prevWd);
+            activeOneShotWatchdog = null;
+        }
+        IRecognitionService prevSvc = activeService;
+        String prevOsSid = activeOneShotSessionId;
+        activeOneShotSessionId = null;
+        activeService = null;
+        activeSessionId = null;
+        if (prevSvc != null && prevOsSid != null) {
+            try { prevSvc.cancel(appCtx.getPackageName(), prevOsSid); } catch (Throwable ignored) {}
+        }
+        ServiceConnection prevConn = activeConnection;
+        if (prevConn != null) {
+            activeConnection = null;
+            safeUnbind(appCtx, prevConn);
+        }
         activeAppContext = appCtx;
         activeOneShotMode = false;
         activeInAppGigaAm = false;
         LISTENING.set(true);
         final long bindStartMs = SystemClock.uptimeMillis();
-        toast(appCtx, "Говорун 2: слушаю… (нажми ещё раз для стопа)");
+        ReikoVoicePillOverlay.showListening(appCtx);
 
         final Intent bindIntent = ReikoGovorunApiContract.buildBindIntent();
         final ServiceConnection conn = new ServiceConnection() {
@@ -643,7 +664,17 @@ public final class ReikoVoiceRouter {
 
             @Override
             public void onServiceDisconnected(ComponentName name) {
-                stopGovorunDictation(null, true);
+                if (this != activeConnection) {
+                    return;
+                }
+                Runnable wd = activeOneShotWatchdog;
+                if (wd != null) {
+                    MAIN.removeCallbacks(wd);
+                    activeOneShotWatchdog = null;
+                }
+                boolean wasActive = LISTENING.get() || activeOneShotMode;
+                stopGovorunDictation(wasActive ? "Связь с Говоруном прервана" : null, true);
+                ReikoVoicePillOverlay.hide();
             }
         };
         activeConnection = conn;
@@ -1166,12 +1197,9 @@ public final class ReikoVoiceRouter {
                                         engineMs = SystemClock.uptimeMillis() - tEng0;
                                         long tPost0 = SystemClock.uptimeMillis();
                                         if (seg.floatSamples == null) cutText = filterInterjectionOnly(cutText);
-                                        if (GboardVoiceSelectorSettings.isRuPunctEnabled(appCtx)
-                                                && ReikoRuPunctManager.isModelReady(appCtx)
-                                                && !cutText.isEmpty()) {
-                                            cutText = ReikoRuPunctEngine.restore(appCtx, cutText);
-                                        }
-                                        cutText = ReikoTextCorrector.applyPostFilter(appCtx, cutText);
+                                        // 29.54: Defer RuPunct & full post-filter until all chunks are merged
+                                        // so BERT never injects false periods/capitals on Silero VAD chunk boundaries.
+                                        cutText = cutText == null ? "" : cutText.trim();
                                         postMs = SystemClock.uptimeMillis() - tPost0;
                                         if (!cutText.isEmpty()) {
                                             String snapshot;
@@ -1383,8 +1411,28 @@ public final class ReikoVoiceRouter {
                                         }
                                     }
                                     if (!rescuedQuietStart) {
-                                        for (float[] segSamples : readySegs) {
-                                            pendingFinalDecodes.incrementAndGet(); decodeQueue.offer(new AudioSegment(segSamples, null, false, "silero_vad"));
+                                        // 29.54: Apply 450 ms pre-roll from raw activePcm for segments 2+ (prevents clipped initial consonants like 'сборку -> горку')
+                                        byte[] rawForPreRoll = !firstCut ? activePcm.toByteArray() : null;
+                                        for (int si = 0; si < readySegs.size(); si++) {
+                                            float[] segSamples = readySegs.get(si);
+                                            if (si == 0 && rawForPreRoll != null && segSamples != null) {
+                                                int rawSampleCount = rawForPreRoll.length / 2;
+                                                int leadSamples = rawSampleCount - segSamples.length;
+                                                if (leadSamples > 1600 && rawSampleCount <= 480000) {
+                                                    int preRollSamples = Math.min(7200, leadSamples); // up to 450 ms @ 16 kHz
+                                                    int startSample = leadSamples - preRollSamples;
+                                                    float[] padded = new float[preRollSamples + segSamples.length];
+                                                    for (int k = 0; k < preRollSamples; k++) {
+                                                        int bi = (startSample + k) * 2;
+                                                        short sv = (short) ((rawForPreRoll[bi] & 0xff) | (rawForPreRoll[bi + 1] << 8));
+                                                        padded[k] = sv / 32768.0f;
+                                                    }
+                                                    System.arraycopy(segSamples, 0, padded, preRollSamples, segSamples.length);
+                                                    segSamples = padded;
+                                                }
+                                            }
+                                            pendingFinalDecodes.incrementAndGet();
+                                            decodeQueue.offer(new AudioSegment(segSamples, null, false, "silero_vad"));
                                         }
                                     }
                                     activePcm.reset();
@@ -1429,7 +1477,7 @@ public final class ReikoVoiceRouter {
                             long curSilMs = vadActive
                                     ? (sileroSilenceStartMs > 0L ? (nowMs - sileroSilenceStartMs) : 0L)
                                     : (silenceStartMs > 0L ? (nowMs - silenceStartMs) : 0L);
-                            boolean silenceGateBlocked = curSilMs >= 350L;
+                            boolean silenceGateBlocked = curSilMs >= 250L;
                             if (livePartialEnabled
                                     && !isHoldSmart
                                     && !STOP_REQUESTED.get()
@@ -1610,9 +1658,16 @@ public final class ReikoVoiceRouter {
                         synchronized (committedChunks) {
                             finalText = committedChunks.toString().trim();
                         }
-                        // Each segment has already passed through the personal dictionary.
-                        if (GboardVoiceSelectorSettings.isPostFilterEnabled(appCtx)) {
-                            finalText = ReikoTextCorrector.formatBoundaries(finalText);
+                        // 29.54: Run stutter-dedup + RuPunct + dictionary ONCE on the complete merged utterance
+                        if (!finalText.isEmpty()) {
+                            finalText = ReikoTextCorrector.collapseStutters(finalText);
+                            if (GboardVoiceSelectorSettings.isRuPunctEnabled(appCtx)
+                                    && ReikoRuPunctManager.isModelReady(appCtx)) {
+                                finalText = ReikoRuPunctEngine.restore(appCtx, finalText);
+                            }
+                            if (GboardVoiceSelectorSettings.isPostFilterEnabled(appCtx)) {
+                                finalText = ReikoTextCorrector.applyPostFilter(appCtx, finalText);
+                            }
                         }
                         if (debugWavOn) {
                             byte[] dbgRaw = fullDebugPcm.toByteArray();
@@ -2035,6 +2090,9 @@ public final class ReikoVoiceRouter {
                         ReikoVoiceLogger.logEvent(appCtx, "AUDIO", "started", d);
                     } catch (Throwable ignored) {}
 
+                    long govLastRmsMs = 0L;
+                    boolean govSpeechNotified = false;
+                    int govSpeechFrames = 0;
                     while (LISTENING.get() && sessionId.equals(activeSessionId)) {
                         int read = rec.read(chunk, 0, chunk.length);
                         if (read > 0) {
@@ -2061,10 +2119,33 @@ public final class ReikoVoiceRouter {
                                 fileOut.write(chunk, 0, read);
                             }
                             totalBytes += read;
+                            double cSumSq = 0.0;
+                            int cSamples = 0;
                             for (int i = 0; i + 1 < read; i += 2) {
                                 short s = (short) ((chunk[i] & 0xff) | (chunk[i + 1] << 8));
                                 sumSq += (double) s * (double) s;
+                                cSumSq += (double) s * (double) s;
                                 sampleCount++;
+                                cSamples++;
+                            }
+                            if (cSamples > 0) {
+                                int cRms = (int) Math.sqrt(cSumSq / cSamples);
+                                long nowRmsMs = SystemClock.uptimeMillis();
+                                if (!govSpeechNotified) {
+                                    if (cRms >= 220) {
+                                        govSpeechFrames++;
+                                        if (govSpeechFrames >= 3) {
+                                            govSpeechNotified = true;
+                                            ReikoVoicePillOverlay.notifySpeechStarted();
+                                        }
+                                    } else {
+                                        govSpeechFrames = 0;
+                                    }
+                                }
+                                if (nowRmsMs - govLastRmsMs >= 32L) {
+                                    govLastRmsMs = nowRmsMs;
+                                    ReikoVoicePillOverlay.updateRms(cRms);
+                                }
                             }
                         } else if (read < 0) {
                             break;
@@ -2090,8 +2171,13 @@ public final class ReikoVoiceRouter {
                         ReikoVoiceLogger.logEvent(appCtx, "AUDIO", "finished", d);
                     } catch (Throwable ignored) {}
 
-                    if (usingFile && pcmFile != null && pcmFile.exists() && totalBytes > 0L) {
-                        submitOneShotFile(appCtx, api, conn, pkg, sessionId + "-os", pcmFile);
+                    if (usingFile && pcmFile != null && pcmFile.exists()) {
+                        if (totalBytes > 0L) {
+                            submitOneShotFile(appCtx, api, conn, pkg, sessionId + "-os", pcmFile);
+                        } else {
+                            try { pcmFile.delete(); } catch (Throwable ignored) {}
+                            cleanupOneShot(appCtx, conn, pcmFile);
+                        }
                     }
                 } catch (Throwable err) {
                     ReikoVoiceLogger.incErr();
@@ -2121,12 +2207,24 @@ public final class ReikoVoiceRouter {
             final String pkg,
             final String oneShotSessionId,
             final File pcmFile) {
+        if (conn != activeConnection) {
+            if (pcmFile != null) {
+                try { pcmFile.delete(); } catch (Throwable ignored) {}
+            }
+            return;
+        }
         ParcelFileDescriptor pfd = null;
         try {
             pfd = ParcelFileDescriptor.open(pcmFile, ParcelFileDescriptor.MODE_READ_ONLY);
             final IRecognitionCallback.Stub oneShotCb = new IRecognitionCallback.Stub() {
                 @Override
                 public void onFinalResult(String sid, final String text) {
+                    if (!oneShotSessionId.equals(activeOneShotSessionId) && conn != activeConnection) {
+                        if (pcmFile != null) {
+                            try { pcmFile.delete(); } catch (Throwable ignored) {}
+                        }
+                        return;
+                    }
                     ReikoVoiceLogger.incFinalResult();
                     try {
                         JSONObject d = new JSONObject()
@@ -2141,6 +2239,12 @@ public final class ReikoVoiceRouter {
 
                 @Override
                 public void onError(String sid, int code, String safeMessage) {
+                    if (!oneShotSessionId.equals(activeOneShotSessionId) && conn != activeConnection) {
+                        if (pcmFile != null) {
+                            try { pcmFile.delete(); } catch (Throwable ignored) {}
+                        }
+                        return;
+                    }
                     ReikoVoiceLogger.incErr();
                     try {
                         JSONObject d = new JSONObject()
@@ -2158,6 +2262,21 @@ public final class ReikoVoiceRouter {
                     onFinalResult(sid, text);
                 }
             };
+            activeOneShotSessionId = oneShotSessionId;
+            final Runnable wd = new Runnable() {
+                @Override
+                public void run() {
+                    if (oneShotSessionId.equals(activeOneShotSessionId)) {
+                        ReikoVoiceLogger.incErr();
+                        ReikoVoiceLogger.log(appCtx, "ERR", "aidl_oneshot_timeout sid=" + oneShotSessionId);
+                        try { api.cancel(pkg, oneShotSessionId); } catch (Throwable ignored) {}
+                        toast(appCtx, "Говорун не ответил вовремя (таймаут 25 с)");
+                        cleanupOneShot(appCtx, conn, pcmFile);
+                    }
+                }
+            };
+            activeOneShotWatchdog = wd;
+            MAIN.postDelayed(wd, 25000L);
             api.recognize(pkg, oneShotSessionId, pfd, 16000, 1, 16, oneShotCb);
             ReikoVoiceLogger.log(appCtx, "AIDL", "recognize_oneshot_sent len=" + pcmFile.length());
         } catch (Throwable t) {
@@ -2171,10 +2290,19 @@ public final class ReikoVoiceRouter {
     }
 
     private static void cleanupOneShot(final Context appCtx, final ServiceConnection conn, final File pcmFile) {
-        activeOneShotMode = false;
-        activeService = null;
-        activeSessionId = null;
-        activeConnection = null;
+        if (conn == null || conn == activeConnection) {
+            Runnable wd = activeOneShotWatchdog;
+            if (wd != null) {
+                MAIN.removeCallbacks(wd);
+                activeOneShotWatchdog = null;
+            }
+            activeOneShotMode = false;
+            activeOneShotSessionId = null;
+            activeService = null;
+            activeSessionId = null;
+            activeConnection = null;
+            ReikoVoicePillOverlay.hide();
+        }
         if (pcmFile != null) {
             try { pcmFile.delete(); } catch (Throwable ignored) {}
         }
@@ -2236,23 +2364,29 @@ public final class ReikoVoiceRouter {
             ReikoVoiceLogger.log(ctx, "STOP",
                     "wasListening=" + wasListening + " cancel=" + immediateCancel + " oneshot=" + activeOneShotMode + " engine=" + GboardVoiceSelectorSettings.getActiveEngine(ctx) + " gigaam=" + (activeInAppGigaAm && GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(GboardVoiceSelectorSettings.getActiveEngine(ctx))) + " msg=" + statusMsg);
         }
-        if (immediateCancel || !activeInAppGigaAm) {
+        if (immediateCancel || (!activeInAppGigaAm && !activeOneShotMode)) {
             ReikoVoicePillOverlay.hide();
-        } else if (wasListening && activeInAppGigaAm && !CANCELLED.get()) {
+        } else if (wasListening && (activeInAppGigaAm || activeOneShotMode) && !CANCELLED.get()) {
             ReikoVoicePillOverlay.showDecoding(ctx);
         }
-        if (statusMsg != null && !activeInAppGigaAm && (wasListening || statusMsg.contains("Ошибка") || statusMsg.contains("разрешен"))) {
+        if (statusMsg != null && !activeInAppGigaAm && !activeOneShotMode && (wasListening || statusMsg.contains("Ошибка") || statusMsg.contains("разрешен") || statusMsg.contains("прервана"))) {
             if (ctx != null) toast(ctx, statusMsg);
         }
         // In normal one-shot/GigaAM stop, keep session alive until audioThread finishes decoding
         if (!immediateCancel && (activeOneShotMode || activeInAppGigaAm)) {
             return;
         }
+        Runnable wd = activeOneShotWatchdog;
+        if (wd != null) {
+            MAIN.removeCallbacks(wd);
+            activeOneShotWatchdog = null;
+        }
         final IRecognitionService svc = activeService;
-        final String sid = activeSessionId;
+        final String sid = activeOneShotSessionId != null ? activeOneShotSessionId : activeSessionId;
         final ServiceConnection conn = activeConnection;
         activeService = null;
         activeSessionId = null;
+        activeOneShotSessionId = null;
         activeConnection = null;
         activeOneShotMode = false;
         activeInAppGigaAm = false;

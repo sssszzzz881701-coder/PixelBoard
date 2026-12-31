@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Release tag (e.g. v1.4.3-voice-step4-eva14-0530-29.53-gpu)"
+        description: "Release tag (e.g. v1.4.3-voice-step4-eva14-0530-29.54-gpu)"
         required: true
-        default: "v1.4.3-voice-step4-eva14-0530-29.53-gpu"
+        default: "v1.4.3-voice-step4-eva14-0530-29.54-gpu"
 permissions:
   contents: write
   packages: read
@@ -25,15 +25,15 @@ jobs:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GBOARD_DRIVE_URL: ${{ secrets.GBOARD_DRIVE_URL }}
       RELEASE_TAG: ${{ github.event.inputs.release_tag }}
-      LLAMA_CPP_CACHE_VER: "v5-vulkan-v100-vk14313-spirv-inc"
+      LLAMA_CPP_CACHE_VER: "v6-vulkan-v100-stop-metrics"
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
       - name: Resolve Release Tag & APK Filename
         run: |
-          BUILD_CODE="261231-2207-29.53-GPU"
+          BUILD_CODE="270101-0035-29.54-GPU"
           PATCH_VERSION="$(grep -E '^version\s*=' pixelboard-patches/gradle.properties | cut -d'=' -f2 | tr -d ' ')"
-          APK_FILENAME="29.53_GPU_PB143_261231-2207_Reiko.apk"
+          APK_FILENAME="29.54_GPU_PB143_270101-0035_Reiko.apk"
           echo "BUILD_CODE=$BUILD_CODE" >> "$GITHUB_ENV"
           echo "PATCH_VERSION=$PATCH_VERSION" >> "$GITHUB_ENV"
           echo "APK_FILENAME=$APK_FILENAME" >> "$GITHUB_ENV"
@@ -44,11 +44,11 @@ jobs:
             echo "RELEASE_TAG=$AUTO_TAG" >> "$GITHUB_ENV"
             echo "Auto-generated RELEASE_TAG=$AUTO_TAG"
           fi
-          # 29.53 CI Version Consistency Check
-          grep -q "Рэйко 29.53 GPU" options.json || { echo "ERROR: options.json display name mismatch"; exit 1; }
-          grep -q "29.53-GPU" pixelboard-patches/extensions/extension/src/main/java/com/akshaykadam/pixelboard/extension/govorun/ReikoVoiceLogger.java || { echo "ERROR: ReikoVoiceLogger BUILD_CODE mismatch"; exit 1; }
-          grep -q "261231-2207-29.53-GPU" pixelboard-patches/patches/src/main/kotlin/com/akshaykadam/pixelboard/patches/gboard/shared/GboardPatchesSettingsPatch.kt || { echo "ERROR: GboardPatchesSettingsPatch.kt BUILD_CODE mismatch"; exit 1; }
-          echo "CI Version Consistency Check: PASS (29.53)"
+          # 29.54 CI Version Consistency Check
+          grep -q "Рэйко 29.54 GPU" options.json || { echo "ERROR: options.json display name mismatch"; exit 1; }
+          grep -q "29.54-GPU" pixelboard-patches/extensions/extension/src/main/java/com/akshaykadam/pixelboard/extension/govorun/ReikoVoiceLogger.java || { echo "ERROR: ReikoVoiceLogger BUILD_CODE mismatch"; exit 1; }
+          grep -q "270101-0035-29.54-GPU" pixelboard-patches/patches/src/main/kotlin/com/akshaykadam/pixelboard/patches/gboard/shared/GboardPatchesSettingsPatch.kt || { echo "ERROR: GboardPatchesSettingsPatch.kt BUILD_CODE mismatch"; exit 1; }
+          echo "CI Version Consistency Check: PASS (29.54)"
       - name: Set up OpenJDK 21
         uses: actions/setup-java@v4
         with:
@@ -200,7 +200,7 @@ jobs:
           rm -rf work/llama.cpp work/llama-build work/Vulkan-Headers work/SPIRV-Headers work/spirv-build work/spirv-prefix
           git clone --depth 1 --branch v1.4.313 https://github.com/KhronosGroup/Vulkan-Headers.git work/Vulkan-Headers
           test -f work/Vulkan-Headers/include/vulkan/vulkan.hpp || { echo "ERROR: vulkan.hpp missing"; exit 1; }
-          git clone --depth 1 https://github.com/KhronosGroup/SPIRV-Headers.git work/SPIRV-Headers
+          git clone --depth 1 --branch vulkan-sdk-1.4.313.0 https://github.com/KhronosGroup/SPIRV-Headers.git work/SPIRV-Headers || git clone --depth 1 https://github.com/KhronosGroup/SPIRV-Headers.git work/SPIRV-Headers
           cmake -S work/SPIRV-Headers -B work/spirv-build -DCMAKE_INSTALL_PREFIX="$PWD/work/spirv-prefix"
           cmake --install work/spirv-build
           SPIRV_DIR=$(find "$PWD/work/spirv-prefix" -name "SPIRV-HeadersConfig.cmake" -exec dirname {} \; | head -n 1)
@@ -267,6 +267,11 @@ jobs:
           fi
 
           "$TOOLCHAIN/llvm-strip" --strip-unneeded work/llama-jni/lib/arm64-v8a/*.so || true
+          # 29.54: Verify 16 KB page alignment (Android 17 / OnePlus 15 requirement)
+          for so in work/llama-jni/lib/arm64-v8a/*.so; do
+            "$TOOLCHAIN/llvm-readelf" -l "$so" | grep -q "0x4000" || { echo "ERROR: $so missing 16KB (0x4000) alignment"; exit 1; }
+          done
+          echo "16KB alignment check: PASS for all llama.cpp Vulkan .so"
           ls -lh work/llama-jni/lib/arm64-v8a/
       - name: Inject llama.cpp Vulkan native libs into gboard-merged.apk
         timeout-minutes: 3

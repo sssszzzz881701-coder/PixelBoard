@@ -1,8 +1,11 @@
-// ReiPixelBoard 29.52 — Thin native JNI bridge for llama.cpp (Adreno Vulkan GPU + CPU fallback)
+// ReiPixelBoard 29.54 — Thin native JNI bridge for llama.cpp (Adreno Vulkan GPU + CPU fallback)
 // Compiled with Android NDK r27c (API 28+, arm64-v8a, -Wl,-z,max-page-size=16384).
 
 #include <jni.h>
 #include <android/log.h>
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
@@ -26,6 +29,26 @@ std::string g_loaded_path;
 int g_loaded_ngl = -1;
 bool g_last_used_gpu = false;
 bool g_backend_initialized = false;
+std::string g_last_metrics_json = "{}";
+
+long long now_ms() {
+    using namespace std::chrono;
+    return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+}
+
+std::string json_escape(const std::string &s) {
+    std::string out;
+    out.reserve(s.size() + 8);
+    for (char c : s) {
+        if (c == '"' || c == '\\') {
+            out.push_back('\\');
+            out.push_back(c);
+        } else if (static_cast<unsigned char>(c) >= 0x20) {
+            out.push_back(c);
+        }
+    }
+    return out;
+}
 
 void ensure_backend_init_locked() {
     if (!g_backend_initialized) {
@@ -108,10 +131,12 @@ std::string sanitize_utf8(const std::string &in) {
     return out;
 }
 
-bool load_model_locked(const std::string &path, int requested_ngl) {
+bool load_model_locked(const std::string &path, int requested_ngl, long long &out_load_ms) {
     if (g_model != nullptr && g_loaded_path == path && g_loaded_ngl == requested_ngl) {
+        out_load_ms = 0;
         return true;
     }
+    long long t0 = now_ms();
     unload_locked();
     ensure_backend_init_locked();
 
@@ -132,6 +157,7 @@ bool load_model_locked(const std::string &path, int requested_ngl) {
         mp.n_gpu_layers = 0;
         m = llama_model_load_from_file(path.c_str(), mp);
     }
+    out_load_ms = now_ms() - t0;
     if (!m) {
         LOGE("llama_model_load_from_file failed for %s", path.c_str());
         return false;
@@ -140,8 +166,46 @@ bool load_model_locked(const std::string &path, int requested_ngl) {
     g_loaded_path = path;
     g_loaded_ngl = ngl;
     g_last_used_gpu = (ngl > 0);
-    LOGI("Loaded GGUF %s (n_gpu_layers=%d)", path.c_str(), ngl);
+    LOGI("Loaded GGUF %s (n_gpu_layers=%d, load_ms=%lld)", path.c_str(), ngl, out_load_ms);
     return true;
+}
+
+void collect_stop_tokens(const llama_vocab *vocab, std::vector<llama_token> &stop_tokens) {
+    static const char *kStopTags[] = {
+        "<|im_end|>",
+        "<|endoftext|>",
+        "<end_of_turn>",
+        "<|im_start|>",
+        "<|eot_id|>"
+    };
+    llama_token buf[4];
+    for (const char *tag : kStopTags) {
+        int32_t n = llama_tokenize(vocab, tag, static_cast<int32_t>(std::strlen(tag)), buf, 4, false, true);
+        if (n == 1) {
+            if (std::find(stop_tokens.begin(), stop_tokens.end(), buf[0]) == stop_tokens.end()) {
+                stop_tokens.push_back(buf[0]);
+            }
+        }
+    }
+}
+
+bool check_and_trim_stop_string(std::string &output) {
+    static const char *kStopStrings[] = {
+        "<|im_end|>",
+        "<|im_start|>",
+        "<end_of_turn>",
+        "<|endoftext|>",
+        "<|eot_id|>",
+        "</transcript>"
+    };
+    for (const char *s : kStopStrings) {
+        size_t pos = output.find(s);
+        if (pos != std::string::npos) {
+            output.erase(pos);
+            return true;
+        }
+    }
+    return false;
 }
 
 } // namespace
@@ -174,6 +238,14 @@ Java_com_akshaykadam_pixelboard_extension_govorun_ReikoLlamaNative_nativeWasLast
         JNIEnv * /*env*/, jclass /*clazz*/) {
     std::lock_guard<std::mutex> lock(g_mtx);
     return g_last_used_gpu ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_akshaykadam_pixelboard_extension_govorun_ReikoLlamaNative_nativeGetLastMetrics(
+        JNIEnv *env, jclass /*clazz*/) {
+    std::lock_guard<std::mutex> lock(g_mtx);
+    std::string clean = sanitize_utf8(g_last_metrics_json);
+    return env->NewStringUTF(clean.c_str());
 }
 
 JNIEXPORT jboolean JNICALL
@@ -212,14 +284,16 @@ Java_com_akshaykadam_pixelboard_extension_govorun_ReikoLlamaNative_nativeComplet
 
     std::lock_guard<std::mutex> lock(g_mtx);
 
+    long long load_ms = 0;
     int reqNgl = (nGpuLayers > 0) ? static_cast<int>(nGpuLayers) : 0;
-    if (!load_model_locked(path, reqNgl)) {
+    if (!load_model_locked(path, reqNgl, load_ms)) {
+        g_last_metrics_json = "{\"stop_reason\":\"load_failed\"}";
         return nullptr;
     }
 
     int safeCtx = (nCtx >= 512 && nCtx <= 4096) ? static_cast<int>(nCtx) : 1024;
     int safeThreads = (nThreads >= 1 && nThreads <= 8) ? static_cast<int>(nThreads) : 4;
-    int safeMaxTok = (maxTokens >= 16 && maxTokens <= 512) ? static_cast<int>(maxTokens) : 256;
+    int safeMaxTok = (maxTokens >= 16 && maxTokens <= 512) ? static_cast<int>(maxTokens) : 128;
 
     auto create_ctx = [&](llama_model *m) -> llama_context * {
         llama_context_params cp = llama_context_default_params();
@@ -234,21 +308,30 @@ Java_com_akshaykadam_pixelboard_extension_govorun_ReikoLlamaNative_nativeComplet
     llama_context *ctx = create_ctx(g_model);
     if (!ctx && g_loaded_ngl > 0) {
         LOGW("Vulkan context init failed; reloading model on CPU (n_gpu_layers=0)");
-        if (!load_model_locked(path, 0)) {
+        long long reload_ms = 0;
+        if (!load_model_locked(path, 0, reload_ms)) {
+            g_last_metrics_json = "{\"stop_reason\":\"cpu_reload_failed\"}";
             return nullptr;
         }
+        load_ms += reload_ms;
         ctx = create_ctx(g_model);
     }
     if (!ctx) {
         LOGE("llama_init_from_model failed");
+        g_last_metrics_json = "{\"stop_reason\":\"ctx_init_failed\"}";
         return nullptr;
     }
 
     const llama_vocab *vocab = llama_model_get_vocab(g_model);
     if (!vocab) {
         llama_free(ctx);
+        g_last_metrics_json = "{\"stop_reason\":\"no_vocab\"}";
         return nullptr;
     }
+
+    // Collect explicit chat stop tokens (crucial for Uni-Merge-Qwen3.5-0.8B where <|im_end|> may not be EOG)
+    std::vector<llama_token> stop_tokens;
+    collect_stop_tokens(vocab, stop_tokens);
 
     // Tokenize prompt (parse_special=true for Qwen3.5 <|im_start|>/<think> tags)
     int32_t n_prompt = -llama_tokenize(
@@ -257,6 +340,7 @@ Java_com_akshaykadam_pixelboard_extension_govorun_ReikoLlamaNative_nativeComplet
     if (n_prompt <= 0 || n_prompt >= safeCtx - 16) {
         LOGW("Prompt tokenization failed or too long: n_prompt=%d n_ctx=%d", n_prompt, safeCtx);
         llama_free(ctx);
+        g_last_metrics_json = "{\"stop_reason\":\"prompt_too_long\"}";
         return nullptr;
     }
 
@@ -264,10 +348,12 @@ Java_com_akshaykadam_pixelboard_extension_govorun_ReikoLlamaNative_nativeComplet
     if (llama_tokenize(vocab, prompt.c_str(), static_cast<int32_t>(prompt.size()),
                        tokens.data(), n_prompt, true, true) < 0) {
         llama_free(ctx);
+        g_last_metrics_json = "{\"stop_reason\":\"tokenize_failed\"}";
         return nullptr;
     }
 
     // Prefill in chunks <= 512
+    long long t_prefill0 = now_ms();
     const int32_t chunkSize = 512;
     for (int32_t off = 0; off < n_prompt; off += chunkSize) {
         int32_t cur = (n_prompt - off > chunkSize) ? chunkSize : (n_prompt - off);
@@ -275,15 +361,15 @@ Java_com_akshaykadam_pixelboard_extension_govorun_ReikoLlamaNative_nativeComplet
         if (llama_decode(ctx, batch) != 0) {
             LOGE("llama_decode prefill failed at offset %d", off);
             llama_free(ctx);
+            g_last_metrics_json = "{\"stop_reason\":\"prefill_failed\"}";
             return nullptr;
         }
     }
+    long long prefill_ms = now_ms() - t_prefill0;
 
     llama_sampler_chain_params sparams = llama_sampler_chain_default_params();
     sparams.no_perf = true;
     llama_sampler *smpl = llama_sampler_chain_init(sparams);
-    // Compatible with both 4-arg and 5-arg (leading n_vocab) llama_sampler_init_penalties
-    // Note: generic lambda parameter `fn` makes `if constexpr` value-dependent in C++17.
     auto make_penalties = [](auto fn, const llama_vocab *v) -> llama_sampler * {
         if constexpr (std::is_invocable_v<decltype(fn), int32_t, int32_t, float, float, float>) {
             return fn(llama_vocab_n_tokens(v), 64, 1.03f, 0.0f, 0.0f);
@@ -297,28 +383,67 @@ Java_com_akshaykadam_pixelboard_extension_govorun_ReikoLlamaNative_nativeComplet
     std::string output;
     output.reserve(static_cast<size_t>(safeMaxTok) * 4);
     char pieceBuf[256];
+    const char *stop_reason = "max_tokens";
+    int n_gen = 0;
+    long long t_gen0 = now_ms();
+    const long long kGenTimeoutMs = 9000;
 
     for (int i = 0; i < safeMaxTok; ++i) {
+        if (i > 0 && (now_ms() - t_gen0) >= kGenTimeoutMs) {
+            stop_reason = "timeout";
+            break;
+        }
         llama_token tok = llama_sampler_sample(smpl, ctx, -1);
         if (llama_vocab_is_eog(vocab, tok)) {
+            stop_reason = "eog";
+            break;
+        }
+        if (std::find(stop_tokens.begin(), stop_tokens.end(), tok) != stop_tokens.end()) {
+            stop_reason = "stop_token";
             break;
         }
         int32_t n = llama_token_to_piece(vocab, tok, pieceBuf, sizeof(pieceBuf), 0, false);
         if (n > 0 && n < static_cast<int32_t>(sizeof(pieceBuf))) {
             output.append(pieceBuf, static_cast<size_t>(n));
+            if (check_and_trim_stop_string(output)) {
+                stop_reason = "stop_str";
+                break;
+            }
         }
+        n_gen++;
         if (n_prompt + i + 1 >= safeCtx) {
+            stop_reason = "ctx_limit";
             break;
         }
         llama_batch nextBatch = llama_batch_get_one(&tok, 1);
         if (llama_decode(ctx, nextBatch) != 0) {
             LOGW("llama_decode step failed at token %d", i);
+            stop_reason = "decode_err";
             break;
         }
     }
+    long long gen_ms = now_ms() - t_gen0;
 
     llama_sampler_free(smpl);
     llama_free(ctx);
+
+    double tok_s = (gen_ms > 0 && n_gen > 0) ? (static_cast<double>(n_gen) * 1000.0 / static_cast<double>(gen_ms)) : 0.0;
+    std::string backend = g_last_used_gpu ? get_backend_info_locked() : "CPU";
+    char mBuf[512];
+    std::snprintf(mBuf, sizeof(mBuf),
+            "{\"backend\":\"%s\",\"gpu\":%s,\"ngl\":%d,\"load_ms\":%lld,\"prefill_ms\":%lld,\"gen_ms\":%lld,\"n_prompt_tok\":%d,\"n_gen_tok\":%d,\"tok_s\":%.1f,\"stop_reason\":\"%s\"}",
+            json_escape(backend).c_str(),
+            g_last_used_gpu ? "true" : "false",
+            g_loaded_ngl,
+            load_ms,
+            prefill_ms,
+            gen_ms,
+            static_cast<int>(n_prompt),
+            n_gen,
+            tok_s,
+            stop_reason);
+    g_last_metrics_json = mBuf;
+    LOGI("Complete metrics: %s", mBuf);
 
     std::string clean = sanitize_utf8(output);
     return env->NewStringUTF(clean.c_str());

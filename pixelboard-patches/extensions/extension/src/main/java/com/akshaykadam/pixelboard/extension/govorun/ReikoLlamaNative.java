@@ -65,6 +65,16 @@ public final class ReikoLlamaNative {
         }
     }
 
+    public static String getLastMetricsJson() {
+        if (!isAvailable()) return "{}";
+        try {
+            String m = nativeGetLastMetrics();
+            return m == null ? "{}" : m;
+        } catch (Throwable ignored) {
+            return "{}";
+        }
+    }
+
     public static boolean isModelLoaded() {
         if (!isAvailable()) return false;
         try {
@@ -90,6 +100,7 @@ public final class ReikoLlamaNative {
     private static native boolean nativeIsVulkanAvailable();
     private static native String nativeGetBackendInfo();
     private static native boolean nativeWasLastRunGpu();
+    private static native String nativeGetLastMetrics();
     private static native boolean nativeIsModelLoaded();
     private static native void nativeUnload();
     private static native String nativeComplete(

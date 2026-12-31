@@ -39,7 +39,7 @@ public final class GboardVoiceSelectorSettings {
     public static final String DECODE_MODIFIED_BEAM = "modified_beam_search";
     public static final String DECODE_GREEDY = "greedy_search";
     public static final String PREF_GIGAAM_HOTWORDS = "reiko_gigaam_hotwords";
-    public static final String DEFAULT_HOTWORDS = "APK\nStarForge\nРэйко\nлоги\nфичер-реквест\nGigaAM\nOnePlus\nPixelBoard\nGboard";
+    public static final String DEFAULT_HOTWORDS = "APK\nStarForge\nРэйко\nГоворун\nсборка\nсборку\nсборки\nлоги\nпромпта\nфичер-реквест\nGigaAM\nGemma\nQwen\nGrok\nRuPunct\nSilero\nTinyASR\nReiPixelBoard\nOnePlus\nPixelBoard\nGboard";
     public static final String PREF_GIGAAM_AUDIO_SOURCE = "reiko_gigaam_audio_source";
     public static final String AUDIO_SOURCE_VOICE_REC = "voice_recognition";
     public static final String AUDIO_SOURCE_MIC = "mic";
@@ -123,7 +123,7 @@ public final class GboardVoiceSelectorSettings {
     public static final String GIGAAM_PROVIDER_XNNPACK = "xnnpack";
     public static final String PREF_DICT_MIGRATED_2939 = "pref_reiko_2939_dict_merged";
     public static final String PREF_DICT_SCHEMA_VER = "pref_reiko_dict_schema_ver";
-    private static final int CURRENT_DICT_SCHEMA_VER = 2945;
+    private static final int CURRENT_DICT_SCHEMA_VER = 2954;
     public static final String ACCENT_TELEGRAM_BLUE = "blue";
     public static final String ACCENT_NEON_PINK = "pink";
     public static final String ENGINE_RAMBLER = "rambler";

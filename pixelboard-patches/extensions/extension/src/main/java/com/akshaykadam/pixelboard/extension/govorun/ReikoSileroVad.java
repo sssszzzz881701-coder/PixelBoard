@@ -14,7 +14,7 @@ import java.util.List;
 /**
  * Reflection wrapper around sherpa-onnx Silero VAD (com.k2fsa.sherpa.onnx.Vad).
  * Feeds audio strictly in 512-sample (32 ms at 16 kHz) windows as required by Silero VAD,
- * splits speech on configurable pauses, and caps continuous speech at 8 s
+ * splits speech on configurable pauses, and caps continuous speech at 25 s
  * (leaving 5-10 s headroom below GigaAM-v4's ~25-30 s offline limit).
  */
 public final class ReikoSileroVad {
@@ -69,7 +69,7 @@ public final class ReikoSileroVad {
             setProp(sileroCls, sileroCfg, "setMinSilenceDuration", float.class, minSilence);
             setProp(sileroCls, sileroCfg, "setMinSpeechDuration", float.class, 0.22f);
             setProp(sileroCls, sileroCfg, "setWindowSize", int.class, WINDOW_SIZE);
-            setProp(sileroCls, sileroCfg, "setMaxSpeechDuration", float.class, 15.0f); // 29.22: Longer uninterrupted context for GigaAM-v4
+            setProp(sileroCls, sileroCfg, "setMaxSpeechDuration", float.class, 25.0f); // 29.54: Longer uninterrupted context matching Govorun MIT VAD
 
             Class<?> vadCfgCls = Class.forName("com.k2fsa.sherpa.onnx.VadModelConfig");
             Object vadCfg = vadCfgCls.getDeclaredConstructor().newInstance();
@@ -94,7 +94,7 @@ public final class ReikoSileroVad {
                                 .put("threshold", Math.round(thresh * 100.0) / 100.0)
                                 .put("neg_threshold", Math.round(negThresh * 100.0) / 100.0)
                                 .put("min_silence_s", Math.round(minSilence * 100.0) / 100.0)
-                                .put("max_speech_s", 15.0));
+                                .put("max_speech_s", 25.0));
             } catch (Throwable ignored) {}
             try {
                 return new ReikoSileroVad(vadInstance);

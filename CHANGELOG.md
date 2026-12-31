@@ -1,3 +1,10 @@
+## 29.54 GPU (270101-0035-29.54-GPU)
+- **Говорун 2 AIDL (фикс молчания):** порядок методов `IRecognitionService.aidl` выровнен 1-в-1 с `amidexe/govorun-lite v2.3.2` (`TX +0..+9`); восстановлены `getCapabilities`, `supportsContinuousRecognition`, `recognize`, `recognizeContinuous` и `cancel` (с передачей `oneShotSessionId`), добавлен 25-секундный watchdog-таймаут и очистка соединений/временных PCM-файлов.
+- **Единый OLED-статус для Говоруна 2:** подключены `showListening`, живой `updateRms`, фаза `showDecoding` и автоскрытие с меткой «Говорун 2».
+- **Vulkan GPU `Qwen3.5-0.8B` (фикс `safety_guard_reject`):** явная остановка в `reiko_llama_jni.cpp` по `<|im_end|>`, `<|endoftext|>`, `<end_of_turn>`, `<|im_start|>`, `<|eot_id|>` + строковый стоп-гард + таймаут 9 с; `maxTokens` считается от токенов; фикс `(?isu)` в `BAD_ASSISTANT_PREFIX`; полная JSON-телеметрия (`backend`, `gpu`, `ngl`, `load_ms`, `prefill_ms`, `gen_ms`, `tok_s`, `stop_reason`, `reject_reason`) в логах; добавлен `onTrimMemory`.
+- **Локальный `GigaAM-v4` (MIT-улучшения из Говоруна):** `RuPunct` и постобработка перенесены с по-чанкового цикла на полный склеенный текст после `collapseStutters` (убирает ложные точки на границах VAD); добавлен `450 мс` pre-roll для чанков `2+`; `maxSpeechDuration` увеличен до `25 с`; порог `silenceGateBlocked` снижен до `250 мс`; расширены `DEFAULT_HOTWORDS` и словарь (`Говорун`, `сборка`, `Grok`, `Qwen`, `Gemma`, `промпта`, автомиграция схемы `2954`).
+- **CI:** запинен `SPIRV-Headers` (с fallback) и добавлена проверка `llvm-readelf -l` на 16 KB (`0x4000`) выравнивание всех `.so`.
+
 ## 29.53 GPU (261231-2207-29.53-GPU)
 - **Говорун (внешний сервис) возвращён 4-м режимом диктовки**: в «Настройки → Голос → Движки диктовки → Режим диктовки» добавлен пункт **«Говорун · внешний сервис»** рядом с `TinyASR-RU-IT`, `Гибридный` и `GigaAM-v4` для прямого сравнения и переключения в один тап.
 - **Сквозная поддержка `ENGINE_GOVORUN`**: разблокировано сохранение и чтение `ENGINE_GOVORUN` в `GboardVoiceSelectorSettings` (device-protected mirror + prefs), обновлены статусы на главном экране голоса, в «Конвейере» и в «Отпечатке голоса».
