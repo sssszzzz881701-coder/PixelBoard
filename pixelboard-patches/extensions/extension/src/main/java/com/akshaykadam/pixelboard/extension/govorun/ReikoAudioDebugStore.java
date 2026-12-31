@@ -209,6 +209,7 @@ public final class ReikoAudioDebugStore {
 
                 // Append manifest entry
                 JSONObject entry = new JSONObject();
+                entry.put("bc", ReikoVoiceLogger.getBuildCode());
                 entry.put("ts", stamp);
                 entry.put("wav", wavName);
                 entry.put("dur_ms", durMs);

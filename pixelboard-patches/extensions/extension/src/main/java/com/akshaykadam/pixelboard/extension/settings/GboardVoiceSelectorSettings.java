@@ -1291,19 +1291,35 @@ public final class GboardVoiceSelectorSettings {
         if (p != null) p.edit().putBoolean(PREF_TINYASR_TWO_PASS_ENABLED, enabled).apply();
     }
 
+    private static final String PREF_TINYASR_TWO_PASS_MIN_MIGRATED_2950 = "pref_reiko_tinyasr_2pass_min_migrated_2950";
+
     public static int getTinyAsrTwoPassMinSec(Context context) {
-        if (context == null) return 35;
+        if (context == null) return 5;
         SharedPreferences p = prefs(context);
-        int v = p == null ? 35 : p.getInt(PREF_TINYASR_TWO_PASS_MIN_SEC, 35);
-        if (v == 0 || v == 35 || v == 40 || v == 45 || v == 55 || v == 60 || v == 120) return v;
-        return 35;
+        if (p == null) return 5;
+        if (!p.getBoolean(PREF_TINYASR_TWO_PASS_MIN_MIGRATED_2950, false)) {
+            int oldVal = p.getInt(PREF_TINYASR_TWO_PASS_MIN_SEC, -1);
+            SharedPreferences.Editor ed = p.edit().putBoolean(PREF_TINYASR_TWO_PASS_MIN_MIGRATED_2950, true);
+            if (oldVal == 35 || oldVal == 40 || oldVal == 45 || oldVal == 55 || oldVal == 60) {
+                ed.putInt(PREF_TINYASR_TWO_PASS_MIN_SEC, 5);
+            }
+            ed.apply();
+        }
+        int v = p.getInt(PREF_TINYASR_TWO_PASS_MIN_SEC, 5);
+        if (v == 0 || v == 5 || v == 10 || v == 35 || v == 40 || v == 45 || v == 55 || v == 60 || v == 120) return v;
+        return 5;
     }
 
     public static void setTinyAsrTwoPassMinSec(Context context, int sec) {
         if (context == null) return;
-        int safe = (sec == 0 || sec == 35 || sec == 40 || sec == 45 || sec == 55 || sec == 60 || sec == 120) ? sec : 35;
+        int safe = (sec == 0 || sec == 5 || sec == 10 || sec == 35 || sec == 40 || sec == 45 || sec == 55 || sec == 60 || sec == 120) ? sec : 5;
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putInt(PREF_TINYASR_TWO_PASS_MIN_SEC, safe).apply();
+        if (p != null) {
+            p.edit()
+                    .putInt(PREF_TINYASR_TWO_PASS_MIN_SEC, safe)
+                    .putBoolean(PREF_TINYASR_TWO_PASS_MIN_MIGRATED_2950, true)
+                    .apply();
+        }
     }
 
     // --- 29.39: RuPunct ONNX (29 MB) neural punctuation & expanded dictionary merge ---

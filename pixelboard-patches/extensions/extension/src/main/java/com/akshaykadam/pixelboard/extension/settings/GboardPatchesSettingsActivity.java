@@ -3318,16 +3318,20 @@ public final class GboardPatchesSettingsActivity extends Activity
                     //   "hybrid" = TinyASR -> GigaAM-v4 (twoPass = true)
                     //   "exact"  = GigaAM-v4 only
                     final String modeKey = !isTiny ? "exact" : (twoPassOn ? "hybrid" : "fast");
+                    boolean tinyRuIt = com.akshaykadam.pixelboard.extension.govorun.ReikoTinyAsrManager.isRuItInstalled(ctx);
                     final String modeLabel = "fast".equals(modeKey)
-                            ? "Быстрый · TinyASR (Telegram)"
+                            ? (tinyRuIt ? "Быстрый · TinyASR-RU-IT" : "Быстрый · TinyASR")
                             : ("hybrid".equals(modeKey)
                                     ? "Гибридный · TinyASR → GigaAM-v4"
                                     : "Точный · GigaAM-v4");
 
                     String minSecLabel = twoPassMinSec == 0 ? "На каждой фразе (превью TinyASR → финал GigaAM)"
+                            : (twoPassMinSec == 5 ? "От 5 сек (рекомендуется)"
+                            : (twoPassMinSec == 10 ? "От 10 сек"
                             : (twoPassMinSec == 45 ? "От 45 сек"
-                            : (twoPassMinSec == 55 ? "От 55 сек (рекомендуется)"
-                            : (twoPassMinSec == 60 ? "От 1 мин" : "От 2 мин")));
+                            : (twoPassMinSec == 55 ? "От 55 сек"
+                            : (twoPassMinSec == 60 ? "От 1 мин"
+                            : (twoPassMinSec == 120 ? "От 2 мин" : ("От " + twoPassMinSec + " сек")))))));
 
                     boolean modeReady = "fast".equals(modeKey)
                             ? (tinyReady && tinyNative)
@@ -3408,13 +3412,14 @@ public final class GboardPatchesSettingsActivity extends Activity
                                 () -> showChoiceDialog(
                                         "Когда подключать GigaAM-v4",
                                         new String[] {
+                                                "От 5 сек (рекомендуется)",
+                                                "От 10 сек",
                                                 "От 45 сек",
-                                                "От 55 сек (рекомендуется)",
                                                 "От 1 мин",
                                                 "От 2 мин",
                                                 "На каждой фразе (превью TinyASR → финал GigaAM)"
                                         },
-                                        new String[] { "45", "55", "60", "120", "0" },
+                                        new String[] { "5", "10", "45", "60", "120", "0" },
                                         String.valueOf(twoPassMinSec),
                                         null,
                                         null,
@@ -3486,11 +3491,19 @@ public final class GboardPatchesSettingsActivity extends Activity
                     boolean ruPunctReady = com.akshaykadam.pixelboard.extension.govorun.ReikoRuPunctManager.isModelReady(ctx);
 
                     List<GboardPatchesSettingsContract.Row> dlRows = new ArrayList<GboardPatchesSettingsContract.Row>();
+                    boolean tinyRuItStore = com.akshaykadam.pixelboard.extension.govorun.ReikoTinyAsrManager.isRuItInstalled(ctx);
+                    boolean tinyDlStore = com.akshaykadam.pixelboard.extension.govorun.ReikoTinyAsrManager.isDownloading();
                     dlRows.add(new GboardPatchesSettingsContract.CommandRow(
-                            tinyReady ? "TinyASR (Telegram): скачана ✓" : "Скачать TinyASR (~32 МБ + свой VAD)",
+                            tinyDlStore
+                                    ? ("Загрузка TinyASR-RU-IT: " + com.akshaykadam.pixelboard.extension.govorun.ReikoTinyAsrManager.getProgressPct() + "%…")
+                                    : (tinyReady
+                                            ? (tinyRuItStore ? "TinyASR-RU-IT (32 МБ): скачана ✓" : "Обновить на TinyASR-RU-IT (~32 МБ) ↑")
+                                            : "Скачать TinyASR-RU-IT (~32 МБ + свой VAD)"),
                             tinyReady
-                                    ? ("en-ru-uk.tzf (~" + Math.max(1L, com.akshaykadam.pixelboard.extension.govorun.ReikoTinyAsrManager.getInstalledBytes(ctx) / (1024L * 1024L)) + " МБ). Независима от GigaAM.")
-                                    : "Разовая загрузка сверхлёгкой модели Telegram TinyASR.",
+                                    ? (tinyRuItStore
+                                            ? ("en-ru-uk.tzf (TinyASR-RU-IT, ~" + Math.max(1L, com.akshaykadam.pixelboard.extension.govorun.ReikoTinyAsrManager.getInstalledBytes(ctx) / (1024L * 1024L)) + " МБ). Лучше RU+EN и IT-термины.")
+                                            : "Сейчас стоит старая база Telegram. Нажми, чтобы заменить на TinyASR-RU-IT (RU+EN IT, ~32 МБ).")
+                                    : "Офлайн-модель TinyASR-RU-IT (Apache-2.0, разговорный RU+EN+IT).",
                             true,
                             () -> ReikoVoiceRouter.triggerTinyAsrDownload(ctx, this::renderCurrentScreenSafely)));
                     dlRows.add(new GboardPatchesSettingsContract.CommandRow(
@@ -4473,11 +4486,16 @@ public final class GboardPatchesSettingsActivity extends Activity
                             GboardVoiceSelectorSettings.setActiveEngine(context, sel);
                             renderCurrentScreenSafely();
                         })));
+        boolean tinyRuItMain = com.akshaykadam.pixelboard.extension.govorun.ReikoTinyAsrManager.isRuItInstalled(context);
         ramblerRows.add(new GboardPatchesSettingsContract.ActionRow(
-                tinyReadyMain ? "TinyASR (Telegram, 32 МБ): готова ✓" : "Скачать TinyASR (Telegram, ~32 МБ)",
                 tinyReadyMain
-                        ? ("Модель en-ru-uk загружена (~46 МБ RAM, " + (tinyNativeOk ? "нативный модуль ✓" : "ожидание .so") + ").")
-                        : "Открытая модель Telegram (GPL-3.0, RU+EN, стриминг + контекстный 2-й проход).",
+                        ? (tinyRuItMain ? "TinyASR-RU-IT (32 МБ): готова ✓" : "Обновить на TinyASR-RU-IT (~32 МБ) ↑")
+                        : "Скачать TinyASR-RU-IT (~32 МБ)",
+                tinyReadyMain
+                        ? (tinyRuItMain
+                                ? ("Модель TinyASR-RU-IT загружена (~46 МБ RAM, " + (tinyNativeOk ? "нативный модуль ✓" : "ожидание .so") + ").")
+                                : "Сейчас стоит старая база Telegram. Нажми, чтобы обновиться на TinyASR-RU-IT.")
+                        : "Открытая модель TinyASR-RU-IT (Apache-2.0, RU+EN IT, стриминг + 2-й проход).",
                 true,
                 () -> ReikoVoiceRouter.triggerTinyAsrDownload(context, this::renderCurrentScreenSafely)));
         String curAccent = GboardVoiceSelectorSettings.getCloudLiveTailAccent(context);
@@ -5751,10 +5769,10 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> aboutRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Версия сборки: (261231-1015-29.48-TINY) Рэйко",
+                "Версия сборки: (261231-1110-29.50-TINY) Рэйко",
                 "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
                 true,
-                () -> Toast.makeText(context, "Рэйко 261231-1015-29.48-TINY • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+                () -> Toast.makeText(context, "Рэйко 261231-1110-29.50-TINY • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
 
         // 0925-20: Clean thematic grouping + live 3-variant menu switcher (Табы / Хаб 2×2 / Аккордеон)
         String curLayout = GboardVoiceSelectorSettings.getSettingsLayout(context);

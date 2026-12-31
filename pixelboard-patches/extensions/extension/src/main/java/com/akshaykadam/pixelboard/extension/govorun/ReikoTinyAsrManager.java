@@ -14,14 +14,18 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.zip.GZIPInputStream;
 
 /**
- * 29.23: Downloads and manages Telegram TinyASR (en-ru-uk, ~31.9 MiB INT4, GPL-3.0) + Silero VAD.
+ * 29.50: Downloads and manages TinyASR-RU-IT (alesha-pro/TinyASR-RU-IT, Apache-2.0, ~31.8 MiB INT4)
+ * with fallback to stock Telegram TinyASR + Silero VAD v5.
  */
 public final class ReikoTinyAsrManager {
     public static final String MODEL_DIR_NAME = "models/tinyasr";
     public static final String ASR_FILENAME = "en-ru-uk.tzf";
     public static final String VAD_FILENAME = "silero_vad_v5.onnx";
+    public static final String RU_IT_MARKER_FILENAME = "tinyasr_ru_it.marker";
 
     public static final String ASR_URL =
+            "https://huggingface.co/alesha-pro/TinyASR-RU-IT/resolve/main/en-ru-uk.tzf.gz";
+    public static final String ASR_FALLBACK_URL =
             "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/en-ru-uk.tzf.gz";
     public static final String VAD_URL =
             "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/silero_vad.onnx.gz";
@@ -56,12 +60,23 @@ public final class ReikoTinyAsrManager {
         return new File(getModelDir(ctx), VAD_FILENAME);
     }
 
+    public static File getRuItMarkerFile(Context ctx) {
+        return new File(getModelDir(ctx), RU_IT_MARKER_FILENAME);
+    }
+
     public static boolean isModelReady(Context ctx) {
         if (ctx == null) return false;
         File asr = getAsrFile(ctx);
         File vad = getVadFile(ctx);
         return asr.exists() && asr.length() >= MIN_ASR_BYTES
                 && vad.exists() && vad.length() >= MIN_VAD_BYTES;
+    }
+
+    /** 29.50: True if the installed TinyASR weights come from alesha-pro/TinyASR-RU-IT. */
+    public static boolean isRuItInstalled(Context ctx) {
+        if (!isModelReady(ctx)) return false;
+        File marker = getRuItMarkerFile(ctx);
+        return marker.exists();
     }
 
     public static boolean isDownloading() {
@@ -95,9 +110,16 @@ public final class ReikoTinyAsrManager {
     }
 
     public static void downloadAsync(final Context ctx, final DownloadCallback cb) {
+        downloadAsync(ctx, false, cb);
+    }
+
+    /**
+     * 29.50: Downloads TinyASR-RU-IT (or upgrades an existing stock Telegram model when forceReplaceAsr is true).
+     */
+    public static void downloadAsync(final Context ctx, final boolean forceReplaceAsr, final DownloadCallback cb) {
         if (ctx == null) return;
         if (!DOWNLOADING.compareAndSet(false, true)) {
-            if (cb != null) MAIN.post(() -> cb.onProgress(progressPct, "Загрузка TinyASR уже идёт…"));
+            if (cb != null) MAIN.post(() -> cb.onProgress(progressPct, "Загрузка TinyASR-RU-IT уже идёт…"));
             return;
         }
         CANCELLED.set(false);
@@ -115,12 +137,35 @@ public final class ReikoTinyAsrManager {
                     downloadAndGunzip(VAD_URL, ownVad, MIN_VAD_BYTES, 2, 10, cb);
                 }
                 File asr = getAsrFile(app);
-                if (!asr.exists() || asr.length() < MIN_ASR_BYTES) {
-                    notifyProgress(cb, 10, "Скачиваю TinyASR en-ru-uk (32 МБ)…");
-                    downloadAndGunzip(ASR_URL, asr, MIN_ASR_BYTES, 10, 99, cb);
+                File marker = getRuItMarkerFile(app);
+                boolean needAsr = !asr.exists() || asr.length() < MIN_ASR_BYTES
+                        || (forceReplaceAsr && !marker.exists());
+                if (needAsr) {
+                    if (forceReplaceAsr) {
+                        ReikoTinyAsrEngine.release();
+                    }
+                    notifyProgress(cb, 10, "Скачиваю TinyASR-RU-IT (32 МБ)…");
+                    boolean usedRuIt = false;
+                    try {
+                        downloadAndGunzip(ASR_URL, asr, MIN_ASR_BYTES, 10, 99, cb);
+                        usedRuIt = true;
+                    } catch (Throwable primaryErr) {
+                        if (forceReplaceAsr || CANCELLED.get()) {
+                            throw primaryErr;
+                        }
+                        ReikoVoiceLogger.log(app, "TINYASR", "ru_it_fallback: " + primaryErr.getMessage());
+                        notifyProgress(cb, 10, "Переключаюсь на зеркало TinyASR…");
+                        downloadAndGunzip(ASR_FALLBACK_URL, asr, MIN_ASR_BYTES, 10, 99, cb);
+                    }
+                    if (usedRuIt) {
+                        try (FileOutputStream mf = new FileOutputStream(marker)) {
+                            mf.write("alesha-pro/TinyASR-RU-IT\n".getBytes("UTF-8"));
+                        } catch (Throwable ignored) {}
+                    }
                 }
                 progressPct = 100;
-                ReikoVoiceLogger.log(app, "TINYASR", "model_downloaded bytes=" + asr.length());
+                ReikoVoiceLogger.log(app, "TINYASR", "model_downloaded variant="
+                        + (marker.exists() ? "ru_it" : "stock") + " bytes=" + asr.length());
                 if (cb != null) MAIN.post(cb::onSuccess);
             } catch (Throwable err) {
                 String msg = err.getMessage() != null ? err.getMessage() : err.getClass().getSimpleName();
@@ -150,7 +195,7 @@ public final class ReikoTinyAsrManager {
             conn.setInstanceFollowRedirects(true);
             conn.setConnectTimeout(20000);
             conn.setReadTimeout(45000);
-            conn.setRequestProperty("User-Agent", "ReiPixelBoard/29.38");
+            conn.setRequestProperty("User-Agent", "ReiPixelBoard/29.50");
             int code = conn.getResponseCode();
             if (code >= 300 && code < 400) {
                 String loc = conn.getHeaderField("Location");

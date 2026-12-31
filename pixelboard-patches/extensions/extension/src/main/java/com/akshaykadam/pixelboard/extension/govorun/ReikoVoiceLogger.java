@@ -40,7 +40,12 @@ import java.util.concurrent.atomic.AtomicLong;
  * Privacy: never logs typed characters, passwords, recognized speech text, or clipboard contents.
  */
 public final class ReikoVoiceLogger {
-    private static final String BUILD_CODE = "261231-1015-29.48-TINY";
+    private static final String BUILD_CODE = "261231-1110-29.50-TINY";
+    private static volatile boolean BUILD_MARKER_CHECKED = false;
+
+    public static String getBuildCode() {
+        return BUILD_CODE;
+    }
     private static final String VERSION_NAME = BuildConfig.PATCH_VERSION;
     private static final String LOG_FILE_NAME = "reiko_voice_telemetry.jsonl";
     private static final int MAX_LINES = 260;
@@ -337,6 +342,7 @@ public final class ReikoVoiceLogger {
         String line;
         try {
             JSONObject obj = new JSONObject();
+            obj.put("bc", BUILD_CODE);
             obj.put("seq", seq);
             obj.put("trace", CURRENT_TRACE);
             obj.put("ts", ts);
@@ -362,6 +368,44 @@ public final class ReikoVoiceLogger {
             try {
                 File f = resolveLogFile(context);
                 if (f == null) return;
+                // 29.49: Emit APP_UPDATED marker once when BUILD_CODE changes across installs
+                if (!BUILD_MARKER_CHECKED) {
+                    BUILD_MARKER_CHECKED = true;
+                    try {
+                        File marker = new File(f.getParentFile(), "reiko_last_build_code.txt");
+                        String prevBc = "";
+                        if (marker.exists()) {
+                            List<String> ml = readLinesUnlocked(marker);
+                            if (!ml.isEmpty()) prevBc = ml.get(0).trim();
+                        }
+                        if (!BUILD_CODE.equals(prevBc)) {
+                            JSONObject upd = new JSONObject();
+                            upd.put("bc", BUILD_CODE);
+                            upd.put("seq", 0);
+                            upd.put("ts", ts);
+                            upd.put("tag", "APP_UPDATED");
+                            upd.put("msg", prevBc.isEmpty() ? "first_seen" : (prevBc + " -> " + BUILD_CODE));
+                            JSONObject updData = new JSONObject();
+                            updData.put("prev_bc", prevBc);
+                            updData.put("new_bc", BUILD_CODE);
+                            upd.put("data", updData);
+                            java.io.FileOutputStream mfos = null;
+                            try {
+                                mfos = new java.io.FileOutputStream(f, true);
+                                mfos.write((upd.toString() + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                            } finally {
+                                try { if (mfos != null) mfos.close(); } catch (Throwable ignored3) {}
+                            }
+                            java.io.FileOutputStream bfos = null;
+                            try {
+                                bfos = new java.io.FileOutputStream(marker, false);
+                                bfos.write((BUILD_CODE + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                            } finally {
+                                try { if (bfos != null) bfos.close(); } catch (Throwable ignored4) {}
+                            }
+                        }
+                    } catch (Throwable ignoredMarker) {}
+                }
                 if (f.length() > 512L * 1024L) {
                     List<String> lines = readLinesUnlocked(f);
                     int keepFrom = Math.max(0, lines.size() - (MAX_LINES / 2));

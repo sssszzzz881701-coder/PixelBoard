@@ -2447,24 +2447,31 @@ public final class ReikoVoiceRouter {
     public static void triggerTinyAsrDownload(final Context context, final Runnable onUiRefresh) {
         if (context == null) return;
         final Context appCtx = context.getApplicationContext() != null ? context.getApplicationContext() : context;
-        if (ReikoTinyAsrManager.isModelReady(appCtx)) {
+        final boolean ready = ReikoTinyAsrManager.isModelReady(appCtx);
+        final boolean ruIt = ReikoTinyAsrManager.isRuItInstalled(appCtx);
+        if (ready && ruIt) {
             GboardVoiceSelectorSettings.setActiveEngine(appCtx, GboardVoiceSelectorSettings.ENGINE_TINYASR);
-            toast(appCtx, "TinyASR en-ru-uk готова и выбрана ✓");
+            toast(appCtx, "TinyASR-RU-IT готова и выбрана ✓");
             if (onUiRefresh != null) MAIN.post(onUiRefresh);
             return;
         }
-        toast(appCtx, "Скачиваю TinyASR (Telegram, 32 МБ)…");
-        ReikoTinyAsrManager.downloadAsync(appCtx, new ReikoTinyAsrManager.DownloadCallback() {
+        final boolean isUpgrade = ready && !ruIt;
+        toast(appCtx, isUpgrade
+                ? "Обновляю TinyASR на TinyASR-RU-IT (32 МБ)…"
+                : "Скачиваю TinyASR-RU-IT (32 МБ)…");
+        ReikoTinyAsrManager.downloadAsync(appCtx, isUpgrade, new ReikoTinyAsrManager.DownloadCallback() {
             @Override public void onProgress(int pct, String status) {
                 if (onUiRefresh != null) onUiRefresh.run();
             }
             @Override public void onSuccess() {
                 GboardVoiceSelectorSettings.setActiveEngine(appCtx, GboardVoiceSelectorSettings.ENGINE_TINYASR);
-                toast(appCtx, "TinyASR (Telegram) готова и выбрана ✓");
+                toast(appCtx, ReikoTinyAsrManager.isRuItInstalled(appCtx)
+                        ? "TinyASR-RU-IT готова и выбрана ✓"
+                        : "TinyASR готова и выбрана ✓");
                 if (onUiRefresh != null) onUiRefresh.run();
             }
             @Override public void onError(String message) {
-                toast(appCtx, "Ошибка загрузки TinyASR: " + message);
+                toast(appCtx, "Ошибка загрузки TinyASR-RU-IT: " + message);
                 if (onUiRefresh != null) onUiRefresh.run();
             }
         });
