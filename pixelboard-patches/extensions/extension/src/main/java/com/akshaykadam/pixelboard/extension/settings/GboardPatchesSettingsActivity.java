@@ -20,6 +20,7 @@ import com.akshaykadam.pixelboard.extension.govorun.GboardGovorunAccessPointRunt
 import com.akshaykadam.pixelboard.extension.govorun.GboardGovorunRuntime;
 import com.akshaykadam.pixelboard.extension.govorun.GboardGovorunSettings;
 import com.akshaykadam.pixelboard.extension.govorun.GboardTrackpadRuntime;
+import com.akshaykadam.pixelboard.extension.govorun.ReikoBackspace2dController;
 import com.akshaykadam.pixelboard.extension.govorun.ReikoGigaAmManager;
 import com.akshaykadam.pixelboard.extension.govorun.ReikoVoiceRouter;
 import com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine;
@@ -5975,10 +5976,10 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> aboutRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Версия сборки: (270101-0035-29.54-GPU) Рэйко",
+                "Версия сборки: (270101-0110-29.55-GPU) Рэйко",
                 "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
                 true,
-                () -> Toast.makeText(context, "Рэйко 270101-0035-29.54-GPU • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+                () -> Toast.makeText(context, "Рэйко 270101-0110-29.55-GPU • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
 
         // 0925-20: Clean thematic grouping + live 3-variant menu switcher (Табы / Хаб 2×2 / Аккордеон)
         String curLayout = GboardVoiceSelectorSettings.getSettingsLayout(context);
@@ -6317,6 +6318,40 @@ public final class GboardPatchesSettingsActivity extends Activity
                         null,
                         selected -> {
                             GboardTrackpadRuntime.setScalePreset(context, selected);
+                            renderCurrentScreenSafely();
+                        })));
+        boolean bs2dOn = ReikoBackspace2dController.isEnabled(context);
+        dedicatedTrackpadRows.add(new GboardPatchesSettingsContract.ToggleRow(
+                "2D-свайп с Backspace (влево + вверх)",
+                "Тяни с Backspace влево для выделения слов и вверх для захвата строк выше; возврат пальца отменяет, после удаления — кнопка «↩ Вернуть».",
+                true,
+                bs2dOn,
+                value -> {
+                    ReikoBackspace2dController.setEnabled(context, value);
+                    renderCurrentScreenSafely();
+                }));
+        String bs2dPreset = ReikoBackspace2dController.getStepPreset(context);
+        dedicatedTrackpadRows.add(new GboardPatchesSettingsContract.ActionRow(
+                "Чувствительность 2D-Backspace: " + ReikoBackspace2dController.describeStepPreset(bs2dPreset),
+                "Размер шага по словам и строкам при 2D-свайпе с Backspace.",
+                bs2dOn,
+                () -> showChoiceDialog(
+                        "Чувствительность 2D-Backspace",
+                        new String[] {
+                                "Мелкий (точный)",
+                                "Средний",
+                                "Крупный (быстрый)"
+                        },
+                        new String[] {
+                                ReikoBackspace2dController.STEP_FINE,
+                                ReikoBackspace2dController.STEP_MEDIUM,
+                                ReikoBackspace2dController.STEP_FAST
+                        },
+                        ReikoBackspace2dController.getStepPreset(context),
+                        null,
+                        null,
+                        selected -> {
+                            ReikoBackspace2dController.setStepPreset(context, selected);
                             renderCurrentScreenSafely();
                         })));
         int curUnloadMin = GboardVoiceSelectorSettings.getModelIdleUnloadMin(context);

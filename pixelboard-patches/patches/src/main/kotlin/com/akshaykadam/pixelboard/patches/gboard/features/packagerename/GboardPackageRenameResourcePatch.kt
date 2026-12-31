@@ -51,7 +51,7 @@ private fun applyManifestPackageOverride() = with(context) {
                 )
                 applyGboardApplicationDisplayName(
                     manifestDocument = manifestDocument,
-                    displayName = "Рэйко 29.54 GPU",
+                    displayName = "Рэйко 29.55 GPU",
                 )
             }
         }

@@ -1,4 +1,4 @@
-## 29.54 GPU (270101-0035-29.54-GPU)
+## 29.54 GPU (270101-0110-29.55-GPU)
 - **Говорун 2 AIDL (фикс молчания):** порядок методов `IRecognitionService.aidl` выровнен 1-в-1 с `amidexe/govorun-lite v2.3.2` (`TX +0..+9`); восстановлены `getCapabilities`, `supportsContinuousRecognition`, `recognize`, `recognizeContinuous` и `cancel` (с передачей `oneShotSessionId`), добавлен 25-секундный watchdog-таймаут и очистка соединений/временных PCM-файлов.
 - **Единый OLED-статус для Говоруна 2:** подключены `showListening`, живой `updateRms`, фаза `showDecoding` и автоскрытие с меткой «Говорун 2».
 - **Vulkan GPU `Qwen3.5-0.8B` (фикс `safety_guard_reject`):** явная остановка в `reiko_llama_jni.cpp` по `<|im_end|>`, `<|endoftext|>`, `<end_of_turn>`, `<|im_start|>`, `<|eot_id|>` + строковый стоп-гард + таймаут 9 с; `maxTokens` считается от токенов; фикс `(?isu)` в `BAD_ASSISTANT_PREFIX`; полная JSON-телеметрия (`backend`, `gpu`, `ngl`, `load_ms`, `prefill_ms`, `gen_ms`, `tok_s`, `stop_reason`, `reject_reason`) в логах; добавлен `onTrimMemory`.

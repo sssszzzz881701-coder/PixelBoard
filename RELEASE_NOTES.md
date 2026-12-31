@@ -1,4 +1,4 @@
-# ReiPixelBoard 29.54 GPU (270101-0035-29.54-GPU)
+# ReiPixelBoard 29.55 GPU (270101-0110-29.55-GPU)
 
 Главный фокус релиза — исправление всех 4 проблем, найденных R&D-командой по логам `29.53_GPU`:
 1. **Говорун 2 (AIDL v1):** исправлен сдвиг transaction codes в `IRecognitionService.aidl` под `v2.3.2` — теперь приходят ответы и в `continuous`, и в `oneshot`, работает `cancel`, добавлен 25 с watchdog и единый OLED-статус «Говорун 2» с живым RMS.

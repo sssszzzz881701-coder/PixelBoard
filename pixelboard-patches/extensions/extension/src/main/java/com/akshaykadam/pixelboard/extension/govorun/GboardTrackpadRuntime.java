@@ -93,7 +93,7 @@ public final class GboardTrackpadRuntime {
     }
 
     private static void checkSelectionNow(InputMethodService ime) {
-        if (ime == null || ReikoVoiceRouter.isGovorunListening()) return;
+        if (ime == null || ReikoVoiceRouter.isGovorunListening() || ReikoBackspace2dController.isActive()) return;
         try {
             InputConnection ic = ime.getCurrentInputConnection();
             CharSequence sel = ic != null ? ic.getSelectedText(0) : null;
@@ -703,6 +703,12 @@ public final class GboardTrackpadRuntime {
                 return delegate.dispatchTouchEvent(event);
             }
 
+            // 0.5. 29.55: 2D Backspace swipe-delete (left by words + up by lines)
+            if (!interceptingMic && !trackingSpace && decor != null
+                    && ReikoBackspace2dController.onTouchEvent(ime, decor, delegate, event)) {
+                return true;
+            }
+
             // 1. Window-level Govorun 2 / GigaAM mic intercept (runs BEFORE native trackpad check & BEFORE Gboard SoftKeyboardView)
             if (interceptingMic) {
                 if (action == MotionEvent.ACTION_MOVE) {
@@ -979,6 +985,7 @@ public final class GboardTrackpadRuntime {
             } else {
                 stopSelectionWatcher();
                 ReikoAiFloatingOverlay.hideAll();
+                ReikoBackspace2dController.onWindowHidden();
             }
         }
         @Override public void onAttachedToWindow() { delegate.onAttachedToWindow(); }
