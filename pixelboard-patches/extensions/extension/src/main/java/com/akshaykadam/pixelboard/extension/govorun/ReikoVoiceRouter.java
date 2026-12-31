@@ -122,7 +122,7 @@ public final class ReikoVoiceRouter {
                 double desiredGain = -16.0 - speechDbfs;
                 double maxNoiseSafeGain = -50.0 - noiseDbfs;
                 float finalGainDb = (float) Math.max(0.0, Math.min(22.0, Math.min(desiredGain, Math.max(6.0, maxNoiseSafeGain))));
-                float vadThresh = snrDb >= 35.0 ? 0.30f : (snrDb >= 20.0 ? 0.36f : 0.44f);
+                float vadThresh = snrDb >= 35.0 ? 0.18f : (snrDb >= 20.0 ? 0.22f : 0.28f);
 
                 GboardVoiceSelectorSettings.setMicGainDb(app, finalGainDb);
                 GboardVoiceSelectorSettings.setVadThreshold(app, vadThresh);
@@ -1521,7 +1521,7 @@ public final class ReikoVoiceRouter {
                                     tSumSq += (long) sv * (long) sv;
                                 }
                                 int tRms = tSamples > 0 ? (int) Math.sqrt((double) tSumSq / tSamples) : 0;
-                                int tailRmsGate = Math.max(260, (int) (140f * micGainLinear));
+                                int tailRmsGate = Math.max(160, Math.min(300, (int) (110f * micGainLinear)));
                                 if (tRms >= tailRmsGate) {
                                     pendingFinalDecodes.incrementAndGet();
                                     decodeQueue.offer(new AudioSegment(null, tailRaw, false, "vad_tail_rescue"));
@@ -2522,7 +2522,7 @@ public final class ReikoVoiceRouter {
                         && ReikoGigaAmEngine.isRuntimeAvailable()
                         && ReikoGigaAmManager.isModelReady(appCtx);
                 try {
-                    session = ReikoTinyAsrEngine.Session.open(appCtx, "ru", gigaAvail ? 2 : 0, false);
+                    session = ReikoTinyAsrEngine.Session.open(appCtx, "ru", 0, false);
                     if (session == null) {
                         fallbackTriggered = true;
                         toast(appCtx, "Не удалось запустить TinyASR — откат на GigaAM-v4");
@@ -2572,6 +2572,11 @@ public final class ReikoVoiceRouter {
                             && !ReikoRuPunctEngine.isLoaded()) {
                         ReikoRuPunctEngine.prewarmAsync(appCtx);
                     }
+                    final float tinyMicGainDb = GboardVoiceSelectorSettings.getMicGainDb(appCtx);
+                    final float tinyMicGainLinear = (float) Math.pow(10.0, tinyMicGainDb / 20.0);
+                    float tinyHpfPrevX = 0f;
+                    float tinyHpfPrevY = 0f;
+                    final float tinyHpfAlpha = 0.9695f; // ~80 Hz 1st-order HPF at 16 kHz
                     long lastRmsUiPostMs = 0L;
                     long tinyStartMs = SystemClock.uptimeMillis();
                     int tinyHoldWarnStage = 0;
@@ -2581,6 +2586,35 @@ public final class ReikoVoiceRouter {
                     while (LISTENING.get() && !STOP_REQUESTED.get() && !CANCELLED.get() && sessionId.equals(activeSessionId)) {
                         int read = rec.read(chunk, 0, chunk.length);
                         if (read <= 0) continue;
+                        // 29.46: Apply 80 Hz HPF + calibrated micGainDb + tanh soft-limiter to TinyASR (parity with GigaAM!)
+                        double tinyRawSumSq = 0.0;
+                        int tinyRawN = read / 2;
+                        for (int ri = 0; ri < tinyRawN; ri++) {
+                            short sRaw = (short) ((chunk[ri * 2] & 0xFF) | (chunk[ri * 2 + 1] << 8));
+                            tinyRawSumSq += (double) sRaw * (double) sRaw;
+                        }
+                        int tinyRawRms = tinyRawN > 0 ? (int) Math.sqrt(tinyRawSumSq / tinyRawN) : 0;
+                        float tinyEffGain = 1.0f;
+                        if (tinyMicGainLinear > 1.05f && tinyRawRms > 35) {
+                            float gainAlpha = Math.min(1.0f, (tinyRawRms - 35) / 115.0f);
+                            tinyEffGain = 1.0f + (tinyMicGainLinear - 1.0f) * gainAlpha;
+                        }
+                        for (int ri = 0; ri + 1 < read; ri += 2) {
+                            short sRaw = (short) ((chunk[ri] & 0xFF) | (chunk[ri + 1] << 8));
+                            float x = (float) sRaw;
+                            float y = tinyHpfAlpha * (tinyHpfPrevY + x - tinyHpfPrevX);
+                            tinyHpfPrevX = x;
+                            tinyHpfPrevY = y;
+                            float boosted = y * tinyEffGain;
+                            if (Math.abs(boosted) > 24000f) {
+                                float sign = boosted < 0f ? -1f : 1f;
+                                float excess = (Math.abs(boosted) - 24000f) / 6000f;
+                                boosted = sign * (24000f + 6000f * (float) Math.tanh(excess));
+                            }
+                            int clamped = Math.max(-30000, Math.min(30000, Math.round(boosted)));
+                            chunk[ri] = (byte) (clamped & 0xFF);
+                            chunk[ri + 1] = (byte) ((clamped >> 8) & 0xFF);
+                        }
                         if (isHoldSmart) {
                             long elapsedMs = SystemClock.uptimeMillis() - tinyStartMs;
                             long remainMs = HOLD_SMART_MAX_MS - elapsedMs;

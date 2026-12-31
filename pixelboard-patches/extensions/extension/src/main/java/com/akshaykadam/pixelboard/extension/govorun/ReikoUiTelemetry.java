@@ -102,7 +102,7 @@ public final class ReikoUiTelemetry {
     }
 
     public static void recordTouchDispatchTime(Context ctx, int action, long elapsedMs) {
-        if (ctx == null || elapsedMs < SLOW_TOUCH_MS) return;
+        if (ctx == null || elapsedMs < SLOW_TOUCH_MS || elapsedMs > 60_000L) return;
         ReikoVoiceLogger.incUiSlow();
         try {
             JSONObject d = new JSONObject()

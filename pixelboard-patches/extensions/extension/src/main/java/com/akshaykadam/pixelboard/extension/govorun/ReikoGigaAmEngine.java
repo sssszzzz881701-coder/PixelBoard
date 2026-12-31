@@ -201,9 +201,10 @@ public final class ReikoGigaAmEngine {
         invokeSetter(logCtx, cfgCls, cfg, "setDecodingMethod", String.class,
                 effectiveMbs ? "modified_beam_search" : "greedy_search");
         if (effectiveMbs) {
-            invokeSetter(logCtx, cfgCls, cfg, "setMaxActivePaths", int.class, 2);
+            // 29.46: Full 4-path beam + gentler hotwords_score (0.9f) so casual/soft speech is not overwritten
+            invokeSetter(logCtx, cfgCls, cfg, "setMaxActivePaths", int.class, 4);
             invokeSetter(logCtx, cfgCls, cfg, "setHotwordsFile", String.class, hotwordsFile.getAbsolutePath());
-            invokeSetter(logCtx, cfgCls, cfg, "setHotwordsScore", float.class, 1.5f);
+            invokeSetter(logCtx, cfgCls, cfg, "setHotwordsScore", float.class, 0.9f);
         }
 
         Class<?> recCls = Class.forName("com.k2fsa.sherpa.onnx.OfflineRecognizer");

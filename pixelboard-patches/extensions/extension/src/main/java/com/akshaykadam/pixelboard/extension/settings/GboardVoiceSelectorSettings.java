@@ -910,6 +910,14 @@ public final class GboardVoiceSelectorSettings {
         if (context == null) return VAD_THRESHOLD_DEFAULT;
         SharedPreferences p = prefs(context);
         float v = p == null ? VAD_THRESHOLD_DEFAULT : p.getFloat(PREF_VAD_THRESHOLD, VAD_THRESHOLD_DEFAULT);
+        if (p != null && !p.getBoolean("pref_reiko_vad_soft_2946", false)) {
+            if (v >= 0.28f) {
+                v = 0.20f;
+                p.edit().putFloat(PREF_VAD_THRESHOLD, v).putBoolean("pref_reiko_vad_soft_2946", true).apply();
+            } else {
+                p.edit().putBoolean("pref_reiko_vad_soft_2946", true).apply();
+            }
+        }
         return Math.max(0.14f, Math.min(0.65f, v));
     }
 

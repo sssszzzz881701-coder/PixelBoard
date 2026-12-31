@@ -106,7 +106,9 @@ public final class ReikoTinyAsrEngine {
          * Pass beam=2 for snappy live 1st-pass preview when GigaAM-v4 2-Pass is active; beam=0 (default 4) for solo mode.
          */
         public static Session open(Context ctx, String langCode, int beam, boolean lowCpu) {
-            return open(ctx, langCode, beam, lowCpu, 1.5f, false, false);
+            float micGainDb = GboardVoiceSelectorSettings.getMicGainDb(ctx);
+            // 29.46: Gentle context biasing (0.65f) + Soft-AGC fallback only when manual micGainDb < 4 dB
+            return open(ctx, langCode, beam, lowCpu, 0.65f, micGainDb < 4.0f, false);
         }
 
         /**
@@ -131,13 +133,16 @@ public final class ReikoTinyAsrEngine {
                 }
                 String hw = GboardVoiceSelectorSettings.getGigaAmHotwords(ctx);
                 if (hw != null && !hw.trim().isEmpty()) {
+                    java.util.LinkedHashSet<String> seenTerms = new java.util.LinkedHashSet<>();
                     for (String rawLine : hw.split("\r?\n")) {
+                        if (seenTerms.size() >= 40) break;
                         String line = rawLine.trim();
                         if (line.isEmpty() || line.startsWith("#")) continue;
                         int eq = line.indexOf('=');
-                        String term = (eq >= 0) ? line.substring(eq + 1).trim() : line;
-                        term = term.replace(';', ' ').trim();
-                        if (term.length() >= 3) {
+                        // 29.46: Skip generic replacement rules (x=y) from acoustic biasing; keep explicit hotwords & rare terms (cap 40)
+                        if (eq >= 0) continue;
+                        String term = line.replace(';', ' ').trim();
+                        if (term.length() >= 3 && seenTerms.add(term.toLowerCase(java.util.Locale.ROOT))) {
                             if (cleanHw.length() > 0) cleanHw.append(' ');
                             cleanHw.append(term);
                         }
