@@ -40,7 +40,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * Privacy: never logs typed characters, passwords, recognized speech text, or clipboard contents.
  */
 public final class ReikoVoiceLogger {
-    private static final String BUILD_CODE = "261231-1120-29.50-TINY";
+    private static final String BUILD_CODE = "261231-1132-29.50-TINY";
     private static volatile boolean BUILD_MARKER_CHECKED = false;
 
     public static String getBuildCode() {
@@ -100,7 +100,6 @@ public final class ReikoVoiceLogger {
     public static void incUiTap() { CNT_UI_TAP.incrementAndGet(); }
     public static void incUiSlow() { CNT_UI_SLOW.incrementAndGet(); }
     public static void incUiFreeze() { CNT_UI_FREEZE.incrementAndGet(); }
-    public static String getBuildCode() { return BUILD_CODE; }
 
     private static File resolveLogFile(Context context) {
         if (context == null) return null;
