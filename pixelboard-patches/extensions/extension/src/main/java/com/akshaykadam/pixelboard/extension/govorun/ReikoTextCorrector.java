@@ -251,15 +251,15 @@ public final class ReikoTextCorrector {
             "(?u)(?<=[\\p{L}\\p{N},;:\\-—]\\s)(Звучит|Утекает|Прям|Думаю|Посмотрим|Значит|Просто|Очень|Только|Короче|Вообще|Конечно|Наверное|Получается|То|Это|Вот|Там|Тут|Здесь|Теперь|Потом|Когда|Потому|Чтобы|Если|Или|Хотя|Даже|Уже|Ещё|Тоже|Также)(?![\\p{L}\\p{N}])");
 
     // 29.50: Light surgical punctuation cleanup for TinyASR / streaming ASR defects
-    private static final Pattern PUNCT_DUP_MARKS = Pattern.compile("([?!])\1+");
-    private static final Pattern PUNCT_MIXED_COMMA_END = Pattern.compile(",\s*([.!?])");
-    private static final Pattern PUNCT_END_COMMA = Pattern.compile("([.!?])\s*,+");
+    private static final Pattern PUNCT_DUP_MARKS = Pattern.compile("([?!])\\1+");
+    private static final Pattern PUNCT_MIXED_COMMA_END = Pattern.compile(",\\s*([.!?])");
+    private static final Pattern PUNCT_END_COMMA = Pattern.compile("([.!?])\\s*,+");
     private static final Pattern PUNCT_TRAILING_PARTICLE = Pattern.compile(
-            "(?iu)([?!])\s+(вот|тоже|да|нет|ну|же|ведь|короче|типа|блин|вроде|наверное|видимо|получается)\1");
+            "(?iu)([?!])\\s+(вот|тоже|да|нет|ну|же|ведь|короче|типа|блин|вроде|наверное|видимо|получается)\\1");
     private static final Pattern PUNCT_AFTER_PREP = Pattern.compile(
-            "(?iu)(?<![\p{L}\p{N}])(что\s+ещ[её]\s+за|что\s+за|про\s+то|за|про|об|о|на|в|с|к|по|из|от|для|при|без|под|над|перед|после|через|между)[?!]\s+([\p{L}])");
+            "(?iu)(?<![\\p{L}\\p{N}])(что\\s+ещ[её]\\s+за|что\\s+за|про\\s+то|за|про|об|о|на|в|с|к|по|из|от|для|при|без|под|над|перед|после|через|между)[?!]\\s+([\\p{L}])");
     private static final Pattern PUNCT_COMMA_COMMON_CAP = Pattern.compile(
-            "(?u)(,\s+)(Да|Но|А|И|Или|Я|Ты|Он|Она|Мы|Вы|Они|Смотри|Слушай|Подожди|Короче|Вроде|Видимо|Наверное|Просто|Тоже|Ещ[её]|Там|Тут|Вот|Это|Ну|Так|Как|Что|Где|Когда|Если|Чтобы|Потому|Значит|Кстати|Вообще|Конечно|Можешь|Надо|Можно|Нужно|Давай|Давайте|Скажи|Посмотри)(?![\p{L}\p{N}])");
+            "(?u)(,\\s+)(Да|Но|А|И|Или|Я|Ты|Он|Она|Мы|Вы|Они|Смотри|Слушай|Подожди|Короче|Вроде|Видимо|Наверное|Просто|Тоже|Ещ[её]|Там|Тут|Вот|Это|Ну|Так|Как|Что|Где|Когда|Если|Чтобы|Потому|Значит|Кстати|Вообще|Конечно|Можешь|Надо|Можно|Нужно|Давай|Давайте|Скажи|Посмотри)(?![\\p{L}\\p{N}])");
 
     private static final Pattern PHANTOM_ONLY = Pattern.compile(
             "(?iu)^[\\s.,!?;:\"'\\-—]*(oh+|ooh+|okay|ok|mm[\\s-]*hmm+|mmm+|uh+|um+|yeah|yup|yep|hm+|hmm+|ага|угу|эм+|ээ+|хм+)[\\s.,!?;:\"'\\-—]*$");
