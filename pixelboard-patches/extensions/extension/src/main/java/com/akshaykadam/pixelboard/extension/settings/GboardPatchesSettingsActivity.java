@@ -4217,7 +4217,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                     }
                 }));
 
-        aiWritingRows.add(new GboardPatchesSettingsContract.ToggleRow(
+        writingToolsRows.add(new GboardPatchesSettingsContract.ToggleRow(
                 "Предпросмотр буфера в Переводчике",
                 "Показывать текст из буфера обмена при открытии встроенного Переводчика (в PixelBoard 1.4.3 выключено по умолчанию ради приватности)",
                 patchesPrefs != null,

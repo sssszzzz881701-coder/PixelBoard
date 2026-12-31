@@ -735,41 +735,20 @@ public final class ReikoAsrBenchmarkRunner {
     }
 
     private static JSONObject buildTinyRuPunctFromRaw(
-            Context ctx, int stepIdx, String stage, BenchPack pack, BenchCase bc,
+            Context ctx, int idx, String mode, LoadedPack pack, BenchCase bc,
             int durMs, AudioStats st, JSONObject rawObj) {
-        JSONObject obj = new JSONObject();
+        JSONObject obj = baseJson(idx, mode, pack, bc, "tiny_rupunct", durMs, st);
         try {
+            obj.put("segments", rawObj.optInt("segments", 1));
+            String rawHyp = rawObj.optString("hyp_text", rawObj.optString("hypothesis", ""));
             long t0 = SystemClock.uptimeMillis();
-            String rawHyp = rawObj.optString("hypothesis", "");
             String punctHyp = rawHyp.isEmpty() ? "" : ReikoRuPunctEngine.restore(ctx, rawHyp);
             String finalHyp = punctHyp.isEmpty() ? "" : ReikoTextCorrector.applyPostFilter(ctx, punctHyp, true);
             long rpMs = SystemClock.uptimeMillis() - t0;
-            long totalMs = rawObj.optLong("elapsed_ms", 0L) + rpMs;
-            double rtf = durMs > 0 ? (totalMs / (double) durMs) : 0.0;
-            Metrics m = computeMetrics(bc.reference, finalHyp, bc.terms);
-            obj.put("step", stepIdx);
-            obj.put("stage", stage);
-            obj.put("pack_id", pack.packId);
-            obj.put("case_id", bc.id);
-            obj.put("label", bc.label);
-            obj.put("engine", "tiny_rupunct");
-            obj.put("elapsed_ms", totalMs);
             obj.put("rupunct_ms", rpMs);
-            obj.put("rtf", round3(rtf));
-            obj.put("wer_pct", round1(m.wer * 100.0));
-            obj.put("cer_pct", round1(m.cer * 100.0));
-            obj.put("term_recall_pct", round1(m.termRecall * 100.0));
-            obj.put("reference", bc.reference);
-            obj.put("hypothesis", finalHyp);
-            obj.put("error", "");
+            fillMetrics(obj, bc, finalHyp, rawObj.optLong("decode_ms", 0L) + rpMs, durMs, rawObj.optDouble("ram_pss_mb", 0.0));
         } catch (Throwable t) {
-            try {
-                obj.put("engine", "tiny_rupunct");
-                obj.put("error", t.getMessage() != null ? t.getMessage() : "rupunct_err");
-                obj.put("wer_pct", 100.0);
-                obj.put("cer_pct", 100.0);
-                obj.put("term_recall_pct", -1.0);
-            } catch (Throwable ignored) {}
+            try { obj.put("error", String.valueOf(t.getMessage())); } catch (Throwable ignored) {}
         }
         return obj;
     }
