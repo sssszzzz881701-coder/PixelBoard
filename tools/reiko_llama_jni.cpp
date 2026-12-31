@@ -52,7 +52,7 @@ bool has_gpu_backend_locked() {
     for (size_t i = 0; i < count; ++i) {
         ggml_backend_dev_t dev = ggml_backend_dev_get(i);
         if (!dev) continue;
-        enum ggml_backend_dev_type dtype = ggml_backend_dev_type(dev);
+        auto dtype = ::ggml_backend_dev_type(dev);
         if (dtype == GGML_BACKEND_DEVICE_TYPE_GPU || dtype == GGML_BACKEND_DEVICE_TYPE_IGPU) {
             return true;
         }
@@ -66,7 +66,7 @@ std::string get_backend_info_locked() {
     for (size_t i = 0; i < count; ++i) {
         ggml_backend_dev_t dev = ggml_backend_dev_get(i);
         if (!dev) continue;
-        enum ggml_backend_dev_type dtype = ggml_backend_dev_type(dev);
+        auto dtype = ::ggml_backend_dev_type(dev);
         if (dtype == GGML_BACKEND_DEVICE_TYPE_GPU || dtype == GGML_BACKEND_DEVICE_TYPE_IGPU) {
             const char *name = ggml_backend_dev_name(dev);
             const char *desc = ggml_backend_dev_description(dev);
@@ -284,14 +284,15 @@ Java_com_akshaykadam_pixelboard_extension_govorun_ReikoLlamaNative_nativeComplet
     sparams.no_perf = true;
     llama_sampler *smpl = llama_sampler_chain_init(sparams);
     // Compatible with both 4-arg and 5-arg (leading n_vocab) llama_sampler_init_penalties
-    auto make_penalties = [&](const llama_vocab *v) -> llama_sampler * {
-        if constexpr (std::is_invocable_v<decltype(&llama_sampler_init_penalties), int32_t, int32_t, float, float, float>) {
-            return llama_sampler_init_penalties(llama_vocab_n_tokens(v), 64, 1.03f, 0.0f, 0.0f);
+    // Note: generic lambda parameter `fn` makes `if constexpr` value-dependent in C++17.
+    auto make_penalties = [](auto fn, const llama_vocab *v) -> llama_sampler * {
+        if constexpr (std::is_invocable_v<decltype(fn), int32_t, int32_t, float, float, float>) {
+            return fn(llama_vocab_n_tokens(v), 64, 1.03f, 0.0f, 0.0f);
         } else {
-            return llama_sampler_init_penalties(64, 1.03f, 0.0f, 0.0f);
+            return fn(64, 1.03f, 0.0f, 0.0f);
         }
     };
-    llama_sampler_chain_add(smpl, make_penalties(vocab));
+    llama_sampler_chain_add(smpl, make_penalties(&llama_sampler_init_penalties, vocab));
     llama_sampler_chain_add(smpl, llama_sampler_init_greedy());
 
     std::string output;
