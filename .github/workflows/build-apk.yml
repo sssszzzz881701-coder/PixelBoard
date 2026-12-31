@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Release tag (e.g. v1.4.3-voice-step4-eva14-0530-29.47-tiny)"
+        description: "Release tag (e.g. v1.4.3-voice-step4-eva14-0530-29.48-tiny)"
         required: true
-        default: "v1.4.3-voice-step4-eva14-0530-29.47-tiny"
+        default: "v1.4.3-voice-step4-eva14-0530-29.48-tiny"
 permissions:
   contents: write
   packages: read
@@ -30,9 +30,9 @@ jobs:
         uses: actions/checkout@v4
       - name: Resolve Release Tag & APK Filename
         run: |
-          BUILD_CODE="261231-0826-29.47-TINY"
+          BUILD_CODE="261231-1015-29.48-TINY"
           PATCH_VERSION="$(grep -E '^version\s*=' pixelboard-patches/gradle.properties | cut -d'=' -f2 | tr -d ' ')"
-          APK_FILENAME="29.47_TINYASR_PB143_261231-0826_Reiko.apk"
+          APK_FILENAME="29.48_TINYASR_PB143_261231-1015_Reiko.apk"
           echo "BUILD_CODE=$BUILD_CODE" >> "$GITHUB_ENV"
           echo "PATCH_VERSION=$PATCH_VERSION" >> "$GITHUB_ENV"
           echo "APK_FILENAME=$APK_FILENAME" >> "$GITHUB_ENV"
@@ -43,10 +43,10 @@ jobs:
             echo "RELEASE_TAG=$AUTO_TAG" >> "$GITHUB_ENV"
             echo "Auto-generated RELEASE_TAG=$AUTO_TAG"
           fi
-          # 29.47 CI Version Consistency Check
-          grep -q "Рэйко 29.47 Tiny" options.json || { echo "ERROR: options.json display name mismatch"; exit 1; }
-          grep -q "29.47-TINY" pixelboard-patches/extensions/extension/src/main/java/com/akshaykadam/pixelboard/extension/govorun/ReikoVoiceLogger.java || { echo "ERROR: ReikoVoiceLogger BUILD_CODE mismatch"; exit 1; }
-          echo "CI Version Consistency Check: PASS (29.47)"
+          # 29.48 CI Version Consistency Check
+          grep -q "Рэйко 29.48 Tiny" options.json || { echo "ERROR: options.json display name mismatch"; exit 1; }
+          grep -q "29.48-TINY" pixelboard-patches/extensions/extension/src/main/java/com/akshaykadam/pixelboard/extension/govorun/ReikoVoiceLogger.java || { echo "ERROR: ReikoVoiceLogger BUILD_CODE mismatch"; exit 1; }
+          echo "CI Version Consistency Check: PASS (29.48)"
       - name: Set up OpenJDK 21
         uses: actions/setup-java@v4
         with:

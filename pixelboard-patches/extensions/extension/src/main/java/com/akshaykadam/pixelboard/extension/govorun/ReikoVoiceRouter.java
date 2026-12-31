@@ -2559,6 +2559,8 @@ public final class ReikoVoiceRouter {
                 final java.util.concurrent.atomic.AtomicInteger conveyorDecodeErrors =
                         new java.util.concurrent.atomic.AtomicInteger(0);
                 long conveyorSubmittedBytes = 0L;
+                long conveyorUniqueBytes = 0L;
+                int conveyorPendingOverlapBytes = 0;
                 long conveyorDroppedBytes = 0L;
                 long pcmBytesTotal = 0L;
                 long totalSumSq = 0L;
@@ -2706,7 +2708,7 @@ public final class ReikoVoiceRouter {
                         }
                         if (conveyorPendingPcm != null) {
                             // 29.33: No 180s truncation on live conveyor; guard against pathological >24s single-chunk leak
-                            if (conveyorPendingPcm.size() < 960000 || !conveyorActive) {
+                            if (conveyorPendingPcm.size() < 1280000 || !conveyorActive) {
                                 conveyorPendingPcm.write(chunk, 0, read);
                             } else {
                                 conveyorDroppedBytes += read;
@@ -2762,19 +2764,39 @@ public final class ReikoVoiceRouter {
                                         final byte[] allPending = conveyorPendingPcm.toByteArray();
                                         conveyorPendingPcm.reset();
                                         quietFrames = 0;
+                                        // 29.48 P0: Unified while-loop slicer (drains 1.92 MB burst at t=60s safely),
+                                        // 700 ms overlap on BOTH hardCut and pauseCut, and exact conveyorUniqueBytes.
                                         final int overlapBytes = 22400; // 700 ms overlap @ 16kHz PCM16 mono
-                                        if (hardCut && !pauseCut && allPending.length > 672000) {
-                                            // 29.47: Always find lowest-RMS quiet valley around 21s and retain overlap + tail
-                                            int splitAt = ReikoGigaAmEngine.findQuietSplitOffset(allPending, 0, 672000);
-                                            if (splitAt <= 32000 || splitAt >= allPending.length) {
-                                                splitAt = 672000;
+                                        final int maxSegBytes = 672000; // 21s max segment
+                                        final int minStepBytes = 32000; // 1s minimum forward progress
+                                        int off = 0;
+                                        int coveredInPending = Math.min(conveyorPendingOverlapBytes, allPending.length);
+                                        int newOverlapBytes = 0;
+                                        while (off < allPending.length) {
+                                            int remaining = allPending.length - off;
+                                            if (!pauseCut && remaining <= maxSegBytes) {
+                                                conveyorPendingPcm.write(allPending, off, remaining);
+                                                newOverlapBytes = Math.max(0, coveredInPending - off);
+                                                break;
                                             }
-                                            final byte[] segPcm = java.util.Arrays.copyOfRange(allPending, 0, splitAt);
-                                            int nextStart = Math.max(0, (splitAt - overlapBytes) & ~1);
-                                            if (nextStart < allPending.length) {
-                                                conveyorPendingPcm.write(allPending, nextStart, allPending.length - nextStart);
+                                            int end;
+                                            if (remaining <= maxSegBytes) {
+                                                end = allPending.length;
+                                            } else {
+                                                end = ReikoGigaAmEngine.findQuietSplitOffset(allPending, off, maxSegBytes);
+                                                if (end <= off + minStepBytes || end > allPending.length) {
+                                                    end = Math.min(allPending.length, off + maxSegBytes);
+                                                }
                                             }
-                                            conveyorSubmittedBytes += splitAt;
+                                            final byte[] segPcm = (off == 0 && end == allPending.length)
+                                                    ? allPending
+                                                    : java.util.Arrays.copyOfRange(allPending, off, end);
+                                            int uniqueStart = Math.max(off, coveredInPending);
+                                            if (end > uniqueStart) {
+                                                conveyorUniqueBytes += (end - uniqueStart);
+                                                coveredInPending = end;
+                                            }
+                                            conveyorSubmittedBytes += segPcm.length;
                                             conveyorFutures.add(conveyorExec.submit(() -> {
                                                 try {
                                                     String dec = ReikoGigaAmEngine.decodePcm16(appCtx, segPcm, segPcm.length);
@@ -2784,28 +2806,22 @@ public final class ReikoVoiceRouter {
                                                     return "";
                                                 }
                                             }));
-                                        } else {
-                                            final int maxSegBytes = 672000;
-                                            int off = 0;
-                                            while (off < allPending.length) {
-                                                int end = ReikoGigaAmEngine.findQuietSplitOffset(allPending, off, maxSegBytes);
-                                                if (end <= off) end = Math.min(allPending.length, off + maxSegBytes);
-                                                final byte[] segPcm = (off == 0 && end == allPending.length)
-                                                        ? allPending
-                                                        : java.util.Arrays.copyOfRange(allPending, off, end);
-                                                conveyorSubmittedBytes += (end - off);
-                                                conveyorFutures.add(conveyorExec.submit(() -> {
-                                                    try {
-                                                        String dec = ReikoGigaAmEngine.decodePcm16(appCtx, segPcm, segPcm.length);
-                                                        return dec == null ? "" : dec.trim();
-                                                    } catch (Throwable decErr) {
-                                                        conveyorDecodeErrors.incrementAndGet();
-                                                        return "";
-                                                    }
-                                                }));
+                                            if (end >= allPending.length) {
+                                                int tailStart = Math.max(0, (allPending.length - overlapBytes) & ~1);
+                                                if (tailStart < allPending.length) {
+                                                    conveyorPendingPcm.write(allPending, tailStart, allPending.length - tailStart);
+                                                    newOverlapBytes = allPending.length - tailStart;
+                                                }
+                                                break;
+                                            }
+                                            int nextOff = Math.max(off + minStepBytes, (end - overlapBytes) & ~1);
+                                            if (nextOff <= off || nextOff >= allPending.length) {
                                                 off = end;
+                                            } else {
+                                                off = nextOff;
                                             }
                                         }
+                                        conveyorPendingOverlapBytes = Math.min(newOverlapBytes, conveyorPendingPcm.size());
                                     }
                                 }
                             }
@@ -2865,9 +2881,14 @@ public final class ReikoVoiceRouter {
                                     String refined;
                                     int segCount = 0;
                                     if (!conveyorFutures.isEmpty() && conveyorExec != null) {
-                                        if (conveyorPendingPcm != null && conveyorPendingPcm.size() >= 3200) {
+                                        int tailUniqueAvail = conveyorPendingPcm != null
+                                                ? Math.max(0, conveyorPendingPcm.size() - conveyorPendingOverlapBytes)
+                                                : 0;
+                                        if (conveyorPendingPcm != null && tailUniqueAvail >= 3200) {
                                             final byte[] tailPcm = conveyorPendingPcm.toByteArray();
                                             conveyorPendingPcm.reset();
+                                            conveyorUniqueBytes += Math.max(0, tailPcm.length - conveyorPendingOverlapBytes);
+                                            conveyorPendingOverlapBytes = 0;
                                             conveyorSubmittedBytes += tailPcm.length;
                                             conveyorFutures.add(conveyorExec.submit(() -> {
                                                 try {
@@ -2894,6 +2915,8 @@ public final class ReikoVoiceRouter {
                                     } else {
                                         byte[] pcmSnap = conveyorPendingPcm != null ? conveyorPendingPcm.toByteArray() : new byte[0];
                                         if (conveyorPendingPcm != null) conveyorPendingPcm.reset();
+                                        conveyorUniqueBytes += Math.max(0, pcmSnap.length - conveyorPendingOverlapBytes);
+                                        conveyorPendingOverlapBytes = 0;
                                         conveyorSubmittedBytes += pcmSnap.length;
                                         refined = ReikoGigaAmEngine.decodePcm16(appCtx, pcmSnap, pcmSnap.length);
                                         segCount = 1;
@@ -2901,11 +2924,12 @@ public final class ReikoVoiceRouter {
                                     long dtMs = Math.max(1L, SystemClock.uptimeMillis() - t0);
                                     String rTrim = refined == null ? "" : refined.trim();
                                     String tTrim = finalText.trim();
-                                    boolean midEllipsisCut = rTrim.contains("...") && !tTrim.contains("...");
-                                    // 29.47: Hard safety guard — never overwrite TinyASR if dropped, errored, truncated, or mid-word "..."
+                                    // 29.48 P0: Only treat trailing "..." as truncation (GigaAM emits mid-sentence "..." on natural pauses)
+                                    boolean midEllipsisCut = rTrim.endsWith("...") && !tTrim.endsWith("...");
+                                    // 29.48 P0: Compare unique (non-overlap) bytes against pcmBytesTotal
                                     boolean guardBlocked = (conveyorDroppedBytes > 0L)
                                             || (conveyorDecodeErrors.get() > 0)
-                                            || (conveyorSubmittedBytes < pcmBytesTotal - 3200L)
+                                            || (conveyorUniqueBytes < pcmBytesTotal - 3200L)
                                             || midEllipsisCut
                                             || (tTrim.length() >= 60 && rTrim.length() < Math.round(tTrim.length() * 0.85));
                                     boolean changed = !guardBlocked && !rTrim.isEmpty() && !rTrim.equals(tTrim);
@@ -2923,6 +2947,7 @@ public final class ReikoVoiceRouter {
                                                 .put("tinyLen", tTrim.length())
                                                 .put("gigaLen", rTrim.length())
                                                 .put("submittedBytes", conveyorSubmittedBytes)
+                                                .put("uniqueBytes", conveyorUniqueBytes)
                                                 .put("pcmBytesTotal", pcmBytesTotal)
                                                 .put("droppedBytes", conveyorDroppedBytes)
                                                 .put("decodeErrors", conveyorDecodeErrors.get())
@@ -2966,7 +2991,7 @@ public final class ReikoVoiceRouter {
                                 for (java.util.concurrent.Future<String> fut : conveyorFutures) {
                                     if (!fut.isDone()) { allDone = false; break; }
                                 }
-                                int tailRem = conveyorPendingPcm != null ? conveyorPendingPcm.size() : 0;
+                                int tailRem = conveyorPendingPcm != null ? Math.max(0, conveyorPendingPcm.size() - conveyorPendingOverlapBytes) : 0;
                                 if (allDone && tailRem < 3200 && conveyorDroppedBytes == 0L && conveyorDecodeErrors.get() == 0) {
                                     try {
                                         StringBuilder joinedDone = new StringBuilder();

@@ -257,8 +257,21 @@ public final class ReikoVoicePillOverlay {
                         currentRollerScroll.scrollTo(0, nextY);
                     }
                 }
-                // 29.15: 120 Hz GPU teleprompter (default 1-line from 27/28) or optional 2-line smooth view
-                if (hasPartialText && !decodingMode && currentOrbLabel != null) {
+                // 29.48 P0: Update holdSmartNoTextMode timer unconditionally (never trapped inside hasPartialText or shadowed by marquee)
+                if (holdSmartNoTextMode && !decodingMode && currentOrbLabel != null) {
+                    long sec = Math.max(0L, (SystemClock.uptimeMillis() - recordingStartMs) / 1000L);
+                    if (sec != lastHoldLockTickSec || holdLockWordCount > 0) {
+                        lastHoldLockTickSec = sec;
+                        long m = sec / 60L;
+                        long s = sec % 60L;
+                        String wc = holdLockWordCount > 0 ? (" · " + holdLockWordCount + " сл.") : "";
+                        String liveBadge = (directGigaSessionActive ? "G✦ · " : "") + m + ":" + (s < 10 ? "0" : "") + s + wc;
+                        if (!liveBadge.equals(currentOrbLabel.getText().toString())) {
+                            currentOrbLabel.setText(liveBadge);
+                        }
+                    }
+                } else if (hasPartialText && !decodingMode && currentOrbLabel != null) {
+                    // 29.15: 120 Hz GPU teleprompter (default 1-line from 27/28) or optional 2-line smooth view
                     if (!twoLineMode && currentMarqueeViewport != null) {
                         int vpW = currentMarqueeViewport.getWidth();
                         int lblW = currentOrbLabel.getWidth();
@@ -281,18 +294,6 @@ public final class ReikoVoicePillOverlay {
                         } else if (diff != 0f) {
                             currentOrbLabel.setTranslationX(marqueeCurrentTx = marqueeTargetTx);
                         }
-                    } else if (holdSmartNoTextMode) {
-                        long sec = Math.max(0L, (SystemClock.uptimeMillis() - recordingStartMs) / 1000L);
-                        if (sec != lastHoldLockTickSec || holdLockWordCount > 0) {
-                            lastHoldLockTickSec = sec;
-                            long m = sec / 60L;
-                            long s = sec % 60L;
-                            String wc = holdLockWordCount > 0 ? (" · " + holdLockWordCount + " сл.") : "";
-                            String liveBadge = (directGigaSessionActive ? "G✦ · " : "") + m + ":" + (s < 10 ? "0" : "") + s + wc;
-                            if (!liveBadge.equals(currentOrbLabel.getText().toString())) {
-                                currentOrbLabel.setText(liveBadge);
-                            }
-                        }
                     } else if (!telegramLiveActive) {
                         stepDissolveTypewriter(dtSec);
                     }
@@ -304,7 +305,7 @@ public final class ReikoVoicePillOverlay {
                     long s = sec % 60L;
                     if (holdSmartNoTextMode) {
                         String wc = holdLockWordCount > 0 ? (" · " + holdLockWordCount + " сл.") : "";
-                        currentTimerView.setText("G✦ · " + m + ":" + (s < 10 ? "0" : "") + s + wc);
+                        currentTimerView.setText((directGigaSessionActive ? "G✦ · " : "") + m + ":" + (s < 10 ? "0" : "") + s + wc);
                     } else {
                         currentTimerView.setText(m + ":" + (s < 10 ? "0" : "") + s);
                     }
