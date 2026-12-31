@@ -2,7 +2,6 @@ package com.akshaykadam.pixelboard.extension.govorun;
 
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.inputmethodservice.InputMethodService;
 import android.os.Build;
@@ -12,12 +11,16 @@ import android.os.SystemClock;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
+import android.view.InputDevice;
+import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
+import android.view.inputmethod.ExtractedText;
+import android.view.inputmethod.ExtractedTextRequest;
 import android.view.inputmethod.InputConnection;
 import android.widget.PopupWindow;
 import android.widget.TextView;
@@ -27,9 +30,12 @@ import com.akshaykadam.pixelboard.extension.settings.GboardPatchesSettings;
 import org.json.JSONObject;
 
 /**
- * 29.55: 2D Backspace swipe-delete controller (left by words + up by lines).
- * Leaves native Backspace tap and long-press repeat 100% untouched;
- * engages only once the finger moves >= 14 dp left or up from the Backspace key.
+ * 29.56: Universal 2D Backspace swipe-delete controller (left by words + up by lines).
+ * - Primary engine: deterministic InputConnection.setSelection(selStart, anchorPos) over
+ *   ExtractedText snapshot (works identically in Jetpack Compose BasicTextField / Gemini,
+ *   standard EditText / Notes, and browsers, with 100% symmetric return-down deselection).
+ * - Fallback engine: normalized SHIFT/CTRL+DPAD KeyEvents when editor omits ExtractedText.
+ * - Undo pill ("↩ Вернуть (N)") docked directly on the keyboard toolbar strip under thumb.
  */
 public final class ReikoBackspace2dController {
     public static final String PREF_BS2D_ENABLED = "pref_reiko_bs2d_enabled";
@@ -41,8 +47,8 @@ public final class ReikoBackspace2dController {
 
     private static final float ACTIVATE_DP = 14f;
     private static final float ABORT_OTHER_DIR_DP = 18f;
-    private static final float CANCEL_ZONE_DP = 10f;
     private static final long UNDO_PILL_TTL_MS = 4500L;
+    private static final int CHARS_PER_VISUAL_LINE = 38;
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
@@ -54,6 +60,12 @@ public final class ReikoBackspace2dController {
     private static int currentWordSteps = 0;
     private static int currentLineSteps = 0;
     private static boolean everSelected = false;
+
+    // 29.56: Snapshot state for deterministic InputConnection.setSelection()
+    private static boolean useIcSelection = false;
+    private static String snapshotText = null;
+    private static int anchorPos = -1;
+    private static int lastSelStart = -1;
 
     private static PopupWindow undoPopup;
     private static String pendingUndoText;
@@ -123,7 +135,6 @@ public final class ReikoBackspace2dController {
         final float density = Math.max(1f, ime.getResources().getDisplayMetrics().density);
 
         if (action == MotionEvent.ACTION_DOWN) {
-            // Any new typing hides the temporary undo pill if touch is outside it
             if (undoPopup != null && undoPopup.isShowing()) {
                 hideUndoPopup();
             }
@@ -165,7 +176,6 @@ public final class ReikoBackspace2dController {
             if (!gestureActive) {
                 if (dxDp <= -ACTIVATE_DP || dyDp <= -ACTIVATE_DP) {
                     gestureActive = true;
-                    // Cancel Gboard's own key press / repeat / horizontal delete
                     MotionEvent cancelEv = MotionEvent.obtain(event);
                     cancelEv.setAction(MotionEvent.ACTION_CANCEL);
                     try {
@@ -176,11 +186,14 @@ public final class ReikoBackspace2dController {
                     InputConnection ic = ime.getCurrentInputConnection();
                     if (ic != null) {
                         try { ic.finishComposingText(); } catch (Throwable ignored) {}
+                        captureSnapshot(ic);
                     }
                     ReikoAiFloatingOverlay.onSelectionCleared();
                     try {
                         ReikoVoiceLogger.logEvent(ime, "BS2D", "bs2d_start",
-                                new JSONObject().put("preset", getStepPreset(ime)));
+                                new JSONObject()
+                                        .put("preset", getStepPreset(ime))
+                                        .put("mode", useIcSelection ? "ic_sel" : "dp_fallback"));
                     } catch (Throwable ignored) {}
                 } else if (dxDp > ABORT_OTHER_DIR_DP || dyDp > ABORT_OTHER_DIR_DP) {
                     resetGestureState();
@@ -190,7 +203,6 @@ public final class ReikoBackspace2dController {
                 }
             }
 
-            // Active 2D selection update
             String preset = getStepPreset(ime);
             float stepX = STEP_FINE.equals(preset) ? 20f : (STEP_FAST.equals(preset) ? 38f : 28f);
             float stepY = STEP_FINE.equals(preset) ? 26f : (STEP_FAST.equals(preset) ? 44f : 34f);
@@ -202,7 +214,11 @@ public final class ReikoBackspace2dController {
 
             InputConnection ic = ime.getCurrentInputConnection();
             if (ic != null) {
-                applySteps(ime, decor, ic, targetWord, targetLine, dxDp, dyDp);
+                if (useIcSelection) {
+                    applyStepsViaIcSelection(ime, decor, ic, targetWord, targetLine);
+                } else {
+                    applyStepsFallback(ime, decor, ic, targetWord, targetLine);
+                }
             }
             return true;
         }
@@ -214,15 +230,48 @@ public final class ReikoBackspace2dController {
             }
             InputConnection ic = ime.getCurrentInputConnection();
             boolean inCancelZone = (action == MotionEvent.ACTION_CANCEL)
-                    || (currentWordSteps == 0 && currentLineSteps == 0 && dxDp > -CANCEL_ZONE_DP && dyDp > -CANCEL_ZONE_DP);
+                    || (currentWordSteps == 0 && currentLineSteps == 0);
 
             if (ic != null) {
                 if (inCancelZone) {
                     clearSelectionQuietly(ic);
                     try {
                         ReikoVoiceLogger.logEvent(ime, "BS2D", "bs2d_cancel",
-                                new JSONObject().put("reason", action == MotionEvent.ACTION_CANCEL ? "cancel" : "return_zone"));
+                                new JSONObject()
+                                        .put("reason", action == MotionEvent.ACTION_CANCEL ? "cancel" : "return_zone")
+                                        .put("mode", useIcSelection ? "ic_sel" : "dp_fallback"));
                     } catch (Throwable ignored) {}
+                } else if (useIcSelection && snapshotText != null && lastSelStart >= 0 && lastSelStart < anchorPos) {
+                    String deleted = null;
+                    try {
+                        CharSequence liveSel = ic.getSelectedText(0);
+                        if (liveSel != null && liveSel.length() > 0) {
+                            deleted = liveSel.toString();
+                        }
+                    } catch (Throwable ignored) {}
+                    if (deleted == null || deleted.isEmpty()) {
+                        int safeStart = Math.max(0, Math.min(lastSelStart, snapshotText.length()));
+                        int safeEnd = Math.max(safeStart, Math.min(anchorPos, snapshotText.length()));
+                        deleted = snapshotText.substring(safeStart, safeEnd);
+                    }
+                    if (!deleted.isEmpty()) {
+                        try {
+                            ic.beginBatchEdit();
+                            ic.setSelection(lastSelStart, anchorPos);
+                            ic.commitText("", 1);
+                            ic.endBatchEdit();
+                            ReikoVoicePillOverlay.haptic(ime, ReikoVoicePillOverlay.HAPTIC_STOP);
+                            showUndoPill(ime, decor, deleted);
+                            ReikoVoiceLogger.logEvent(ime, "BS2D", "bs2d_delete",
+                                    new JSONObject()
+                                            .put("len", deleted.length())
+                                            .put("words", currentWordSteps)
+                                            .put("lines", currentLineSteps)
+                                            .put("mode", "ic_sel"));
+                        } catch (Throwable ignored) {}
+                    } else {
+                        logNoop(ime);
+                    }
                 } else {
                     CharSequence sel = null;
                     try { sel = ic.getSelectedText(0); } catch (Throwable ignored) {}
@@ -236,8 +285,11 @@ public final class ReikoBackspace2dController {
                                     new JSONObject()
                                             .put("len", deleted.length())
                                             .put("words", currentWordSteps)
-                                            .put("lines", currentLineSteps));
+                                            .put("lines", currentLineSteps)
+                                            .put("mode", "dp_fallback"));
                         } catch (Throwable ignored) {}
+                    } else {
+                        logNoop(ime);
                     }
                 }
             }
@@ -248,43 +300,177 @@ public final class ReikoBackspace2dController {
         return gestureActive;
     }
 
-    private static void applySteps(
+    private static void logNoop(InputMethodService ime) {
+        try {
+            ReikoVoiceLogger.logEvent(ime, "BS2D", "bs2d_noop",
+                    new JSONObject()
+                            .put("words", currentWordSteps)
+                            .put("lines", currentLineSteps)
+                            .put("mode", useIcSelection ? "ic_sel" : "dp_fallback"));
+        } catch (Throwable ignored) {}
+    }
+
+    private static void captureSnapshot(InputConnection ic) {
+        useIcSelection = false;
+        snapshotText = null;
+        anchorPos = -1;
+        lastSelStart = -1;
+        if (ic == null) return;
+        try {
+            ExtractedTextRequest req = new ExtractedTextRequest();
+            req.flags = 0;
+            ExtractedText et = ic.getExtractedText(req, 0);
+            if (et != null && et.text != null) {
+                String txt = et.text.toString();
+                int end = Math.max(et.selectionStart, et.selectionEnd);
+                if (end < 0) end = txt.length();
+                if (end > txt.length()) end = txt.length();
+                snapshotText = txt;
+                anchorPos = end;
+                lastSelStart = end;
+                useIcSelection = true;
+            }
+        } catch (Throwable ignored) {
+            useIcSelection = false;
+        }
+    }
+
+    private static void applyStepsViaIcSelection(
             InputMethodService ime,
             View decor,
             InputConnection ic,
             int targetWord,
-            int targetLine,
-            float dxDp,
-            float dyDp) {
-        // 1. Vertical lines first (up expands, down shrinks)
+            int targetLine) {
+        if (snapshotText == null || anchorPos < 0) return;
+        if (targetWord == currentWordSteps && targetLine == currentLineSteps) return;
+
+        boolean lineChanged = targetLine != currentLineSteps;
+        boolean lineExpanded = targetLine > currentLineSteps;
+
+        currentWordSteps = targetWord;
+        currentLineSteps = targetLine;
+
+        int selStart = computeSelStart(snapshotText, anchorPos, targetWord, targetLine);
+        if (selStart == lastSelStart) return;
+        lastSelStart = selStart;
+
+        try {
+            if (selStart >= anchorPos) {
+                ic.setSelection(anchorPos, anchorPos);
+                everSelected = false;
+                hapticWord(decor);
+            } else {
+                ic.setSelection(selStart, anchorPos);
+                everSelected = true;
+                if (lineChanged && lineExpanded) {
+                    hapticLine(ime, decor);
+                } else {
+                    hapticWord(decor);
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    /**
+     * Deterministic mapping from (targetWord, targetLine) to exact start index in snapshotText.
+     * Stepping up handles both explicit newlines ('\n') and soft-wrapped paragraphs (~38 chars/line
+     * snapped cleanly to word boundaries), so pulling back down is 100% symmetric and instantaneous.
+     */
+    private static int computeSelStart(String text, int anchor, int targetWord, int targetLine) {
+        if (text == null || anchor <= 0) return 0;
+        int pos = Math.min(anchor, text.length());
+        if (targetWord == 0 && targetLine == 0) return pos;
+
+        // 1. Step up by lines (explicit '\n' or visual wrap boundary)
+        for (int l = 0; l < targetLine && pos > 0; l++) {
+            pos = stepBackOneVisualLine(text, pos);
+        }
+
+        // 2. Step left by words
+        for (int w = 0; w < targetWord && pos > 0; w++) {
+            pos = stepBackOneWord(text, pos);
+        }
+        return Math.max(0, pos);
+    }
+
+    private static int stepBackOneVisualLine(String text, int pos) {
+        if (pos <= 0) return 0;
+        int cur = pos;
+        // If sitting right after a newline, step over it first so we select the line above
+        if (cur > 0 && text.charAt(cur - 1) == '\n') {
+            cur--;
+        }
+        if (cur <= 0) return 0;
+
+        int minScan = Math.max(0, cur - CHARS_PER_VISUAL_LINE);
+        // Check if there is an explicit newline within one visual line
+        for (int i = cur - 1; i >= minScan; i--) {
+            if (text.charAt(i) == '\n') {
+                return i + 1 < cur ? (i + 1) : i;
+            }
+        }
+        if (minScan == 0) return 0;
+
+        // Soft-wrapped paragraph: snap minScan cleanly to nearest whitespace/word start
+        int snap = minScan;
+        while (snap > 0 && !Character.isWhitespace(text.charAt(snap - 1))) {
+            snap--;
+        }
+        // Avoid overshooting too far if there's one giant URL/token
+        if (cur - snap > CHARS_PER_VISUAL_LINE + 16) {
+            return minScan;
+        }
+        return snap;
+    }
+
+    private static int stepBackOneWord(String text, int pos) {
+        int cur = pos;
+        // Skip trailing spaces / punctuation
+        while (cur > 0 && !Character.isLetterOrDigit(text.charAt(cur - 1))) {
+            if (text.charAt(cur - 1) == '\n' && cur < pos) break;
+            cur--;
+        }
+        // Skip word letters/digits
+        while (cur > 0 && Character.isLetterOrDigit(text.charAt(cur - 1))) {
+            cur--;
+        }
+        return cur;
+    }
+
+    private static void applyStepsFallback(
+            InputMethodService ime,
+            View decor,
+            InputConnection ic,
+            int targetWord,
+            int targetLine) {
+        int shiftMeta = KeyEvent.META_SHIFT_ON | KeyEvent.META_SHIFT_LEFT_ON;
+        int ctrlShiftMeta = shiftMeta | KeyEvent.META_CTRL_ON | KeyEvent.META_CTRL_LEFT_ON;
+
         while (currentLineSteps < targetLine) {
-            sendMetaKey(ic, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.META_SHIFT_ON);
+            sendMetaKey(ic, KeyEvent.KEYCODE_DPAD_UP, shiftMeta);
             currentLineSteps++;
             everSelected = true;
             hapticLine(ime, decor);
         }
         while (currentLineSteps > targetLine && currentLineSteps > 0) {
-            sendMetaKey(ic, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.META_SHIFT_ON);
+            sendMetaKey(ic, KeyEvent.KEYCODE_DPAD_DOWN, shiftMeta);
             currentLineSteps--;
             hapticWord(decor);
         }
 
-        // 2. Horizontal words (left expands, right shrinks)
         while (currentWordSteps < targetWord) {
-            sendMetaKey(ic, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.META_SHIFT_ON | KeyEvent.META_CTRL_ON);
+            sendMetaKey(ic, KeyEvent.KEYCODE_DPAD_LEFT, ctrlShiftMeta);
             currentWordSteps++;
             everSelected = true;
             hapticWord(decor);
         }
         while (currentWordSteps > targetWord && currentWordSteps > 0) {
-            sendMetaKey(ic, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.META_SHIFT_ON | KeyEvent.META_CTRL_ON);
+            sendMetaKey(ic, KeyEvent.KEYCODE_DPAD_RIGHT, ctrlShiftMeta);
             currentWordSteps--;
             hapticWord(decor);
         }
 
-        // 3. If returned all the way back to Backspace, cleanly collapse any leftover selection
-        if (everSelected && currentWordSteps == 0 && currentLineSteps == 0
-                && dxDp > -CANCEL_ZONE_DP && dyDp > -CANCEL_ZONE_DP) {
+        if (everSelected && currentWordSteps == 0 && currentLineSteps == 0) {
             clearSelectionQuietly(ic);
             everSelected = false;
         }
@@ -293,15 +479,43 @@ public final class ReikoBackspace2dController {
     private static void sendMetaKey(InputConnection ic, int keyCode, int metaState) {
         if (ic == null) return;
         long now = SystemClock.uptimeMillis();
+        boolean withShift = (metaState & KeyEvent.META_SHIFT_ON) != 0;
+        boolean withCtrl = (metaState & KeyEvent.META_CTRL_ON) != 0;
         try {
-            ic.sendKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0, metaState));
-            ic.sendKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0, metaState));
+            if (withShift) {
+                ic.sendKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SHIFT_LEFT,
+                        0, KeyEvent.META_SHIFT_ON | KeyEvent.META_SHIFT_LEFT_ON,
+                        KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD));
+            }
+            if (withCtrl) {
+                ic.sendKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_CTRL_LEFT,
+                        0, metaState,
+                        KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD));
+            }
+            ic.sendKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode,
+                    0, metaState, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD));
+            ic.sendKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode,
+                    0, metaState, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD));
+            if (withCtrl) {
+                ic.sendKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_CTRL_LEFT,
+                        0, withShift ? (KeyEvent.META_SHIFT_ON | KeyEvent.META_SHIFT_LEFT_ON) : 0,
+                        KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD));
+            }
+            if (withShift) {
+                ic.sendKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_SHIFT_LEFT,
+                        0, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD));
+            }
         } catch (Throwable ignored) {}
     }
 
     private static void clearSelectionQuietly(InputConnection ic) {
         if (ic == null) return;
         try {
+            if (useIcSelection && anchorPos >= 0) {
+                ic.setSelection(anchorPos, anchorPos);
+                lastSelStart = anchorPos;
+                return;
+            }
             CharSequence sel = ic.getSelectedText(0);
             if (sel != null && sel.length() > 0) {
                 long now = SystemClock.uptimeMillis();
@@ -337,6 +551,10 @@ public final class ReikoBackspace2dController {
         currentWordSteps = 0;
         currentLineSteps = 0;
         everSelected = false;
+        useIcSelection = false;
+        snapshotText = null;
+        anchorPos = -1;
+        lastSelStart = -1;
     }
 
     private static boolean isTouchOnBackspace(View decor, float x, float y) {
@@ -410,13 +628,13 @@ public final class ReikoBackspace2dController {
                 tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
                 tv.setGravity(Gravity.CENTER);
                 int padH = Math.round(14f * d);
-                int padV = Math.round(8f * d);
+                int padV = Math.round(7f * d);
                 tv.setPadding(padH, padV, padH, padV);
 
                 GradientDrawable bg = new GradientDrawable();
-                bg.setColor(0xEE1A1526);
-                bg.setCornerRadius(20f * d);
-                bg.setStroke(Math.max(1, Math.round(1.2f * d)), 0x99D48CE8);
+                bg.setColor(0xF21A1526);
+                bg.setCornerRadius(18f * d);
+                bg.setStroke(Math.max(1, Math.round(1.2f * d)), 0xBBD48CE8);
                 tv.setBackground(bg);
 
                 tv.setOnClickListener(new View.OnClickListener() {
@@ -448,14 +666,29 @@ public final class ReikoBackspace2dController {
                 popup.setTouchable(true);
                 popup.setOutsideTouchable(false);
                 popup.setClippingEnabled(false);
+                if (Build.VERSION.SDK_INT >= 29) {
+                    try {
+                        popup.setIsLaidOutInScreen(true);
+                    } catch (Throwable ignored) {}
+                }
                 try {
                     popup.setWindowLayoutType(WindowManager.LayoutParams.TYPE_APPLICATION_PANEL);
                 } catch (Throwable ignored) {}
 
-                int[] dLoc = new int[2];
-                decor.getLocationInWindow(dLoc);
-                int leftPx = Math.max(Math.round(12f * d), decor.getWidth() - w - Math.round(16f * d));
-                int topPx = Math.max(Math.round(8f * d), dLoc[1] - h - Math.round(12f * d));
+                // 29.56: Dock directly on the keyboard toolbar strip (top of android.R.id.inputArea)
+                View inputArea = decor.findViewById(android.R.id.inputArea);
+                int[] anchorLoc = new int[2];
+                int anchorW;
+                if (inputArea != null && inputArea.isShown() && inputArea.getWidth() > 0 && inputArea.getHeight() > 0) {
+                    inputArea.getLocationOnScreen(anchorLoc);
+                    anchorW = inputArea.getWidth();
+                } else {
+                    decor.getLocationOnScreen(anchorLoc);
+                    anchorW = decor.getWidth();
+                }
+                int toolbarStripH = Math.round(44f * d);
+                int leftPx = anchorLoc[0] + Math.max(Math.round(12f * d), (anchorW - w) / 2);
+                int topPx = anchorLoc[1] + Math.max(Math.round(3f * d), (toolbarStripH - h) / 2);
                 try {
                     popup.showAtLocation(decor, Gravity.TOP | Gravity.START, leftPx, topPx);
                     undoPopup = popup;

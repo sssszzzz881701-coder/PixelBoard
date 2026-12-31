@@ -60,6 +60,11 @@ public final class GboardTrackpadRuntime {
     private static final Handler SEL_HANDLER = new Handler(Looper.getMainLooper());
     private static final long SELECTION_POLL_MS = 260L;
     private static volatile boolean selectionWatcherActive = false;
+    private static volatile boolean trackpadGestureActive = false;
+
+    public static boolean isTrackpadActive() {
+        return trackpadGestureActive;
+    }
     private static String lastObservedSelection = null;
 
     // 29.41: Eliminated 260ms perpetual Binder IPC polling (SELECTION_WATCHER); use single debounced Runnable
@@ -93,7 +98,7 @@ public final class GboardTrackpadRuntime {
     }
 
     private static void checkSelectionNow(InputMethodService ime) {
-        if (ime == null || ReikoVoiceRouter.isGovorunListening() || ReikoBackspace2dController.isActive()) return;
+        if (ime == null || ReikoVoiceRouter.isGovorunListening() || ReikoBackspace2dController.isActive() || trackpadGestureActive) return;
         try {
             InputConnection ic = ime.getCurrentInputConnection();
             CharSequence sel = ic != null ? ic.getSelectedText(0) : null;
@@ -306,6 +311,10 @@ public final class GboardTrackpadRuntime {
         private int activePointerId = MotionEvent.INVALID_POINTER_ID;
         private float anchorX;
         private float anchorY;
+        private float actRawX;
+        private float actRawY;
+        private float actScaledX;
+        private float actScaledY;
         private long downTimeMs;
 
         private static final long MIC_LONG_PRESS_MS = 450L;
@@ -894,9 +903,14 @@ public final class GboardTrackpadRuntime {
                 if (isInsideBottomSpaceStrip(decor, event.getX(), event.getY())) {
                     trackingSpace = true;
                     scalingActive = false;
+                    trackpadGestureActive = true;
                     activePointerId = event.getPointerId(0);
                     anchorX = event.getX();
                     anchorY = event.getY();
+                    actRawX = anchorX;
+                    actRawY = anchorY;
+                    actScaledX = anchorX;
+                    actScaledY = anchorY;
                     downTimeMs = SystemClock.uptimeMillis();
                     try {
                         ReikoVoiceLogger.logEvent(ime, "TRACKPAD", "TRACKPAD_SCALE_START",
@@ -908,6 +922,7 @@ public final class GboardTrackpadRuntime {
                 } else {
                     trackingSpace = false;
                     scalingActive = false;
+                    trackpadGestureActive = false;
                 }
                 return dispatchWithTelemetry(ime, action, __reikoDispatchStartMs, event);
             }
@@ -924,22 +939,51 @@ public final class GboardTrackpadRuntime {
                         long elapsed = SystemClock.uptimeMillis() - downTimeMs;
                         if (distDp >= 10f || elapsed >= 220L) {
                             scalingActive = true;
+                            // 29.56: Zero-jump activation point (accumulate deltas from here, no 15px snapback)
+                            actRawX = rawX;
+                            actRawY = rawY;
+                            actScaledX = rawX;
+                            actScaledY = rawY;
                         }
                     }
                     if (scalingActive && (action == MotionEvent.ACTION_MOVE
                             || action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL)) {
-                        float scaleY = scale * 0.72f;
-                        float scaledX = anchorX + dx * scale;
-                        float scaledY = anchorY + dy * scaleY;
-                        MotionEvent scaled = MotionEvent.obtain(event);
-                        scaled.offsetLocation(scaledX - rawX, scaledY - rawY);
+                        float relDx = rawX - actRawX;
+                        float relDy = rawY - actRawY;
+                        // 29.56: Vertical deadzone (7dp) + gentler Y scale (0.55x) for precision single-line gliding
+                        float vDeadPx = 7f * Math.max(1f, density);
+                        float effDy;
+                        if (Math.abs(relDy) <= vDeadPx) {
+                            effDy = 0f;
+                        } else {
+                            effDy = Math.signum(relDy) * (Math.abs(relDy) - vDeadPx);
+                        }
+                        float scaleY = scale * 0.55f;
+                        float scaledX = actScaledX + relDx * scale;
+                        float scaledY = actScaledY + effDy * scaleY;
+                        MotionEvent.PointerProperties[] props = new MotionEvent.PointerProperties[] { new MotionEvent.PointerProperties() };
+                        event.getPointerProperties(idx, props[0]);
+                        MotionEvent.PointerCoords[] coords = new MotionEvent.PointerCoords[] { new MotionEvent.PointerCoords() };
+                        event.getPointerCoords(idx, coords[0]);
+                        coords[0].x = scaledX;
+                        coords[0].y = scaledY;
+                        MotionEvent scaled = MotionEvent.obtain(
+                                event.getDownTime(), event.getEventTime(), event.getAction(),
+                                1, props, coords, event.getMetaState(), event.getButtonState(),
+                                event.getXPrecision(), event.getYPrecision(), event.getDeviceId(),
+                                event.getEdgeFlags(), event.getSource(), event.getFlags());
                         try {
-                            return delegate.dispatchTouchEvent(scaled);
+                            boolean res = delegate.dispatchTouchEvent(scaled);
+                            if (__reikoDiagTouch) {
+                                ReikoUiTelemetry.recordTouchDispatchTime(ime, action, SystemClock.uptimeMillis() - __reikoDispatchStartMs);
+                            }
+                            return res;
                         } finally {
                             scaled.recycle();
                             if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
                                 trackingSpace = false;
                                 scalingActive = false;
+                                trackpadGestureActive = false;
                                 activePointerId = MotionEvent.INVALID_POINTER_ID;
                             }
                         }
@@ -951,6 +995,7 @@ public final class GboardTrackpadRuntime {
                     || event.getPointerCount() > 1) {
                 trackingSpace = false;
                 scalingActive = false;
+                trackpadGestureActive = false;
                 if (action == MotionEvent.ACTION_UP && !ReikoVoiceRouter.isGovorunListening()) {
                     micHandler.removeCallbacks(selectionCheckRunnable);
                     micHandler.postDelayed(selectionCheckRunnable, 140L);

@@ -53,7 +53,22 @@ public final class ReikoFluidCloudController {
     private static boolean receiverRegistered;
     private static Context registeredCtx;
     private static boolean active;
+    private static volatile boolean promotedLiveActive = false;
     private static boolean decodingActive;
+
+    public static boolean isPromotedActive() {
+        return active && promotedLiveActive;
+    }
+
+    public static String formatWordsRu(int count) {
+        int n = Math.abs(count);
+        int mod100 = n % 100;
+        int mod10 = n % 10;
+        if (mod100 >= 11 && mod100 <= 14) return count + " слов";
+        if (mod10 == 1) return count + " слово";
+        if (mod10 >= 2 && mod10 <= 4) return count + " слова";
+        return count + " слов";
+    }
     private static long startWallMs;
     private static volatile int currentWordCount = 0;
     private static volatile String currentModelLabel = "GigaAM-v4";
@@ -101,6 +116,7 @@ public final class ReikoFluidCloudController {
             boolean promotedAllowed = canPostPromoted(appCtx);
             boolean ok = postNotification(appCtx, false, true);
             active = ok;
+            promotedLiveActive = ok && promotedAllowed;
             decodingActive = false;
             ReikoVoiceLogger.log(appCtx, "FLUID", "show_listening posted=" + ok
                     + " promoted_allowed=" + promotedAllowed
@@ -208,6 +224,7 @@ public final class ReikoFluidCloudController {
             @Override
             public void run() {
                 active = false;
+                promotedLiveActive = false;
                 decodingActive = false;
                 holdSmartMode = false;
                 holdLockedMode = false;
@@ -302,7 +319,7 @@ public final class ReikoFluidCloudController {
 
         String modelInfo = (currentModelLabel != null && !currentModelLabel.isEmpty()) ? currentModelLabel : "GigaAM-v4";
         int wc = currentWordCount;
-        String wordsPart = wc > 0 ? (wc + " сл.") : "ожидание речи";
+        String wordsPart = wc > 0 ? formatWordsRu(wc) : "ожидание речи";
 
         String title;
         String text;
@@ -329,7 +346,7 @@ public final class ReikoFluidCloudController {
                 whenMs = holdDeadlineWallMs > 0L ? holdDeadlineWallMs : (System.currentTimeMillis() + 20000L);
                 accentColor = COLOR_WARNING_RED;
             } else {
-                title = (holdLockedMode ? "🔒 " : "И✨ ") + modelInfo + (wc > 0 ? (" · " + wc + " сл.") : "");
+                title = (holdLockedMode ? "🔒 " : "И✨ ") + modelInfo + (wc > 0 ? (" · " + formatWordsRu(wc)) : "");
                 text = holdLockedMode
                         ? "Зафиксировано · тап по микрофону для стопа"
                         : "Удерживайте или ↑ на замочек";

@@ -264,8 +264,14 @@ public final class ReikoVoicePillOverlay {
                         lastHoldLockTickSec = sec;
                         long m = sec / 60L;
                         long s = sec % 60L;
-                        String wc = holdLockWordCount > 0 ? (" · " + holdLockWordCount + " сл.") : "";
-                        String liveBadge = (directGigaSessionActive ? "G✦ · " : "") + m + ":" + (s < 10 ? "0" : "") + s + wc;
+                        // 29.56: Remove duplicate G✦ prefix; when Fluid Cloud is active, keep center pill ultra-clean
+                        String liveBadge;
+                        if (ReikoFluidCloudController.isPromotedActive()) {
+                            liveBadge = "";
+                        } else {
+                            String wc = holdLockWordCount > 0 ? (" · " + ReikoFluidCloudController.formatWordsRu(holdLockWordCount)) : "";
+                            liveBadge = m + ":" + (s < 10 ? "0" : "") + s + wc;
+                        }
                         if (!liveBadge.equals(currentOrbLabel.getText().toString())) {
                             currentOrbLabel.setText(liveBadge);
                         }
@@ -304,8 +310,8 @@ public final class ReikoVoicePillOverlay {
                     long m = sec / 60L;
                     long s = sec % 60L;
                     if (holdSmartNoTextMode) {
-                        String wc = holdLockWordCount > 0 ? (" · " + holdLockWordCount + " сл.") : "";
-                        currentTimerView.setText((directGigaSessionActive ? "G✦ · " : "") + m + ":" + (s < 10 ? "0" : "") + s + wc);
+                        String wc = holdLockWordCount > 0 ? (" · " + ReikoFluidCloudController.formatWordsRu(holdLockWordCount)) : "";
+                        currentTimerView.setText(m + ":" + (s < 10 ? "0" : "") + s + wc);
                     } else {
                         currentTimerView.setText(m + ":" + (s < 10 ? "0" : "") + s);
                     }
@@ -1443,7 +1449,7 @@ public final class ReikoVoicePillOverlay {
                 }
                 if (currentRoot != null) {
                     if (currentOrbLabel != null) {
-                        currentOrbLabel.setText(isGigaHold ? "G✦ · 0:00" : "0:00");
+                        currentOrbLabel.setText(ReikoFluidCloudController.isPromotedActive() ? "" : "0:00");
                     }
                     startFrameLoop();
                     return;
@@ -1454,7 +1460,7 @@ public final class ReikoVoicePillOverlay {
                 directGigaSessionActive = isGigaHold;
                 if (isGigaHold) conveyorBadgeActive = true;
                 if (currentTimerView != null) {
-                    currentTimerView.setText(isGigaHold ? "G✦" : "И✨");
+                    currentTimerView.setText("0:00");
                 }
                 startFrameLoop();
             }

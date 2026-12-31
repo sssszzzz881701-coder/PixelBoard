@@ -1973,6 +1973,7 @@ public final class ReikoVoiceRouter {
             final boolean tryContinuous) throws Exception {
         final String sessionId = "pb-" + UUID.randomUUID().toString();
         activeSessionId = sessionId;
+        resetGovorunBuffer();
 
         ParcelFileDescriptor readEndLocal = null;
         ParcelFileDescriptor writeEndLocal = null;
@@ -1995,15 +1996,26 @@ public final class ReikoVoiceRouter {
                         JSONObject d = new JSONObject()
                                 .put("seq_cb", sequence)
                                 .put("len", text == null ? 0 : text.length())
-                                .put("ic", GboardTrackpadRuntime.getCurrentInputConnection() != null);
+                                .put("ic", GboardTrackpadRuntime.getCurrentInputConnection() != null)
+                                .put("buffered", !CANCELLED.get());
                         ReikoVoiceLogger.logEvent(appCtx, "CB", "onFinalResult", d);
                     } catch (Throwable ignored) {}
-                    commitTextOrToast(appCtx, text);
+                    if (CANCELLED.get()) return;
+                    String snapshot = appendGovorunChunk(text);
+                    if (snapshot != null && !snapshot.isEmpty()) {
+                        ReikoVoicePillOverlay.updatePartialText(snapshot);
+                        int wc = countWordsSimple(snapshot);
+                        ReikoFluidCloudController.updateLiveStats(appCtx, wc, "Говорун 2");
+                    }
+                    if (govorunPendingStop && !LISTENING.get()) {
+                        flushGovorunBufferIfReady(appCtx, "final_after_stop");
+                    }
                 }
                 @Override
                 public void onStopped(String sid) {
                     ReikoVoiceLogger.log(appCtx, "CB", "onStopped");
                     if (!activeOneShotMode) {
+                        flushGovorunBufferIfReady(appCtx, "onStopped");
                         stopGovorunDictation(null, false);
                     }
                 }
@@ -2031,6 +2043,7 @@ public final class ReikoVoiceRouter {
                 writeEndLocal = pipe[1];
                 api.recognizeContinuous(pkg, sessionId, readEndLocal, 16000, 1, 16, cb);
                 continuousStarted = true;
+                govorunContinuousActive = true;
                 ReikoVoiceLogger.log(appCtx, "AIDL", "mode=continuous");
             } catch (Throwable t) {
                 ReikoVoiceLogger.log(appCtx, "ERR", "continuous_start_fail: " + t.getClass().getSimpleName() + ": " + t.getMessage());
@@ -2348,8 +2361,70 @@ public final class ReikoVoiceRouter {
             ReikoVoicePillOverlay.haptic(ctx, ReikoVoicePillOverlay.HAPTIC_CANCEL);
             ReikoVoiceLogger.log(ctx, "TOGGLE", "cancelled wasListening=" + wasListening);
         }
+        resetGovorunBuffer();
         ReikoVoicePillOverlay.hide();
         stopGovorunDictation(null, true);
+    }
+
+    // 29.56: Govorun 2 continuous cloud-preview buffer (Tap mode)
+    private static final Object GOVORUN_BUF_LOCK = new Object();
+    private static final StringBuilder GOVORUN_SESSION_BUF = new StringBuilder();
+    private static volatile boolean govorunPendingStop = false;
+    private static volatile boolean govorunContinuousActive = false;
+    private static Runnable govorunFlushTimeoutRunnable = null;
+
+    private static void resetGovorunBuffer() {
+        synchronized (GOVORUN_BUF_LOCK) {
+            GOVORUN_SESSION_BUF.setLength(0);
+            govorunPendingStop = false;
+            if (govorunFlushTimeoutRunnable != null) {
+                MAIN.removeCallbacks(govorunFlushTimeoutRunnable);
+                govorunFlushTimeoutRunnable = null;
+            }
+        }
+    }
+
+    private static String appendGovorunChunk(String chunk) {
+        if (chunk == null) return null;
+        String clean = chunk.trim();
+        if (clean.isEmpty()) return null;
+        synchronized (GOVORUN_BUF_LOCK) {
+            if (GOVORUN_SESSION_BUF.length() > 0) {
+                char last = GOVORUN_SESSION_BUF.charAt(GOVORUN_SESSION_BUF.length() - 1);
+                if (!Character.isWhitespace(last)) {
+                    GOVORUN_SESSION_BUF.append(' ');
+                }
+            }
+            GOVORUN_SESSION_BUF.append(clean);
+            return GOVORUN_SESSION_BUF.toString();
+        }
+    }
+
+    private static int countWordsSimple(String s) {
+        if (s == null || s.trim().isEmpty()) return 0;
+        return s.trim().split("\\s+").length;
+    }
+
+    private static void flushGovorunBufferIfReady(final Context appCtx, final String reason) {
+        final String toCommit;
+        synchronized (GOVORUN_BUF_LOCK) {
+            if (govorunFlushTimeoutRunnable != null) {
+                MAIN.removeCallbacks(govorunFlushTimeoutRunnable);
+                govorunFlushTimeoutRunnable = null;
+            }
+            govorunPendingStop = false;
+            govorunContinuousActive = false;
+            toCommit = GOVORUN_SESSION_BUF.toString().trim();
+            GOVORUN_SESSION_BUF.setLength(0);
+        }
+        ReikoVoicePillOverlay.hide();
+        if (!CANCELLED.get() && !toCommit.isEmpty() && appCtx != null) {
+            try {
+                ReikoVoiceLogger.logEvent(appCtx, "CB", "govorun_buffer_commit",
+                        new JSONObject().put("len", toCommit.length()).put("reason", reason));
+            } catch (Throwable ignored) {}
+            commitTextOrToast(appCtx, toCommit);
+        }
     }
 
     public static void stopGovorunDictation(final String statusMsg, final boolean immediateCancel) {
@@ -2364,12 +2439,35 @@ public final class ReikoVoiceRouter {
             ReikoVoiceLogger.log(ctx, "STOP",
                     "wasListening=" + wasListening + " cancel=" + immediateCancel + " oneshot=" + activeOneShotMode + " engine=" + GboardVoiceSelectorSettings.getActiveEngine(ctx) + " gigaam=" + (activeInAppGigaAm && GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(GboardVoiceSelectorSettings.getActiveEngine(ctx))) + " msg=" + statusMsg);
         }
-        if (immediateCancel || (!activeInAppGigaAm && !activeOneShotMode)) {
+        boolean isGovorunContinuousStop = !immediateCancel && !activeInAppGigaAm && !activeOneShotMode && govorunContinuousActive && !CANCELLED.get();
+        if (isGovorunContinuousStop && wasListening) {
+            // 29.56: Keep cloud visible briefly while waiting for final Govorun chunk + onStopped (2s fail-safe)
+            govorunPendingStop = true;
+            ReikoVoicePillOverlay.showDecoding(ctx);
+            synchronized (GOVORUN_BUF_LOCK) {
+                if (govorunFlushTimeoutRunnable != null) {
+                    MAIN.removeCallbacks(govorunFlushTimeoutRunnable);
+                }
+                govorunFlushTimeoutRunnable = new Runnable() {
+                    @Override
+                    public void run() {
+                        flushGovorunBufferIfReady(ctx, "timeout_2s");
+                    }
+                };
+                MAIN.postDelayed(govorunFlushTimeoutRunnable, 2000L);
+            }
+        } else if (immediateCancel || (!activeInAppGigaAm && !activeOneShotMode)) {
+            if (immediateCancel) {
+                resetGovorunBuffer();
+                govorunContinuousActive = false;
+            } else {
+                flushGovorunBufferIfReady(ctx, "stop_direct");
+            }
             ReikoVoicePillOverlay.hide();
         } else if (wasListening && (activeInAppGigaAm || activeOneShotMode) && !CANCELLED.get()) {
             ReikoVoicePillOverlay.showDecoding(ctx);
         }
-        if (statusMsg != null && !activeInAppGigaAm && !activeOneShotMode && (wasListening || statusMsg.contains("Ошибка") || statusMsg.contains("разрешен") || statusMsg.contains("прервана"))) {
+        if (statusMsg != null && !activeInAppGigaAm && !activeOneShotMode && !isGovorunContinuousStop && (wasListening || statusMsg.contains("Ошибка") || statusMsg.contains("разрешен") || statusMsg.contains("прервана"))) {
             if (ctx != null) toast(ctx, statusMsg);
         }
         // In normal one-shot/GigaAM stop, keep session alive until audioThread finishes decoding
