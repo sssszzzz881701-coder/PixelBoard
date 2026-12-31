@@ -33,7 +33,7 @@ jobs:
         run: |
           BUILD_CODE="270101-0110-29.55-GPU"
           PATCH_VERSION="$(grep -E '^version\s*=' pixelboard-patches/gradle.properties | cut -d'=' -f2 | tr -d ' ')"
-          APK_FILENAME="29.55_GPU_PB143_270101-0035_Reiko.apk"
+          APK_FILENAME="29.55_GPU_PB143_270101-0110_Reiko.apk"
           echo "BUILD_CODE=$BUILD_CODE" >> "$GITHUB_ENV"
           echo "PATCH_VERSION=$PATCH_VERSION" >> "$GITHUB_ENV"
           echo "APK_FILENAME=$APK_FILENAME" >> "$GITHUB_ENV"
@@ -44,11 +44,11 @@ jobs:
             echo "RELEASE_TAG=$AUTO_TAG" >> "$GITHUB_ENV"
             echo "Auto-generated RELEASE_TAG=$AUTO_TAG"
           fi
-          # 29.54 CI Version Consistency Check
+          # 29.55 CI Version Consistency Check
           grep -q "Рэйко 29.55 GPU" options.json || { echo "ERROR: options.json display name mismatch"; exit 1; }
-          grep -q "29.54-GPU" pixelboard-patches/extensions/extension/src/main/java/com/akshaykadam/pixelboard/extension/govorun/ReikoVoiceLogger.java || { echo "ERROR: ReikoVoiceLogger BUILD_CODE mismatch"; exit 1; }
+          grep -q "29.55-GPU" pixelboard-patches/extensions/extension/src/main/java/com/akshaykadam/pixelboard/extension/govorun/ReikoVoiceLogger.java || { echo "ERROR: ReikoVoiceLogger BUILD_CODE mismatch"; exit 1; }
           grep -q "270101-0110-29.55-GPU" pixelboard-patches/patches/src/main/kotlin/com/akshaykadam/pixelboard/patches/gboard/shared/GboardPatchesSettingsPatch.kt || { echo "ERROR: GboardPatchesSettingsPatch.kt BUILD_CODE mismatch"; exit 1; }
-          echo "CI Version Consistency Check: PASS (29.54)"
+          echo "CI Version Consistency Check: PASS (29.55)"
       - name: Set up OpenJDK 21
         uses: actions/setup-java@v4
         with:
