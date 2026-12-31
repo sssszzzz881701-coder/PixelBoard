@@ -3598,8 +3598,9 @@ public final class GboardPatchesSettingsActivity extends Activity
         reikoDictSearchQuery = "";
         openFeature(new ReikoSubmenuFeature(
                 "Словарь диктовки",
-                () -> {
-                    final Context ctx = GboardPatchesSettingsActivity.this != null ? GboardPatchesSettingsActivity.this : fallbackCtx;
+                "Поиск, добавление и безопасное редактирование правил",
+                host -> {
+                    final Context ctx = host != null && host.getContext() != null ? host.getContext() : fallbackCtx;
                     String rawCur = GboardVoiceSelectorSettings.getCustomDict(ctx);
                     if (rawCur == null || rawCur.trim().isEmpty()) {
                         rawCur = com.akshaykadam.pixelboard.extension.govorun.ReikoTextCorrector.DEFAULT_CUSTOM_DICT;
@@ -5750,10 +5751,10 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> aboutRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Версия сборки: (261231-0605-29.45-TINY) Рэйко",
+                "Версия сборки: (261231-0615-29.45-TINY) Рэйко",
                 "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
                 true,
-                () -> Toast.makeText(context, "Рэйко 261231-0605-29.45-TINY • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+                () -> Toast.makeText(context, "Рэйко 261231-0615-29.45-TINY • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
 
         // 0925-20: Clean thematic grouping + live 3-variant menu switcher (Табы / Хаб 2×2 / Аккордеон)
         String curLayout = GboardVoiceSelectorSettings.getSettingsLayout(context);
