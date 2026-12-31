@@ -123,8 +123,7 @@ bool load_model_locked(const std::string &path, int requested_ngl) {
 
     llama_model_params mp = llama_model_default_params();
     mp.n_gpu_layers = ngl;
-    mp.use_mmap = true;
-    mp.use_mlock = false;
+    // llama.cpp v1.0.0 defaults: mmap enabled, mlock disabled (fields removed from llama_model_params)
 
     llama_model *m = llama_model_load_from_file(path.c_str(), mp);
     if (!m && ngl > 0) {
