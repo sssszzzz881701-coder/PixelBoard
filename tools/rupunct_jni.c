@@ -1,3 +1,4 @@
+#include <pthread.h>
 #include <jni.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -28,35 +29,36 @@ typedef const OrtApiBase *(ORT_API_CALL *OrtGetApiBaseFn)(void);
 
 static const OrtApi *g_ort = NULL;
 static void *g_ort_dl = NULL;
+static pthread_once_t g_ort_once = PTHREAD_ONCE_INIT;
 
-static const OrtApi *ensure_ort_api(void) {
-    if (g_ort != NULL) return g_ort;
-    if (!g_ort_dl) {
-        g_ort_dl = dlopen("libonnxruntime.so", RTLD_NOW | RTLD_LOCAL);
-    }
+static void init_ort_api_once(void) {
+    g_ort_dl = dlopen("libonnxruntime.so", RTLD_NOW | RTLD_LOCAL);
     if (!g_ort_dl) {
         g_ort_dl = dlopen("libonnxruntime.so", RTLD_LAZY);
     }
     if (!g_ort_dl) {
         const char *de = dlerror();
         set_err(de ? de : "dlopen(libonnxruntime.so) failed");
-        return NULL;
+        return;
     }
     OrtGetApiBaseFn get_base = (OrtGetApiBaseFn)dlsym(g_ort_dl, "OrtGetApiBase");
     if (!get_base) {
         set_err("dlsym(OrtGetApiBase) failed");
-        return NULL;
+        return;
     }
     const OrtApiBase *base = get_base();
     if (!base || !base->GetApi) {
         set_err("OrtGetApiBase returned NULL");
-        return NULL;
+        return;
     }
     g_ort = base->GetApi(ORT_API_VERSION);
     if (!g_ort) {
         set_err("OrtApi v17 unavailable in libonnxruntime.so");
-        return NULL;
     }
+}
+
+static const OrtApi *ensure_ort_api(void) {
+    pthread_once(&g_ort_once, init_ort_api_once);
     return g_ort;
 }
 
@@ -181,8 +183,10 @@ Java_com_akshaykadam_pixelboard_extension_govorun_ReikoRuPunctNative_nativeRunAr
     RuPunctHandle *h = (RuPunctHandle *)(intptr_t)handlePtr;
 
     jsize seqLen = (*env)->GetArrayLength(env, jInputIds);
-    if (seqLen <= 0 || seqLen > 512) {
-        set_err("invalid seqLen");
+    jsize maskLen = (*env)->GetArrayLength(env, jAttentionMask);
+    jsize typeLen = (*env)->GetArrayLength(env, jTokenTypeIds);
+    if (seqLen <= 0 || seqLen > 512 || maskLen < seqLen || typeLen < seqLen) {
+        set_err("invalid seqLen or mismatched input arrays");
         return NULL;
     }
 
@@ -243,7 +247,7 @@ Java_com_akshaykadam_pixelboard_extension_govorun_ReikoRuPunctNative_nativeRunAr
     }
     int64_t outSeq = outDims[1];
     int64_t numClasses = outDims[2];
-    if (outSeq <= 0 || numClasses <= 0) {
+    if (outDims[0] < 1 || outSeq <= 0 || numClasses <= 0) {
         set_err("invalid logits dims");
         goto done;
     }

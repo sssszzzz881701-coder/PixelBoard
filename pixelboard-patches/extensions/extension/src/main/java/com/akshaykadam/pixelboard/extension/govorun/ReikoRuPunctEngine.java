@@ -41,9 +41,9 @@ public final class ReikoRuPunctEngine {
     }
     private static final Runnable IDLE_UNLOAD_TASK = ReikoRuPunctEngine::release;
 
-    private static long sSessionHandle = 0L;
-    private static HashMap<String, Integer> sVocab = null;
-    private static String[] sId2Label = null;
+    private static volatile long sSessionHandle = 0L;
+    private static volatile HashMap<String, Integer> sVocab = null;
+    private static volatile String[] sId2Label = null;
     private static int sClsId = 2;
     private static int sSepId = 3;
     private static int sUnkId = 1;

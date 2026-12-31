@@ -1,21 +1,21 @@
 name: Build PixelBoard APK
 on:
   push:
-    branches: [ main, starforge-test-overlay ]
+    branches: [ main ]
     paths-ignore:
       - '**.md'
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Release tag (e.g. v1.4.2-voice-step4-eva14-0925-29.21)"
+        description: "Release tag (e.g. v1.4.3-voice-step4-eva14-0425-29.44-tiny)"
         required: true
-        default: "v1.4.3-voice-step4-eva14-0155-29.43-tiny"
+        default: "v1.4.3-voice-step4-eva14-0425-29.44-tiny"
 permissions:
   contents: write
   packages: read
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   build-apk:
     name: Build & Release Reiko APK
@@ -30,9 +30,9 @@ jobs:
         uses: actions/checkout@v4
       - name: Resolve Release Tag & APK Filename
         run: |
-          BUILD_CODE="261231-0155-29.43-TINY"
+          BUILD_CODE="261231-0425-29.44-TINY"
           PATCH_VERSION="$(grep -E '^version\s*=' pixelboard-patches/gradle.properties | cut -d'=' -f2 | tr -d ' ')"
-          APK_FILENAME="29.43_TINYASR_PB143_261231-0155_Reiko.apk"
+          APK_FILENAME="29.44_TINYASR_PB143_261231-0425_Reiko.apk"
           echo "BUILD_CODE=$BUILD_CODE" >> "$GITHUB_ENV"
           echo "PATCH_VERSION=$PATCH_VERSION" >> "$GITHUB_ENV"
           echo "APK_FILENAME=$APK_FILENAME" >> "$GITHUB_ENV"
@@ -87,6 +87,16 @@ jobs:
           else
             echo "::warning::sherpa-onnx AAR could not be downloaded; GigaAM-v4 runtime will be unavailable."
           fi
+      - name: Cache Rust/Cargo for TinyASR
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            work/tinyasr/target
+          key: ${{ runner.os }}-tinyasr-cargo-${{ hashFiles('tools/tinyasr_jni.c') }}
+          restore-keys: |
+            ${{ runner.os }}-tinyasr-cargo-
       - name: Build & inject Telegram TinyASR native libtinyasr_jni.so (arm64-v8a)
         timeout-minutes: 8
         run: |

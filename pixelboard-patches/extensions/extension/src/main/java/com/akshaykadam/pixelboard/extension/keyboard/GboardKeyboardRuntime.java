@@ -23,9 +23,9 @@ public final class GboardKeyboardRuntime {
             return false;
         }
         try {
-            return view.performHapticFeedback(feedbackConstant, 1 /* FLAG_IGNORE_GLOBAL_SETTING */);
-        } catch (Throwable t) {
             return view.performHapticFeedback(feedbackConstant);
+        } catch (Throwable t) {
+            return false;
         }
     }
 

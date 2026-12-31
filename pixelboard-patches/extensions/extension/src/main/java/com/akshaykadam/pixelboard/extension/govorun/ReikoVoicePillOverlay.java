@@ -340,22 +340,32 @@ public final class ReikoVoicePillOverlay {
 
     private ReikoVoicePillOverlay() {}
 
+    private static volatile Vibrator sCachedVibrator = null;
+
+    private static Vibrator getCachedVibrator(Context ctx) {
+        Vibrator v = sCachedVibrator;
+        if (v != null) return v;
+        Context app = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+        if (Build.VERSION.SDK_INT >= 31) {
+            VibratorManager vm = (VibratorManager) app.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+            if (vm != null) v = vm.getDefaultVibrator();
+        } else {
+            v = (Vibrator) app.getSystemService(Context.VIBRATOR_SERVICE);
+        }
+        sCachedVibrator = v;
+        return v;
+    }
+
     public static void haptic(final Context ctx, final int kind) {
         if (ctx == null) return;
         if (!GboardVoiceSelectorSettings.isDictationVibrationEnabled(ctx)) return;
         try {
-            Vibrator v = null;
-            if (Build.VERSION.SDK_INT >= 31) {
-                VibratorManager vm = (VibratorManager) ctx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
-                if (vm != null) v = vm.getDefaultVibrator();
-            } else {
-                v = (Vibrator) ctx.getSystemService(Context.VIBRATOR_SERVICE);
-            }
+            Vibrator v = getCachedVibrator(ctx);
             if (v != null && v.hasVibrator()) {
                 if (kind == HAPTIC_DONE) {
-                    // Two crisp, slightly stronger pulses when recognition finishes (tactile, not jarring)
-                    long[] timings = new long[] { 0L, 28L, 62L, 34L };
-                    int[] amps = new int[] { 0, 175, 0, 205 };
+                    // Ultra-soft double tick for flagship linear motor (OnePlus 15)
+                    long[] timings = new long[] { 0L, 10L, 36L, 12L };
+                    int[] amps = new int[] { 0, 45, 0, 55 };
                     if (Build.VERSION.SDK_INT >= 26) {
                         v.vibrate(VibrationEffect.createWaveform(timings, amps, -1));
                     } else {
@@ -363,9 +373,9 @@ public final class ReikoVoicePillOverlay {
                     }
                     return;
                 }
-                // HAPTIC_START: slightly stronger single pulse; HAPTIC_STOP: 1 small crisp click
-                long dur = kind == HAPTIC_START ? 46L : (kind == HAPTIC_CANCEL ? 42L : 20L);
-                int amp = kind == HAPTIC_START ? 255 : (kind == HAPTIC_CANCEL ? 200 : 140);
+                // Ultra-soft subtle tactile ticks instead of harsh amp=255 buzz
+                long dur = kind == HAPTIC_START ? 10L : (kind == HAPTIC_CANCEL ? 12L : 8L);
+                int amp = kind == HAPTIC_START ? 45 : (kind == HAPTIC_CANCEL ? 55 : 35);
                 if (Build.VERSION.SDK_INT >= 26) {
                     v.vibrate(VibrationEffect.createOneShot(dur, amp));
                 } else {

@@ -41,6 +41,12 @@ Java_com_akshaykadam_pixelboard_extension_govorun_ReikoTinyAsrNative_nativeLoadF
     }
     const char *asrPath = (*env)->GetStringUTFChars(env, jAsrPath, NULL);
     const char *vadPath = (*env)->GetStringUTFChars(env, jVadPath, NULL);
+    if (!asrPath || !vadPath) {
+        if (asrPath) (*env)->ReleaseStringUTFChars(env, jAsrPath, asrPath);
+        if (vadPath) (*env)->ReleaseStringUTFChars(env, jVadPath, vadPath);
+        set_err("GetStringUTFChars OOM");
+        return 0;
+    }
     char err[512] = {0};
     tinyasr_models *m = tinyasr_load_file(asrPath, vadPath, err, sizeof(err));
     (*env)->ReleaseStringUTFChars(env, jAsrPath, asrPath);
@@ -80,6 +86,10 @@ Java_com_akshaykadam_pixelboard_extension_govorun_ReikoTinyAsrNative_nativeSessi
         return 0;
     }
     const char *lang = (*env)->GetStringUTFChars(env, jLang, NULL);
+    if (!lang) {
+        set_err("GetStringUTFChars OOM");
+        return 0;
+    }
     char err[512] = {0};
     tinyasr_session *s = tinyasr_session_new(
             (const tinyasr_models *)(intptr_t)modelPtr,

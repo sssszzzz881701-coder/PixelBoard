@@ -120,7 +120,7 @@ public final class ReikoGigaAmManager {
         if (!dir.isDirectory()) return false;
         for (String name : MODEL_FILES) {
             File f = new File(dir, name);
-            if (!f.exists() || f.length() <= 0L) return false;
+            if (!f.exists() || f.length() < 1024L) return false;
         }
         return true;
     }

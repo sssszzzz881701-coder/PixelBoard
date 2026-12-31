@@ -44,6 +44,9 @@ public final class ReikoTinyAsrEngine {
                 return cachedModelPtr;
             }
             if (cachedModelPtr != 0L) {
+                if (ACTIVE_SESSIONS.get() > 0) {
+                    return cachedModelPtr;
+                }
                 ReikoTinyAsrNative.nativeFreeModel(cachedModelPtr);
                 cachedModelPtr = 0L;
                 cachedKey = null;
@@ -193,7 +196,7 @@ public final class ReikoTinyAsrEngine {
             }
         }
 
-        public String finishAndClose() {
+        public synchronized String finishAndClose() {
             if (ptr == 0L) return committed.toString().trim();
             try {
                 String json = ReikoTinyAsrNative.nativeSessionFinish(ptr);
@@ -215,7 +218,7 @@ public final class ReikoTinyAsrEngine {
             return res;
         }
 
-        public void closeQuietly() {
+        public synchronized void closeQuietly() {
             if (ptr != 0L) {
                 try { ReikoTinyAsrNative.nativeSessionFree(ptr); } finally { ACTIVE_SESSIONS.decrementAndGet(); }
                 ptr = 0L;

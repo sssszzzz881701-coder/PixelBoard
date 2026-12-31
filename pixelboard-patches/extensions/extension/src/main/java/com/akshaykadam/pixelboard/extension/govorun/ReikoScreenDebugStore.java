@@ -76,25 +76,33 @@ public final class ReikoScreenDebugStore {
         return d;
     }
 
+    private static volatile Boolean sCachedEnabled = null;
+
     public static boolean isEnabled(Context ctx) {
+        Boolean cached = sCachedEnabled;
+        if (cached != null) return cached;
+        boolean res = false;
         try {
             File f = flagFile(ctx);
-            if (f == null || !f.exists()) return false;
-            byte[] buf = new byte[8];
-            FileInputStream fis = new FileInputStream(f);
-            try {
-                int n = fis.read(buf);
-                if (n > 0) {
-                    return "1".equals(new String(buf, 0, n, StandardCharsets.UTF_8).trim());
+            if (f != null && f.exists()) {
+                byte[] buf = new byte[8];
+                FileInputStream fis = new FileInputStream(f);
+                try {
+                    int n = fis.read(buf);
+                    if (n > 0) {
+                        res = "1".equals(new String(buf, 0, n, StandardCharsets.UTF_8).trim());
+                    }
+                } finally {
+                    try { fis.close(); } catch (Throwable ignored) {}
                 }
-            } finally {
-                try { fis.close(); } catch (Throwable ignored) {}
             }
         } catch (Throwable ignored) {}
-        return false;
+        sCachedEnabled = res;
+        return res;
     }
 
     public static void setEnabled(Context ctx, boolean enabled) {
+        sCachedEnabled = enabled;
         try {
             File f = flagFile(ctx);
             if (f == null) return;

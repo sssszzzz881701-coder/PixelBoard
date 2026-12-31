@@ -2450,6 +2450,9 @@ public final class ReikoVoiceRouter {
             return;
         }
         if (!ReikoTinyAsrManager.isModelReady(appCtx)) {
+            HOLD_SMART_MODE.set(false);
+            TAP_TOGGLE_MODE.set(false);
+            ReikoAiFloatingOverlay.setMicPulseOverlayVisible(GboardTrackpadRuntime.getCurrentIme(), false);
             triggerTinyAsrDownload(appCtx, null);
             return;
         }
@@ -2720,6 +2723,9 @@ public final class ReikoVoiceRouter {
                         });
                     }
                     try { rec.stop(); } catch (Throwable ignored) {}
+                    try { rec.release(); } catch (Throwable ignored) {}
+                    rec = null;
+                    releaseAudioRoutingAndFocus(appCtx);
                     double durSec = pcmBytesTotal / 32000.0;
                     long durMs = Math.round(durSec * 1000.0);
                     int avgRms = totalSamples > 0 ? (int) Math.sqrt((double) totalSumSq / totalSamples) : 0;
@@ -2890,6 +2896,7 @@ public final class ReikoVoiceRouter {
                         try { ns.release(); } catch (Throwable ignored) {}
                     }
                     if (rec != null) {
+                        try { rec.stop(); } catch (Throwable ignored) {}
                         try { rec.release(); } catch (Throwable ignored) {}
                     }
                     releaseAudioRoutingAndFocus(appCtx);
