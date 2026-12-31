@@ -158,7 +158,8 @@ public final class ReikoGigaAmEngine {
             File dir,
             int numThreads,
             String decodingMethod,
-            File hotwordsFile) throws Exception {
+            File hotwordsFile,
+            String provider) throws Exception {
         String enc = new File(dir, "encoder.int8.onnx").getAbsolutePath();
         String dec = new File(dir, "decoder.onnx").getAbsolutePath();
         String join = new File(dir, "joiner.onnx").getAbsolutePath();
@@ -183,7 +184,8 @@ public final class ReikoGigaAmEngine {
         invokeSetter(logCtx, modelCls, model, "setTokens", String.class, tokens);
         invokeSetter(logCtx, modelCls, model, "setNumThreads", int.class, numThreads);
         invokeSetter(logCtx, modelCls, model, "setDebug", boolean.class, false);
-        invokeSetter(logCtx, modelCls, model, "setProvider", String.class, "cpu");
+        String safeProvider = (provider != null && !provider.trim().isEmpty()) ? provider.trim() : "cpu";
+        invokeSetter(logCtx, modelCls, model, "setProvider", String.class, safeProvider);
         invokeSetter(logCtx, modelCls, model, "setModelType", String.class, "nemo_transducer");
 
         boolean hasHotwords = useMbs && hotwordsFile != null && hotwordsFile.exists() && hotwordsFile.length() > 0L
@@ -225,8 +227,9 @@ public final class ReikoGigaAmEngine {
         String dirPath = dir.getAbsolutePath();
         int desiredThreads = GboardVoiceSelectorSettings.getGigaAmThreads(appCtx);
         String desiredDecode = GboardVoiceSelectorSettings.getGigaAmDecodingMethod(appCtx);
+        String desiredProvider = GboardVoiceSelectorSettings.getGigaAmProvider(appCtx);
         String rawHotwords = GboardVoiceSelectorSettings.getGigaAmHotwords(appCtx);
-        String desiredKey = dirPath + "|" + desiredThreads + "|" + desiredDecode + "|" + rawHotwords.hashCode();
+        String desiredKey = dirPath + "|" + desiredThreads + "|" + desiredDecode + "|" + desiredProvider + "|" + rawHotwords.hashCode();
 
         Object cur = cachedRecognizer;
         if (cur != null && desiredKey.equals(cachedConfigKey)) {
@@ -245,42 +248,47 @@ public final class ReikoGigaAmEngine {
                     : null;
 
             long t0 = SystemClock.uptimeMillis();
-            Object rec;
+            Object rec = null;
             String actualMethod = desiredDecode;
+            String actualProvider = desiredProvider;
             boolean fellBack = false;
             try {
-                rec = createRecognizerInstance(appCtx, dir, desiredThreads, desiredDecode, hwFile);
-            } catch (Throwable mbsErr) {
-                if (GboardVoiceSelectorSettings.DECODE_MODIFIED_BEAM.equals(desiredDecode)) {
-                    fellBack = true;
-                    actualMethod = GboardVoiceSelectorSettings.DECODE_GREEDY;
+                rec = createRecognizerInstance(appCtx, dir, desiredThreads, desiredDecode, hwFile, actualProvider);
+            } catch (Throwable initErr) {
+                if (GboardVoiceSelectorSettings.GIGAAM_PROVIDER_XNNPACK.equals(actualProvider)) {
                     try {
-                        ReikoVoiceLogger.log(appCtx, "GIGAAM", "mbs_fallback_greedy: " + mbsErr.getMessage());
+                        ReikoVoiceLogger.log(appCtx, "GIGAAM", "xnnpack_fallback_cpu: " + initErr.getMessage());
                     } catch (Throwable ignored) {}
-                    rec = createRecognizerInstance(appCtx, dir, desiredThreads, actualMethod, null);
-                } else {
-                    throw (mbsErr instanceof Exception) ? (Exception) mbsErr : new RuntimeException(mbsErr);
+                    actualProvider = GboardVoiceSelectorSettings.GIGAAM_PROVIDER_CPU;
+                    try {
+                        rec = createRecognizerInstance(appCtx, dir, desiredThreads, desiredDecode, hwFile, actualProvider);
+                    } catch (Throwable cpuErr) {
+                        initErr = cpuErr;
+                    }
+                }
+                if (rec == null) {
+                    if (GboardVoiceSelectorSettings.DECODE_MODIFIED_BEAM.equals(desiredDecode)) {
+                        fellBack = true;
+                        actualMethod = GboardVoiceSelectorSettings.DECODE_GREEDY;
+                        try {
+                            ReikoVoiceLogger.log(appCtx, "GIGAAM", "mbs_fallback_greedy: " + initErr.getMessage());
+                        } catch (Throwable ignored) {}
+                        rec = createRecognizerInstance(appCtx, dir, desiredThreads, actualMethod, null, actualProvider);
+                    } else {
+                        throw (initErr instanceof Exception) ? (Exception) initErr : new RuntimeException(initErr);
+                    }
                 }
             }
 
             boolean actuallyUsedMbs = GboardVoiceSelectorSettings.DECODE_MODIFIED_BEAM.equals(actualMethod)
                     && hwFile != null && hwFile.exists() && hwFile.length() > 0;
-            Object oldRec = cachedRecognizer;
+            final Object oldRec = cachedRecognizer;
             cachedRecognizer = rec;
             cachedConfigKey = desiredKey;
             cachedThreads = desiredThreads;
             cachedActiveDecodeMethod = actuallyUsedMbs
                     ? GboardVoiceSelectorSettings.DECODE_MODIFIED_BEAM
                     : GboardVoiceSelectorSettings.DECODE_GREEDY;
-            if (oldRec != null && oldRec != rec) {
-                // Release previous native recognizer safely outside decode lock or after swapping
-                DECODE_LOCK.lock();
-                try {
-                    releaseQuietly(oldRec);
-                } finally {
-                    DECODE_LOCK.unlock();
-                }
-            }
 
             long loadMs = SystemClock.uptimeMillis() - t0;
             int seq = INIT_COUNT.incrementAndGet();
@@ -292,10 +300,24 @@ public final class ReikoGigaAmEngine {
                                 .put("init_seq", seq)
                                 .put("reason", reason)
                                 .put("threads", desiredThreads)
+                                .put("provider", actualProvider)
                                 .put("decode_method", actualMethod)
                                 .put("hotwords_active", !fellBack && hwFile != null)
                                 .put("dir", dirPath));
             } catch (Throwable ignored) {}
+            if (oldRec != null && oldRec != rec) {
+                // 29.51: Release previous native recognizer asynchronously outside INIT_LOCK to prevent AB-BA lock inversion
+                Thread rel = new Thread(() -> {
+                    DECODE_LOCK.lock();
+                    try {
+                        releaseQuietly(oldRec);
+                    } finally {
+                        DECODE_LOCK.unlock();
+                    }
+                }, "ReikoGigaAmReleaseOld");
+                rel.setDaemon(true);
+                rel.start();
+            }
             return rec;
         }
     }
@@ -343,7 +365,7 @@ public final class ReikoGigaAmEngine {
     }
 
     private static long measureSingleBench(Context logCtx, File dir, float[] samples, int threads) throws Exception {
-        Object rec = createRecognizerInstance(logCtx, dir, threads, GboardVoiceSelectorSettings.DECODE_GREEDY, null);
+        Object rec = createRecognizerInstance(logCtx, dir, threads, GboardVoiceSelectorSettings.DECODE_GREEDY, null, GboardVoiceSelectorSettings.GIGAAM_PROVIDER_CPU);
         Object stream = null;
         try {
             Class<?> recCls = rec.getClass();
@@ -435,6 +457,8 @@ public final class ReikoGigaAmEngine {
     }
 
     private static String decodeSamplesInternal(Context ctx, float[] samples, boolean isFinal, boolean fromSileroVad) throws Exception {
+        if (samples == null) return "";
+        samples = ReikoNeuralDenoiser.denoiseFloatSegmentIfEnabled(ctx, samples);
         int numSamples = samples.length;
         if (numSamples < 1600) return "";
         long durMs = (numSamples * 1000L) / 16000L;
@@ -518,7 +542,7 @@ public final class ReikoGigaAmEngine {
                     try {
                         File fbDir = ReikoGigaAmManager.getModelDir(ctx);
                         if (fbDir != null && fbDir.exists()) {
-                            Object fbRec = createRecognizerInstance(ctx, fbDir, snapThreads, GboardVoiceSelectorSettings.DECODE_GREEDY, null);
+                            Object fbRec = createRecognizerInstance(ctx, fbDir, snapThreads, GboardVoiceSelectorSettings.DECODE_GREEDY, null, GboardVoiceSelectorSettings.GIGAAM_PROVIDER_CPU);
                             if (fbRec != null) {
                                 try {
                                     Class<?> fbCls = fbRec.getClass();

@@ -3319,10 +3319,11 @@ public final class GboardPatchesSettingsActivity extends Activity
                     //   "exact"  = GigaAM-v4 only
                     final String modeKey = !isTiny ? "exact" : (twoPassOn ? "hybrid" : "fast");
                     boolean tinyRuIt = com.akshaykadam.pixelboard.extension.govorun.ReikoTinyAsrManager.isRuItInstalled(ctx);
+                    final String tinyBrand = tinyRuIt ? "TinyASR-RU-IT" : "TinyASR";
                     final String modeLabel = "fast".equals(modeKey)
-                            ? (tinyRuIt ? "Быстрый · TinyASR-RU-IT" : "Быстрый · TinyASR")
+                            ? ("Быстрый · " + tinyBrand)
                             : ("hybrid".equals(modeKey)
-                                    ? "Гибридный · TinyASR → GigaAM-v4"
+                                    ? ("Гибридный · " + tinyBrand + " → GigaAM-v4")
                                     : "Точный · GigaAM-v4");
 
                     String minSecLabel = twoPassMinSec == 0 ? "На каждой фразе (превью TinyASR → финал GigaAM)"
@@ -3367,8 +3368,8 @@ public final class GboardPatchesSettingsActivity extends Activity
                             () -> showChoiceDialog(
                                     "Режим диктовки",
                                     new String[] {
-                                            "Быстрый · TinyASR (~46 МБ RAM, RU+EN+UK)",
-                                            "Гибридный · TinyASR → GigaAM-v4 (автоуточнение)",
+                                            "Быстрый · " + tinyBrand + " (~46 МБ RAM, RU+EN+UK)",
+                                            "Гибридный · " + tinyBrand + " → GigaAM-v4 (автоуточнение)",
                                             "Точный · GigaAM-v4 (максимум точности RU)"
                                     },
                                     new String[] { "fast", "hybrid", "exact" },
@@ -3380,11 +3381,11 @@ public final class GboardPatchesSettingsActivity extends Activity
                                             GboardVoiceSelectorSettings.setActiveEngine(ctx, GboardVoiceSelectorSettings.ENGINE_TINYASR);
                                             GboardVoiceSelectorSettings.setTinyAsrTwoPassEnabled(ctx, false);
                                             com.akshaykadam.pixelboard.extension.govorun.ReikoGigaAmEngine.unloadNow(ctx);
-                                            Toast.makeText(ctx, "Быстрый режим: чистый TinyASR (GigaAM выгружена)", Toast.LENGTH_SHORT).show();
+                                            Toast.makeText(ctx, "Быстрый режим: чистый " + tinyBrand + " (GigaAM выгружена)", Toast.LENGTH_SHORT).show();
                                         } else if ("hybrid".equals(val)) {
                                             GboardVoiceSelectorSettings.setActiveEngine(ctx, GboardVoiceSelectorSettings.ENGINE_TINYASR);
                                             GboardVoiceSelectorSettings.setTinyAsrTwoPassEnabled(ctx, true);
-                                            Toast.makeText(ctx, "Гибридный режим: TinyASR → GigaAM-v4", Toast.LENGTH_SHORT).show();
+                                            Toast.makeText(ctx, "Гибридный режим: " + tinyBrand + " → GigaAM-v4", Toast.LENGTH_SHORT).show();
                                         } else {
                                             GboardVoiceSelectorSettings.setActiveEngine(ctx, GboardVoiceSelectorSettings.ENGINE_GIGAAM);
                                             GboardVoiceSelectorSettings.setTinyAsrTwoPassEnabled(ctx, false);
@@ -3432,11 +3433,41 @@ public final class GboardPatchesSettingsActivity extends Activity
                         secs.add(new GboardPatchesSettingsContract.Section("Параметры гибридного режима", hybridRows));
                     }
 
+                    String curProvider = GboardVoiceSelectorSettings.getGigaAmProvider(ctx);
+                    boolean isXnnpack = GboardVoiceSelectorSettings.GIGAAM_PROVIDER_XNNPACK.equals(curProvider);
                     List<GboardPatchesSettingsContract.Row> postRows = new ArrayList<GboardPatchesSettingsContract.Row>();
+                    postRows.add(new GboardPatchesSettingsContract.SelectorRow(
+                            "Ускоритель GigaAM-v4 (ONNX)",
+                            "CPU — надёжный режим по умолчанию. XNNPACK — экспериментальный ARM64 SIMD с автоматическим откатом на CPU.",
+                            isXnnpack ? "XNNPACK (ARM64 SIMD, эксперимент)" : "CPU (надёжно)",
+                            true,
+                            () -> showChoiceDialog(
+                                    "Ускоритель GigaAM-v4",
+                                    new String[] {
+                                            "CPU (надёжно, по умолчанию)",
+                                            "XNNPACK (ARM64 SIMD, эксперимент)"
+                                    },
+                                    new String[] {
+                                            GboardVoiceSelectorSettings.GIGAAM_PROVIDER_CPU,
+                                            GboardVoiceSelectorSettings.GIGAAM_PROVIDER_XNNPACK
+                                    },
+                                    curProvider,
+                                    null,
+                                    null,
+                                    val -> {
+                                        GboardVoiceSelectorSettings.setGigaAmProvider(ctx, val);
+                                        com.akshaykadam.pixelboard.extension.govorun.ReikoGigaAmEngine.unloadNow(ctx);
+                                        Toast.makeText(ctx,
+                                                GboardVoiceSelectorSettings.GIGAAM_PROVIDER_XNNPACK.equals(val)
+                                                        ? "GigaAM-v4: XNNPACK (при ошибке сам откатится на CPU)"
+                                                        : "GigaAM-v4: CPU (надёжно)",
+                                                Toast.LENGTH_SHORT).show();
+                                        renderCurrentScreenSafely();
+                                    })));
                     if (ruPunctReady) {
                         postRows.add(new GboardPatchesSettingsContract.ToggleRow(
                                 "Нейропунктуация RuPunct ONNX",
-                                "Автоматическая расстановка запятых, точек, вопросов, тире и заглавных букв (~30 мс).",
+                                "По умолчанию выкл (TinyASR-RU-IT и GigaAM-v4 сами ставят знаки). Включай только если нужен дополнительный проход (~30 мс).",
                                 true,
                                 ruPunctOn,
                                 checked -> {
@@ -3448,20 +3479,23 @@ public final class GboardPatchesSettingsActivity extends Activity
                                 com.akshaykadam.pixelboard.extension.govorun.ReikoRuPunctManager.isDownloading()
                                         ? ("Загрузка RuPunct: " + com.akshaykadam.pixelboard.extension.govorun.ReikoRuPunctManager.getProgressPct() + "%…")
                                         : "Скачать RuPunct ONNX (~29 МБ)",
-                                "Лёгкая INT8-модель нейропунктуации для TinyASR и GigaAM-v4.",
+                                "Опциональная INT8-модель пунктуации (выкл по умолчанию).",
                                 true,
                                 () -> ReikoVoiceRouter.triggerRuPunctDownload(ctx, this::renderCurrentScreenSafely)));
                     }
-                    secs.add(new GboardPatchesSettingsContract.Section("Постобработка", postRows));
+                    secs.add(new GboardPatchesSettingsContract.Section("Ускоритель и постобработка", postRows));
 
+                    boolean denReady = com.akshaykadam.pixelboard.extension.govorun.ReikoDenoiserManager.isAnyModelReady(ctx);
                     long totalMb = 0L;
                     if (tinyReady) totalMb += Math.max(1L, com.akshaykadam.pixelboard.extension.govorun.ReikoTinyAsrManager.getInstalledBytes(ctx) / (1024L * 1024L));
                     if (gigaReady) totalMb += 248L;
                     if (ruPunctReady) totalMb += Math.max(1L, com.akshaykadam.pixelboard.extension.govorun.ReikoRuPunctManager.getInstalledBytes(ctx) / (1024L * 1024L));
+                    if (denReady) totalMb += Math.max(1L, com.akshaykadam.pixelboard.extension.govorun.ReikoDenoiserManager.getTotalInstalledBytes(ctx) / (1024L * 1024L));
                     String storageSummary = "Занято ~" + totalMb + " МБ · "
-                            + (tinyReady ? "TinyASR ✓" : "TinyASR —") + " · "
+                            + (tinyReady ? (tinyBrand + " ✓") : "TinyASR —") + " · "
                             + (gigaReady ? "GigaAM ✓" : "GigaAM —") + " · "
-                            + (ruPunctReady ? "RuPunct ✓" : "RuPunct —");
+                            + (ruPunctReady ? "RuPunct ✓" : "RuPunct —")
+                            + (denReady ? " · Шумодав ✓" : "");
 
                     List<GboardPatchesSettingsContract.Row> storageRows = new ArrayList<GboardPatchesSettingsContract.Row>();
                     storageRows.add(new GboardPatchesSettingsContract.NavigationRow(
@@ -3542,10 +3576,32 @@ public final class GboardPatchesSettingsActivity extends Activity
                                             ? ("Загрузка RuPunct: " + com.akshaykadam.pixelboard.extension.govorun.ReikoRuPunctManager.getProgressPct() + "%…")
                                             : "Скачать RuPunct ONNX (~29 МБ)"),
                             ruPunctReady
-                                    ? ("Нейропунктуация (~" + Math.max(1L, com.akshaykadam.pixelboard.extension.govorun.ReikoRuPunctManager.getInstalledBytes(ctx) / (1024L * 1024L)) + " МБ).")
-                                    : "Лёгкая INT8-модель пунктуации после TinyASR и GigaAM-v4.",
+                                    ? ("Опциональная нейропунктуация (~" + Math.max(1L, com.akshaykadam.pixelboard.extension.govorun.ReikoRuPunctManager.getInstalledBytes(ctx) / (1024L * 1024L)) + " МБ, выкл по умолчанию).")
+                                    : "Опциональная INT8-модель пунктуации (выкл по умолчанию).",
                             true,
                             () -> ReikoVoiceRouter.triggerRuPunctDownload(ctx, this::renderCurrentScreenSafely)));
+                    boolean gtcrnReady = com.akshaykadam.pixelboard.extension.govorun.ReikoDenoiserManager.isModelReady(
+                            ctx, com.akshaykadam.pixelboard.extension.govorun.ReikoDenoiserManager.MODEL_GTCRN);
+                    boolean dpdfReady = com.akshaykadam.pixelboard.extension.govorun.ReikoDenoiserManager.isModelReady(
+                            ctx, com.akshaykadam.pixelboard.extension.govorun.ReikoDenoiserManager.MODEL_DPDFNET);
+                    boolean denDl = com.akshaykadam.pixelboard.extension.govorun.ReikoDenoiserManager.isDownloading();
+                    String denDlId = com.akshaykadam.pixelboard.extension.govorun.ReikoDenoiserManager.getDownloadingModelId();
+                    dlRows.add(new GboardPatchesSettingsContract.CommandRow(
+                            (denDl && com.akshaykadam.pixelboard.extension.govorun.ReikoDenoiserManager.MODEL_GTCRN.equals(denDlId))
+                                    ? ("Загрузка GTCRN: " + com.akshaykadam.pixelboard.extension.govorun.ReikoDenoiserManager.getProgressPct() + "%…")
+                                    : (gtcrnReady ? "Нейро-шумодав GTCRN (0.5 МБ): готов ✓" : "Скачать нейро-шумодав GTCRN (~0.5 МБ)"),
+                            "Сверхлёгкий офлайн-шумодав (Apache-2.0, sherpa-onnx). Почти не тратит CPU и батарею.",
+                            true,
+                            () -> ReikoVoiceRouter.triggerDenoiserDownload(
+                                    ctx, com.akshaykadam.pixelboard.extension.govorun.ReikoDenoiserManager.MODEL_GTCRN, this::renderCurrentScreenSafely)));
+                    dlRows.add(new GboardPatchesSettingsContract.CommandRow(
+                            (denDl && com.akshaykadam.pixelboard.extension.govorun.ReikoDenoiserManager.MODEL_DPDFNET.equals(denDlId))
+                                    ? ("Загрузка DPDFNet: " + com.akshaykadam.pixelboard.extension.govorun.ReikoDenoiserManager.getProgressPct() + "%…")
+                                    : (dpdfReady ? "Нейро-шумодав DPDFNet (8.8 МБ): готов ✓" : "Скачать нейро-шумодав DPDFNet (~8.8 МБ)"),
+                            "Усиленный офлайн-шумодав (Apache-2.0) для улицы, машины и шумного кафе.",
+                            true,
+                            () -> ReikoVoiceRouter.triggerDenoiserDownload(
+                                    ctx, com.akshaykadam.pixelboard.extension.govorun.ReikoDenoiserManager.MODEL_DPDFNET, this::renderCurrentScreenSafely)));
 
                     List<GboardPatchesSettingsContract.Section> secs = new ArrayList<GboardPatchesSettingsContract.Section>();
                     secs.add(new GboardPatchesSettingsContract.Section("Установленные и доступные модели", dlRows));
@@ -3582,6 +3638,22 @@ public final class GboardPatchesSettingsActivity extends Activity
                                         .setPositiveButton("Удалить", (d, w) -> {
                                             com.akshaykadam.pixelboard.extension.govorun.ReikoRuPunctManager.deleteModel(ctx);
                                             Toast.makeText(ctx, "Файлы RuPunct удалены", Toast.LENGTH_SHORT).show();
+                                            renderCurrentScreenSafely();
+                                        })
+                                        .setNegativeButton("Отмена", null)
+                                        .show()));
+                    }
+                    if (gtcrnReady || dpdfReady) {
+                        delRows.add(new GboardPatchesSettingsContract.CommandRow(
+                                "Удалить файлы нейро-шумодава",
+                                "Удалит GTCRN / DPDFNet и автоматически выключит нейро-шумодав.",
+                                true,
+                                () -> new AlertDialog.Builder(ctx)
+                                        .setTitle("Удалить нейро-шумодав?")
+                                        .setMessage("Файлы GTCRN и DPDFNet будут удалены, а тумблер нейро-шумодава выключится.")
+                                        .setPositiveButton("Удалить", (d, w) -> {
+                                            com.akshaykadam.pixelboard.extension.govorun.ReikoDenoiserManager.deleteAllModels(ctx);
+                                            Toast.makeText(ctx, "Файлы нейро-шумодава удалены", Toast.LENGTH_SHORT).show();
                                             renderCurrentScreenSafely();
                                         })
                                         .setNegativeButton("Отмена", null)
@@ -3882,9 +3954,10 @@ public final class GboardPatchesSettingsActivity extends Activity
                     List<GboardPatchesSettingsContract.Row> modelRows = new ArrayList<GboardPatchesSettingsContract.Row>();
                     if (hasRuntime) {
                         String[][] mDefs = new String[][] {
+                                { "qwen35_08b_unimerge", "Uni-Merge-Qwen3.5-0.8B Q4_K_M (~582 МБ)", "Сверхкомпактная универсальная модель (Apache-2.0, 16-в-1). Минимум RAM и быстрый старт." },
                                 { "qwen3_1_7b", "Qwen3-1.7B Q4_0 (~1.06 ГБ)", "Оптимальный баланс скорости и качества русской правки. Работает с кнопкой И✨, оговорками и автоулучшением." },
                                 { "qwen35_2b", "Qwen3.5-2B Q4_0 (~1.21 ГБ)", "Лучшая русская морфология, стиль и пунктуация. Требует больше RAM (~1.6 ГБ)." },
-                                { "gemma3_1b", "Gemma 3 1B Q4 (~806 МБ)", "Самая лёгкая и быстрая модель, минимальный расход оперативной памяти." }
+                                { "gemma3_1b", "Gemma 3 1B Q4 (~806 МБ)", "Компактная модель с умеренным расходом оперативной памяти." }
                         };
                         for (final String[] md : mDefs) {
                             final String mid = md[0];
@@ -3933,7 +4006,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                     } else {
                         modelRows.add(new GboardPatchesSettingsContract.ActionRow(
                                 "GGUF-модели скрыты в лёгкой сборке (tiny)",
-                                "В этом APK нет llama.cpp ради максимальной скорости 120 FPS и экономии RAM. Работают правила словаря (0 мс) и внешний HTTP-сервер.",
+                                "В этом APK нет llama.cpp ради 120 FPS и экономии RAM. В каталог добавлена Uni-Merge-Qwen3.5-0.8B (~582 МБ, для ветки LLM_TEST или внешнего HTTP-сервера).",
                                 false,
                                 () -> {}));
                     }
@@ -4112,8 +4185,10 @@ public final class GboardPatchesSettingsActivity extends Activity
                     boolean isTiny = GboardVoiceSelectorSettings.ENGINE_TINYASR.equals(activeEng);
 
                     List<GboardPatchesSettingsContract.StatusBlock> blocks = new ArrayList<GboardPatchesSettingsContract.StatusBlock>();
+                    String pipeTinyName = com.akshaykadam.pixelboard.extension.govorun.ReikoTinyAsrManager.isRuItInstalled(ctx)
+                            ? "TinyASR-RU-IT" : "TinyASR";
                     blocks.add(new GboardPatchesSettingsContract.StatusBlock(
-                            "Схема работы конвейера (" + (isTiny ? "сейчас TinyASR" : "сейчас GigaAM-v4") + ")",
+                            "Схема работы конвейера (" + (isTiny ? ("сейчас " + pipeTinyName) : "сейчас GigaAM-v4") + ")",
                             "1. Микрофон → 2. Шумодав (только при MIC) → 3. Движок речи → 4. Пост-фильтр и словарь → 5. Пунктуация → 6. Локальная LLM (если включена).\nПункты ниже разделены на общие и специфичные только для GigaAM-v4.",
                             GboardPatchesSettingsContract.StatusTone.INFO));
 
@@ -4124,8 +4199,8 @@ public final class GboardPatchesSettingsActivity extends Activity
                             "Нейропунктуация RuPunct (29 МБ, ~30 мс): "
                                     + (rpReadyPipe ? (rpOnPipe ? "ВКЛ ✓" : "ВЫКЛ") : "не скачана"),
                             rpReadyPipe
-                                    ? "Нажми, чтобы переключить. Расставляет запятые, точки, вопросы, тире и заглавные буквы после TinyASR и GigaAM-v4."
-                                    : "Нажми, чтобы скачать модель (~29 МБ) и включить нейропунктуацию.",
+                                    ? "По умолчанию выкл (TinyASR-RU-IT и GigaAM-v4 сами ставят знаки). Нажми, чтобы переключить."
+                                    : "Опциональная модель пунктуации (выкл по умолчанию). Нажми, чтобы скачать (~29 МБ).",
                             true,
                             () -> {
                                 if (!com.akshaykadam.pixelboard.extension.govorun.ReikoRuPunctManager.isModelReady(ctx)) {
@@ -4137,6 +4212,54 @@ public final class GboardPatchesSettingsActivity extends Activity
                                     renderCurrentScreenSafely();
                                 }
                             }));
+                    final String curDenModel = GboardVoiceSelectorSettings.getNeuralDenoiserModel(ctx);
+                    final boolean denActiveReady = com.akshaykadam.pixelboard.extension.govorun.ReikoDenoiserManager.isModelReady(ctx, curDenModel);
+                    final boolean denOnPipe = GboardVoiceSelectorSettings.isNeuralDenoiserEnabled(ctx);
+                    commonRows.add(new GboardPatchesSettingsContract.CommandRow(
+                            "Нейро-шумодав (" + com.akshaykadam.pixelboard.extension.govorun.ReikoDenoiserManager.getDisplayName(curDenModel) + "): "
+                                    + (denActiveReady ? (denOnPipe ? "ВКЛ ✓" : "ВЫКЛ") : "не скачан"),
+                            denActiveReady
+                                    ? "Нажми, чтобы переключить. Очищает речь от шума улицы/ветра до распознавания (авто-откат при сбое)."
+                                    : "Нажми, чтобы скачать выбранную модель нейро-шумодава и включить очистку речи.",
+                            true,
+                            () -> {
+                                if (!com.akshaykadam.pixelboard.extension.govorun.ReikoDenoiserManager.isModelReady(ctx, curDenModel)) {
+                                    ReikoVoiceRouter.triggerDenoiserDownload(ctx, curDenModel, this::renderCurrentScreenSafely);
+                                } else {
+                                    boolean next = !GboardVoiceSelectorSettings.isNeuralDenoiserEnabled(ctx);
+                                    GboardVoiceSelectorSettings.setNeuralDenoiserEnabled(ctx, next);
+                                    com.akshaykadam.pixelboard.extension.govorun.ReikoNeuralDenoiser.resetSessionFailure();
+                                    if (!next) {
+                                        com.akshaykadam.pixelboard.extension.govorun.ReikoNeuralDenoiser.release();
+                                    }
+                                    Toast.makeText(ctx, next ? "Нейро-шумодав включён ✓" : "Нейро-шумодав выключен", Toast.LENGTH_SHORT).show();
+                                    renderCurrentScreenSafely();
+                                }
+                            }));
+                    commonRows.add(new GboardPatchesSettingsContract.SelectorRow(
+                            "Модель нейро-шумодава",
+                            "GTCRN (~0.5 МБ) — сверхлёгкий; DPDFNet (~8.8 МБ) — сильнее режет шум улицы и кафе.",
+                            com.akshaykadam.pixelboard.extension.govorun.ReikoDenoiserManager.getDisplayName(curDenModel),
+                            true,
+                            () -> showChoiceDialog(
+                                    "Модель нейро-шумодава",
+                                    new String[] {
+                                            "GTCRN (~0.5 МБ, лёгкий)",
+                                            "DPDFNet (~8.8 МБ, сильный)"
+                                    },
+                                    new String[] {
+                                            GboardVoiceSelectorSettings.DENOISER_GTCRN,
+                                            GboardVoiceSelectorSettings.DENOISER_DPDFNET
+                                    },
+                                    curDenModel,
+                                    null,
+                                    null,
+                                    val -> {
+                                        GboardVoiceSelectorSettings.setNeuralDenoiserModel(ctx, val);
+                                        com.akshaykadam.pixelboard.extension.govorun.ReikoNeuralDenoiser.resetSessionFailure();
+                                        com.akshaykadam.pixelboard.extension.govorun.ReikoNeuralDenoiser.release();
+                                        renderCurrentScreenSafely();
+                                    })));
                     List<GboardPatchesSettingsContract.Row> gigaOnlyRows = new ArrayList<GboardPatchesSettingsContract.Row>();
 
                     buildRootScreen();
@@ -4469,15 +4592,19 @@ public final class GboardPatchesSettingsActivity extends Activity
         boolean tinyNativeOk = com.akshaykadam.pixelboard.extension.govorun.ReikoTinyAsrEngine.isNativeAvailable();
         String curEngine = GboardVoiceSelectorSettings.getActiveEngine(context);
         boolean isTinySelected = GboardVoiceSelectorSettings.ENGINE_TINYASR.equals(curEngine);
+        boolean tinyRuItRoot = com.akshaykadam.pixelboard.extension.govorun.ReikoTinyAsrManager.isRuItInstalled(context);
+        String tinyNameRoot = tinyRuItRoot ? "TinyASR-RU-IT" : "TinyASR";
         ramblerRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Движок диктовки: " + (isTinySelected ? "TinyASR (Telegram, 32 МБ)" : "GigaAM-v4 (248 МБ)"),
+                "Движок диктовки: " + (isTinySelected ? (tinyNameRoot + " (32 МБ)") : "GigaAM-v4 (248 МБ)"),
                 isTinySelected
-                        ? (tinyReadyMain ? "Telegram TinyASR en-ru-uk (стриминг + 2-й проход, готова ✓)." : "Нажми ниже, чтобы скачать 32 МБ модель Telegram TinyASR.")
+                        ? (tinyReadyMain
+                                ? (tinyNameRoot + " en-ru-uk (стриминг + 2-й проход, готова ✓).")
+                                : "Нажми ниже, чтобы скачать 32 МБ модель TinyASR-RU-IT.")
                         : (gigaReadyMain ? "GigaAM-v4 RNN-T INT8 (готова офлайн ✓)." : "Модель GigaAM-v4 ещё не скачана (~248 МБ)."),
                 true,
                 () -> showChoiceDialog(
                         "Выбор офлайн-движка диктовки",
-                        new String[] { "TinyASR (Telegram, 32 МБ, RU+EN)", "GigaAM-v4 (248 МБ, RU)" },
+                        new String[] { tinyNameRoot + " (32 МБ, RU+EN)", "GigaAM-v4 (248 МБ, RU)" },
                         new String[] { GboardVoiceSelectorSettings.ENGINE_TINYASR, GboardVoiceSelectorSettings.ENGINE_GIGAAM },
                         isTinySelected ? GboardVoiceSelectorSettings.ENGINE_TINYASR : GboardVoiceSelectorSettings.ENGINE_GIGAAM,
                         null,
@@ -5769,10 +5896,10 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> aboutRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Версия сборки: (261231-1132-29.50-TINY) Рэйко",
+                "Версия сборки: (261231-1215-29.51-TINY) Рэйко",
                 "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
                 true,
-                () -> Toast.makeText(context, "Рэйко 261231-1132-29.50-TINY • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+                () -> Toast.makeText(context, "Рэйко 261231-1215-29.51-TINY • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
 
         // 0925-20: Clean thematic grouping + live 3-variant menu switcher (Табы / Хаб 2×2 / Аккордеон)
         String curLayout = GboardVoiceSelectorSettings.getSettingsLayout(context);
@@ -6273,12 +6400,14 @@ public final class GboardPatchesSettingsActivity extends Activity
                 String activeEng = GboardVoiceSelectorSettings.getActiveEngine(context);
                 boolean isTiny = GboardVoiceSelectorSettings.ENGINE_TINYASR.equals(activeEng);
                 boolean tinyOk = com.akshaykadam.pixelboard.extension.govorun.ReikoTinyAsrManager.isModelReady(context);
+                boolean tinyRuItTab = com.akshaykadam.pixelboard.extension.govorun.ReikoTinyAsrManager.isRuItInstalled(context);
+                String tinyTabName = tinyRuItTab ? "TinyASR-RU-IT" : "TinyASR";
                 boolean gigaOk = ReikoGigaAmManager.isModelReady(context);
                 List<GboardPatchesSettingsContract.Row> voiceMenuRows = new ArrayList<GboardPatchesSettingsContract.Row>();
                 voiceMenuRows.add(new GboardPatchesSettingsContract.NavigationRow(
-                        "Движки диктовки: " + (isTiny ? "TinyASR (Telegram)" : "GigaAM-v4"),
+                        "Движки диктовки: " + (isTiny ? tinyTabName : "GigaAM-v4"),
                         (isTiny
-                                ? ("Активна TinyASR (" + (tinyOk ? "готова ✓" : "нужно скачать 32 МБ") + "). ")
+                                ? ("Активна " + tinyTabName + " (" + (tinyOk ? "готова ✓" : "нужно скачать 32 МБ") + "). ")
                                 : ("Активна GigaAM-v4 (" + (gigaOk ? "готова ✓" : "нужно скачать 248 МБ") + "). "))
                                 + "Нажми, чтобы открыть выбор моделей тумблерами и пояснения.",
                         true,

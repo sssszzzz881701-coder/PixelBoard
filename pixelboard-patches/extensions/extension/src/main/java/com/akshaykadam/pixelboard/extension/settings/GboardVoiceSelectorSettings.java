@@ -113,6 +113,14 @@ public final class GboardVoiceSelectorSettings {
     public static final String PREF_MIGRATED_2931 = "pref_reiko_2931_min55_migrated";
     public static final boolean DEFAULT_TINYASR_TWO_PASS = true;
     public static final String PREF_RUPUNCT_ENABLED = "pref_reiko_rupunct_enabled";
+    public static final String PREF_RUPUNCT_OFF_2951 = "pref_reiko_rupunct_off_2951";
+    public static final String PREF_NEURAL_DENOISER_ENABLED = "pref_reiko_neural_denoiser_enabled";
+    public static final String PREF_NEURAL_DENOISER_MODEL = "pref_reiko_neural_denoiser_model";
+    public static final String DENOISER_GTCRN = "gtcrn";
+    public static final String DENOISER_DPDFNET = "dpdfnet";
+    public static final String PREF_GIGAAM_PROVIDER = "pref_reiko_gigaam_provider";
+    public static final String GIGAAM_PROVIDER_CPU = "cpu";
+    public static final String GIGAAM_PROVIDER_XNNPACK = "xnnpack";
     public static final String PREF_DICT_MIGRATED_2939 = "pref_reiko_2939_dict_merged";
     public static final String PREF_DICT_SCHEMA_VER = "pref_reiko_dict_schema_ver";
     private static final int CURRENT_DICT_SCHEMA_VER = 2945;
@@ -1322,17 +1330,72 @@ public final class GboardVoiceSelectorSettings {
         }
     }
 
-    // --- 29.39: RuPunct ONNX (29 MB) neural punctuation & expanded dictionary merge ---
+    // --- 29.51: RuPunct ONNX OFF by default (TinyASR-RU-IT & GigaAM-v4 punctuate natively) ---
     public static boolean isRuPunctEnabled(Context context) {
-        if (context == null) return true;
+        if (context == null) return false;
         SharedPreferences p = prefs(context);
-        return p == null || p.getBoolean(PREF_RUPUNCT_ENABLED, true);
+        if (p == null) return false;
+        if (!p.getBoolean(PREF_RUPUNCT_OFF_2951, false)) {
+            p.edit()
+                    .putBoolean(PREF_RUPUNCT_ENABLED, false)
+                    .putBoolean(PREF_RUPUNCT_OFF_2951, true)
+                    .apply();
+            return false;
+        }
+        return p.getBoolean(PREF_RUPUNCT_ENABLED, false);
     }
 
     public static void setRuPunctEnabled(Context context, boolean enabled) {
         if (context == null) return;
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putBoolean(PREF_RUPUNCT_ENABLED, enabled).apply();
+        if (p != null) {
+            p.edit()
+                    .putBoolean(PREF_RUPUNCT_ENABLED, enabled)
+                    .putBoolean(PREF_RUPUNCT_OFF_2951, true)
+                    .apply();
+        }
+    }
+
+    // --- 29.51: Optional sherpa-onnx neural denoiser (GTCRN 0.5 MB / DPDFNet 8.8 MB), OFF by default ---
+    public static boolean isNeuralDenoiserEnabled(Context context) {
+        if (context == null) return false;
+        SharedPreferences p = prefs(context);
+        return p != null && p.getBoolean(PREF_NEURAL_DENOISER_ENABLED, false);
+    }
+
+    public static void setNeuralDenoiserEnabled(Context context, boolean enabled) {
+        if (context == null) return;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putBoolean(PREF_NEURAL_DENOISER_ENABLED, enabled).apply();
+    }
+
+    public static String getNeuralDenoiserModel(Context context) {
+        if (context == null) return DENOISER_GTCRN;
+        SharedPreferences p = prefs(context);
+        String v = p != null ? p.getString(PREF_NEURAL_DENOISER_MODEL, DENOISER_GTCRN) : DENOISER_GTCRN;
+        return DENOISER_DPDFNET.equals(v) ? DENOISER_DPDFNET : DENOISER_GTCRN;
+    }
+
+    public static void setNeuralDenoiserModel(Context context, String model) {
+        if (context == null) return;
+        String safe = DENOISER_DPDFNET.equals(model) ? DENOISER_DPDFNET : DENOISER_GTCRN;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putString(PREF_NEURAL_DENOISER_MODEL, safe).apply();
+    }
+
+    // --- 29.51: GigaAM-v4 ONNX execution provider (CPU default / XNNPACK opt-in) ---
+    public static String getGigaAmProvider(Context context) {
+        if (context == null) return GIGAAM_PROVIDER_CPU;
+        SharedPreferences p = prefs(context);
+        String v = p != null ? p.getString(PREF_GIGAAM_PROVIDER, GIGAAM_PROVIDER_CPU) : GIGAAM_PROVIDER_CPU;
+        return GIGAAM_PROVIDER_XNNPACK.equals(v) ? GIGAAM_PROVIDER_XNNPACK : GIGAAM_PROVIDER_CPU;
+    }
+
+    public static void setGigaAmProvider(Context context, String provider) {
+        if (context == null) return;
+        String safe = GIGAAM_PROVIDER_XNNPACK.equals(provider) ? GIGAAM_PROVIDER_XNNPACK : GIGAAM_PROVIDER_CPU;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putString(PREF_GIGAAM_PROVIDER, safe).apply();
     }
 
     private static String mergeMissingDictRules(String existing, String defaults) {

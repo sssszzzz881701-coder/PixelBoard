@@ -19,6 +19,7 @@ public final class ReikoLocalLlmEngine {
     public static final String MODEL_QWEN3_1_7B = "qwen3_1_7b";
     public static final String MODEL_QWEN35_2B = "qwen35_2b";
     public static final String MODEL_GEMMA3_1B = "gemma3_1b";
+    public static final String MODEL_QWEN35_08B_UNIMERGE = "qwen35_08b_unimerge";
 
     public static final String QWEN3_FILE = "Qwen3-1.7B-Q4_0.gguf";
     public static final String QWEN3_URL = "";
@@ -26,6 +27,8 @@ public final class ReikoLocalLlmEngine {
     public static final String QWEN35_URL = "";
     public static final String GEMMA3_FILE = "gemma-3-1b-it-Q4_K_M.gguf";
     public static final String GEMMA3_URL = "";
+    public static final String QWEN35_08B_UNIMERGE_FILE = "Uni-Merge-Qwen3.5-0.8B-DomainMix-16in1-Q4_K_M.gguf";
+    public static final String QWEN35_08B_UNIMERGE_URL = "";
 
     public static final long IDLE_UNLOAD_MS = 300_000L;
 
@@ -53,6 +56,7 @@ public final class ReikoLocalLlmEngine {
     }
 
     public static String getModelFileName(String modelId) {
+        if (MODEL_QWEN35_08B_UNIMERGE.equals(modelId)) return QWEN35_08B_UNIMERGE_FILE;
         if (MODEL_QWEN35_2B.equals(modelId)) return QWEN35_FILE;
         if (MODEL_GEMMA3_1B.equals(modelId)) return GEMMA3_FILE;
         return QWEN3_FILE;

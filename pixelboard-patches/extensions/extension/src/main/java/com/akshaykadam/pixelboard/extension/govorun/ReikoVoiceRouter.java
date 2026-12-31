@@ -1105,8 +1105,10 @@ public final class ReikoVoiceRouter {
                         stopGovorunDictation("Не удалось открыть микрофон (AudioRecord)", true);
                         return;
                     }
-                    // 29.2: Avoid double noise suppression — VOICE_RECOGNITION already applies OEM DSP filtering
-                    if (usedSource == MediaRecorder.AudioSource.MIC && GboardVoiceSelectorSettings.isNoiseSuppressorEnabled(appCtx)) {
+                    // 29.2/29.51: Avoid double noise suppression — skip OEM NS when VOICE_RECOGNITION or neural denoiser is active
+                    if (usedSource == MediaRecorder.AudioSource.MIC
+                            && GboardVoiceSelectorSettings.isNoiseSuppressorEnabled(appCtx)
+                            && !ReikoNeuralDenoiser.isActiveAndReady(appCtx)) {
                         try {
                             if (NoiseSuppressor.isAvailable()) {
                                 ns = NoiseSuppressor.create(rec.getAudioSessionId());
@@ -1333,6 +1335,7 @@ public final class ReikoVoiceRouter {
                                 sampleCount++;
                                 chunkSamples++;
                             }
+                            ReikoNeuralDenoiser.denoisePcm16InPlaceIfEnabled(appCtx, chunk, read);
                             activePcm.write(chunk, 0, read);
                             if (debugWavOn) fullDebugPcm.write(chunk, 0, read);
                             totalBytes += read;
@@ -2503,6 +2506,38 @@ public final class ReikoVoiceRouter {
         });
     }
 
+    public static void triggerDenoiserDownload(
+            final Context context, final String modelId, final Runnable onUiRefresh) {
+        if (context == null) return;
+        final Context appCtx = context.getApplicationContext() != null ? context.getApplicationContext() : context;
+        final String safeId = ReikoDenoiserManager.normalizeModelId(modelId);
+        if (ReikoDenoiserManager.isModelReady(appCtx, safeId)) {
+            GboardVoiceSelectorSettings.setNeuralDenoiserModel(appCtx, safeId);
+            GboardVoiceSelectorSettings.setNeuralDenoiserEnabled(appCtx, true);
+            ReikoNeuralDenoiser.resetSessionFailure();
+            toast(appCtx, "Нейро-шумодав " + ReikoDenoiserManager.getDisplayName(safeId) + " готов и включён ✓");
+            if (onUiRefresh != null) MAIN.post(onUiRefresh);
+            return;
+        }
+        toast(appCtx, "Скачиваю нейро-шумодав " + ReikoDenoiserManager.getDisplayName(safeId) + "…");
+        ReikoDenoiserManager.downloadAsync(appCtx, safeId, new ReikoDenoiserManager.DownloadCallback() {
+            @Override public void onProgress(int pct, String status) {
+                if (onUiRefresh != null) onUiRefresh.run();
+            }
+            @Override public void onSuccess() {
+                GboardVoiceSelectorSettings.setNeuralDenoiserModel(appCtx, safeId);
+                GboardVoiceSelectorSettings.setNeuralDenoiserEnabled(appCtx, true);
+                ReikoNeuralDenoiser.resetSessionFailure();
+                toast(appCtx, "Нейро-шумодав " + ReikoDenoiserManager.getDisplayName(safeId) + " готов и включён ✓");
+                if (onUiRefresh != null) onUiRefresh.run();
+            }
+            @Override public void onError(String message) {
+                toast(appCtx, "Ошибка загрузки шумодава: " + message);
+                if (onUiRefresh != null) onUiRefresh.run();
+            }
+        });
+    }
+
     private static void startInAppTinyAsrDictation(final Context context, final boolean isHoldSmart) {
         final Context appCtx = context.getApplicationContext() != null ? context.getApplicationContext() : context;
         if (!ReikoTinyAsrEngine.isNativeAvailable()) {
@@ -2619,7 +2654,8 @@ public final class ReikoVoiceRouter {
                         throw new IllegalStateException("AudioRecord init failed");
                     }
                     if (usedSource == MediaRecorder.AudioSource.MIC
-                            && GboardVoiceSelectorSettings.isNoiseSuppressorEnabled(appCtx)) {
+                            && GboardVoiceSelectorSettings.isNoiseSuppressorEnabled(appCtx)
+                            && !ReikoNeuralDenoiser.isActiveAndReady(appCtx)) {
                         try {
                             if (NoiseSuppressor.isAvailable()) {
                                 ns = NoiseSuppressor.create(rec.getAudioSessionId());
@@ -2708,6 +2744,7 @@ public final class ReikoVoiceRouter {
                                 break;
                             }
                         }
+                        ReikoNeuralDenoiser.denoisePcm16InPlaceIfEnabled(appCtx, chunk, read);
                         pcmBytesTotal += read;
                         if (debugWavCapture != null && debugWavCapture.size() < maxDebugWavBytes) {
                             int toWrite = Math.min(read, maxDebugWavBytes - debugWavCapture.size());
