@@ -273,7 +273,7 @@ public final class GboardVoiceSelectorSettings {
     public static void ensureSyncedToDeviceStorage(Context context) {
         if (context == null) return;
         String mirror = readMirrorEngine(context);
-        if (!ENGINE_GIGAAM.equals(mirror) && !ENGINE_TINYASR.equals(mirror)) {
+        if (!ENGINE_GIGAAM.equals(mirror) && !ENGINE_TINYASR.equals(mirror) && !ENGINE_GOVORUN.equals(mirror)) {
             setActiveEngine(context, DEFAULT_VOICE_ENGINE);
         }
     }
@@ -307,21 +307,25 @@ public final class GboardVoiceSelectorSettings {
     public static String getActiveEngine(Context context) {
         if (context == null) return DEFAULT_VOICE_ENGINE;
         String mirror = readMirrorEngine(context);
-        if (ENGINE_TINYASR.equals(mirror) || ENGINE_GIGAAM.equals(mirror)) {
+        if (ENGINE_TINYASR.equals(mirror) || ENGINE_GIGAAM.equals(mirror) || ENGINE_GOVORUN.equals(mirror)) {
             return mirror;
         }
         SharedPreferences p = prefs(context);
         String prefVal = p != null ? p.getString(PREF_VOICE_ENGINE, null) : null;
         String resolved = ENGINE_TINYASR.equals(prefVal)
                 ? ENGINE_TINYASR
-                : (ENGINE_GIGAAM.equals(prefVal) ? ENGINE_GIGAAM : DEFAULT_VOICE_ENGINE);
+                : (ENGINE_GIGAAM.equals(prefVal)
+                        ? ENGINE_GIGAAM
+                        : (ENGINE_GOVORUN.equals(prefVal) ? ENGINE_GOVORUN : DEFAULT_VOICE_ENGINE));
         setActiveEngine(context, resolved);
         return resolved;
     }
 
     public static void setActiveEngine(Context context, String engine) {
         if (context == null) return;
-        String safe = ENGINE_TINYASR.equals(engine) ? ENGINE_TINYASR : ENGINE_GIGAAM;
+        String safe = ENGINE_TINYASR.equals(engine)
+                ? ENGINE_TINYASR
+                : (ENGINE_GOVORUN.equals(engine) ? ENGINE_GOVORUN : ENGINE_GIGAAM);
         writeMirrorEngine(context, safe);
         SharedPreferences p = prefs(context);
         if (p != null) {
@@ -984,17 +988,66 @@ public final class GboardVoiceSelectorSettings {
                 .apply();
     }
 
-    public static String getLocalLlmModel(Context context) {
-        if (context == null) return "qwen3_1_7b";
+    // === 29.52: Local LLM Vulkan GPU / CPU backend & crash guard ===
+    public static final String PREF_LOCAL_LLM_BACKEND = "pref_reiko_local_llm_backend";
+    public static final String LLM_BACKEND_VULKAN = "vulkan";
+    public static final String LLM_BACKEND_CPU = "cpu";
+    private static final String PREF_LLM_GPU_INIT_GUARD = "pref_reiko_llm_gpu_init_guard";
+    private static final String PREF_LLM_GPU_BLACKLISTED = "pref_reiko_llm_gpu_blacklisted";
+
+    public static String getLocalLlmBackend(Context context) {
+        if (context == null) return LLM_BACKEND_VULKAN;
         SharedPreferences p = prefs(context);
-        String v = p == null ? "qwen3_1_7b" : p.getString(PREF_LOCAL_LLM_MODEL, "qwen3_1_7b");
-        return (v == null || v.trim().isEmpty()) ? "qwen3_1_7b" : v;
+        String v = p == null ? LLM_BACKEND_VULKAN : p.getString(PREF_LOCAL_LLM_BACKEND, LLM_BACKEND_VULKAN);
+        return LLM_BACKEND_CPU.equals(v) ? LLM_BACKEND_CPU : LLM_BACKEND_VULKAN;
+    }
+
+    public static void setLocalLlmBackend(Context context, String backend) {
+        if (context == null) return;
+        String safe = LLM_BACKEND_CPU.equals(backend) ? LLM_BACKEND_CPU : LLM_BACKEND_VULKAN;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putString(PREF_LOCAL_LLM_BACKEND, safe).apply();
+    }
+
+    public static boolean isLocalLlmVulkanPreferred(Context context) {
+        return LLM_BACKEND_VULKAN.equals(getLocalLlmBackend(context));
+    }
+
+    public static boolean isLlmGpuInitGuardSet(Context context) {
+        if (context == null) return false;
+        SharedPreferences p = prefs(context);
+        return p != null && p.getBoolean(PREF_LLM_GPU_INIT_GUARD, false);
+    }
+
+    public static void setLlmGpuInitGuard(Context context, boolean inProgress) {
+        if (context == null) return;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putBoolean(PREF_LLM_GPU_INIT_GUARD, inProgress).commit();
+    }
+
+    public static boolean isLlmGpuBlacklisted(Context context) {
+        if (context == null) return false;
+        SharedPreferences p = prefs(context);
+        return p != null && p.getBoolean(PREF_LLM_GPU_BLACKLISTED, false);
+    }
+
+    public static void setLlmGpuBlacklisted(Context context, boolean blacklisted) {
+        if (context == null) return;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putBoolean(PREF_LLM_GPU_BLACKLISTED, blacklisted).apply();
+    }
+
+    public static String getLocalLlmModel(Context context) {
+        if (context == null) return "qwen35_08b_unimerge";
+        SharedPreferences p = prefs(context);
+        String v = p == null ? "qwen35_08b_unimerge" : p.getString(PREF_LOCAL_LLM_MODEL, "qwen35_08b_unimerge");
+        return (v == null || v.trim().isEmpty()) ? "qwen35_08b_unimerge" : v;
     }
 
     public static void setLocalLlmModel(Context context, String modelId) {
         if (context == null) return;
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putString(PREF_LOCAL_LLM_MODEL, modelId == null ? "qwen3_1_7b" : modelId).apply();
+        if (p != null) p.edit().putString(PREF_LOCAL_LLM_MODEL, modelId == null ? "qwen35_08b_unimerge" : modelId).apply();
     }
 
     public static String getLocalLlmEndpoint(Context context) {

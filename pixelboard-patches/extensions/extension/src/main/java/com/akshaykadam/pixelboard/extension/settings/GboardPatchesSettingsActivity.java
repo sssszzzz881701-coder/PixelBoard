@@ -3303,28 +3303,33 @@ public final class GboardPatchesSettingsActivity extends Activity
                     GboardVoiceSelectorSettings.ensureSyncedToDeviceStorage(ctx);
                     String active = GboardVoiceSelectorSettings.getActiveEngine(ctx);
                     boolean isTiny = GboardVoiceSelectorSettings.ENGINE_TINYASR.equals(active);
+                    boolean isGovorun = GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(active);
                     boolean twoPassOn = GboardVoiceSelectorSettings.isTinyAsrTwoPassEnabled(ctx);
                     int twoPassMinSec = GboardVoiceSelectorSettings.getTinyAsrTwoPassMinSec(ctx);
 
                     boolean tinyReady = com.akshaykadam.pixelboard.extension.govorun.ReikoTinyAsrManager.isModelReady(ctx);
                     boolean tinyNative = com.akshaykadam.pixelboard.extension.govorun.ReikoTinyAsrEngine.isNativeAvailable();
                     boolean gigaReady = ReikoGigaAmManager.isModelReady(ctx);
+                    boolean govInstalled = com.akshaykadam.pixelboard.extension.govorun.ReikoGovorunApiContract.isGovorunInstalled(ctx);
                     boolean vadReady = ReikoGigaAmManager.isVadReady(ctx);
                     boolean ruPunctReady = com.akshaykadam.pixelboard.extension.govorun.ReikoRuPunctManager.isModelReady(ctx);
                     boolean ruPunctOn = GboardVoiceSelectorSettings.isRuPunctEnabled(ctx);
 
-                    // 29.42: Clean 3-mode model with ZERO logical contradictions:
-                    //   "fast"   = TinyASR only (twoPass = false)
-                    //   "hybrid" = TinyASR -> GigaAM-v4 (twoPass = true)
-                    //   "exact"  = GigaAM-v4 only
-                    final String modeKey = !isTiny ? "exact" : (twoPassOn ? "hybrid" : "fast");
+                    // 29.53: 4-mode model (offline TinyASR / Hybrid / GigaAM-v4 + external Govorun):
+                    //   "fast"    = TinyASR only (twoPass = false)
+                    //   "hybrid"  = TinyASR -> GigaAM-v4 (twoPass = true)
+                    //   "exact"   = GigaAM-v4 only
+                    //   "govorun" = External Govorun service (com.govorun.lite)
+                    final String modeKey = isGovorun ? "govorun" : (!isTiny ? "exact" : (twoPassOn ? "hybrid" : "fast"));
                     boolean tinyRuIt = com.akshaykadam.pixelboard.extension.govorun.ReikoTinyAsrManager.isRuItInstalled(ctx);
                     final String tinyBrand = tinyRuIt ? "TinyASR-RU-IT" : "TinyASR";
                     final String modeLabel = "fast".equals(modeKey)
                             ? ("Быстрый · " + tinyBrand)
                             : ("hybrid".equals(modeKey)
                                     ? ("Гибридный · " + tinyBrand + " → GigaAM-v4")
-                                    : "Точный · GigaAM-v4");
+                                    : ("govorun".equals(modeKey)
+                                            ? "Говорун · внешний сервис"
+                                            : "Точный · GigaAM-v4"));
 
                     String minSecLabel = twoPassMinSec == 0 ? "На каждой фразе (превью TinyASR → финал GigaAM)"
                             : (twoPassMinSec == 5 ? "От 5 сек (рекомендуется)"
@@ -3336,7 +3341,9 @@ public final class GboardPatchesSettingsActivity extends Activity
 
                     boolean modeReady = "fast".equals(modeKey)
                             ? (tinyReady && tinyNative)
-                            : ("hybrid".equals(modeKey) ? (tinyReady && tinyNative && gigaReady) : gigaReady);
+                            : ("hybrid".equals(modeKey)
+                                    ? (tinyReady && tinyNative && gigaReady)
+                                    : ("govorun".equals(modeKey) ? govInstalled : gigaReady));
 
                     String statusSummary;
                     if ("fast".equals(modeKey)) {
@@ -3347,6 +3354,10 @@ public final class GboardPatchesSettingsActivity extends Activity
                         statusSummary = modeReady
                                 ? ("Готов ✓ · старт на TinyASR, фоновое уточнение GigaAM-v4 (" + minSecLabel + ").")
                                 : "Для гибридного режима нужны обе модели (TinyASR и GigaAM-v4) — проверь «Файлы моделей».";
+                    } else if ("govorun".equals(modeKey)) {
+                        statusSummary = modeReady
+                                ? "Готов ✓ · внешний сервис Говорун (com.govorun.lite): пунктуация, переносы и списки. GigaAM-v4 выгружена."
+                                : "Приложение Говорун (com.govorun.lite) не найдено на телефоне.";
                     } else {
                         statusSummary = modeReady
                                 ? ("Готов ✓ · максимум точности на русском" + (vadReady ? " · Silero VAD ✓" : "") + ".")
@@ -3362,7 +3373,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                     List<GboardPatchesSettingsContract.Row> modeRows = new ArrayList<GboardPatchesSettingsContract.Row>();
                     modeRows.add(new GboardPatchesSettingsContract.SelectorRow(
                             "Режим диктовки",
-                            "Выбери один из трёх режимов без конфликтов между движками.",
+                            "Выбери один из четырёх режимов (3 офлайн-движка или внешний Говорун).",
                             modeLabel,
                             true,
                             () -> showChoiceDialog(
@@ -3370,9 +3381,10 @@ public final class GboardPatchesSettingsActivity extends Activity
                                     new String[] {
                                             "Быстрый · " + tinyBrand + " (~46 МБ RAM, RU+EN+UK)",
                                             "Гибридный · " + tinyBrand + " → GigaAM-v4 (автоуточнение)",
-                                            "Точный · GigaAM-v4 (максимум точности RU)"
+                                            "Точный · GigaAM-v4 (максимум точности RU)",
+                                            "Говорун · внешний сервис" + (govInstalled ? " (установлен ✓)" : " (не установлен)")
                                     },
-                                    new String[] { "fast", "hybrid", "exact" },
+                                    new String[] { "fast", "hybrid", "exact", "govorun" },
                                     modeKey,
                                     null,
                                     null,
@@ -3386,6 +3398,13 @@ public final class GboardPatchesSettingsActivity extends Activity
                                             GboardVoiceSelectorSettings.setActiveEngine(ctx, GboardVoiceSelectorSettings.ENGINE_TINYASR);
                                             GboardVoiceSelectorSettings.setTinyAsrTwoPassEnabled(ctx, true);
                                             Toast.makeText(ctx, "Гибридный режим: " + tinyBrand + " → GigaAM-v4", Toast.LENGTH_SHORT).show();
+                                        } else if ("govorun".equals(val)) {
+                                            GboardVoiceSelectorSettings.setActiveEngine(ctx, GboardVoiceSelectorSettings.ENGINE_GOVORUN);
+                                            GboardVoiceSelectorSettings.setTinyAsrTwoPassEnabled(ctx, false);
+                                            com.akshaykadam.pixelboard.extension.govorun.ReikoGigaAmEngine.unloadNow(ctx);
+                                            Toast.makeText(ctx, govInstalled
+                                                    ? "Включён Говорун (внешний сервис) ✓"
+                                                    : "Выбран Говорун (установи com.govorun.lite)", Toast.LENGTH_SHORT).show();
                                         } else {
                                             GboardVoiceSelectorSettings.setActiveEngine(ctx, GboardVoiceSelectorSettings.ENGINE_GIGAAM);
                                             GboardVoiceSelectorSettings.setTinyAsrTwoPassEnabled(ctx, false);
@@ -3953,6 +3972,44 @@ public final class GboardPatchesSettingsActivity extends Activity
 
                     List<GboardPatchesSettingsContract.Row> modelRows = new ArrayList<GboardPatchesSettingsContract.Row>();
                     if (hasRuntime) {
+                        String curLlmBackend = GboardVoiceSelectorSettings.getLocalLlmBackend(ctx);
+                        boolean isLlmVulkan = GboardVoiceSelectorSettings.LLM_BACKEND_VULKAN.equals(curLlmBackend);
+                        boolean gpuBlacklisted = GboardVoiceSelectorSettings.isLlmGpuBlacklisted(ctx);
+                        String backendValueLabel = isLlmVulkan
+                                ? (gpuBlacklisted ? "CPU (автооткат после сбоя GPU)" : "GPU Adreno (Vulkan)")
+                                : "CPU (запасной)";
+                        modelRows.add(new GboardPatchesSettingsContract.SelectorRow(
+                                "Ускоритель LLM",
+                                "Adreno GPU (Vulkan) — быстрее и меньше нагрузка на CPU. При ошибках драйвера автоматически переключится на CPU.",
+                                backendValueLabel,
+                                true,
+                                () -> showChoiceDialog(
+                                        "Ускоритель локальной LLM",
+                                        new String[] {
+                                                "GPU Adreno (Vulkan, по умолчанию)",
+                                                "CPU (запасной режим)"
+                                        },
+                                        new String[] {
+                                                GboardVoiceSelectorSettings.LLM_BACKEND_VULKAN,
+                                                GboardVoiceSelectorSettings.LLM_BACKEND_CPU
+                                        },
+                                        curLlmBackend,
+                                        null,
+                                        null,
+                                        val -> {
+                                            if (!val.equals(curLlmBackend) || GboardVoiceSelectorSettings.isLlmGpuBlacklisted(ctx)) {
+                                                GboardVoiceSelectorSettings.setLocalLlmBackend(ctx, val);
+                                                GboardVoiceSelectorSettings.setLlmGpuBlacklisted(ctx, false);
+                                                GboardVoiceSelectorSettings.setLlmGpuInitGuard(ctx, false);
+                                                ReikoLocalLlmEngine.unloadAsync("backend_switch");
+                                                Toast.makeText(ctx,
+                                                        GboardVoiceSelectorSettings.LLM_BACKEND_VULKAN.equals(val)
+                                                                ? "LLM: GPU Adreno (Vulkan, с автооткатом на CPU)"
+                                                                : "LLM: CPU (запасной режим)",
+                                                        Toast.LENGTH_SHORT).show();
+                                                renderCurrentScreenSafely();
+                                            }
+                                        })));
                         String[][] mDefs = new String[][] {
                                 { "qwen35_08b_unimerge", "Uni-Merge-Qwen3.5-0.8B Q4_K_M (~582 МБ)", "Сверхкомпактная универсальная модель (Apache-2.0, 16-в-1). Минимум RAM и быстрый старт." },
                                 { "qwen3_1_7b", "Qwen3-1.7B Q4_0 (~1.06 ГБ)", "Оптимальный баланс скорости и качества русской правки. Работает с кнопкой И✨, оговорками и автоулучшением." },
@@ -4003,9 +4060,20 @@ public final class GboardPatchesSettingsActivity extends Activity
                                         }
                                     });
                                 }));
+                        if (llmDownloadingNow) {
+                            modelRows.add(new GboardPatchesSettingsContract.CommandRow(
+                                    "Отменить загрузку GGUF",
+                                    "Остановить скачивание и удалить временный файл .part.",
+                                    true,
+                                    () -> {
+                                        ReikoLocalLlmEngine.cancelDownload();
+                                        Toast.makeText(ctx, "Отменяю загрузку GGUF…", Toast.LENGTH_SHORT).show();
+                                        renderCurrentScreenSafely();
+                                    }));
+                        }
                     } else {
                         modelRows.add(new GboardPatchesSettingsContract.ActionRow(
-                                "GGUF-модели скрыты в лёгкой сборке (tiny)",
+                                "Нативный llama.cpp runtime недоступен",
                                 "В этом APK нет llama.cpp ради 120 FPS и экономии RAM. В каталог добавлена Uni-Merge-Qwen3.5-0.8B (~582 МБ, для ветки LLM_TEST или внешнего HTTP-сервера).",
                                 false,
                                 () -> {}));
@@ -4160,8 +4228,8 @@ public final class GboardPatchesSettingsActivity extends Activity
     private void showHeavyLlmWarningDialog(final Context ctx, final Runnable onConfirm) {
         postToDecorView(() -> {
             new AlertDialog.Builder(ctx)
-                    .setTitle("Тяжёлая локальная LLM")
-                    .setMessage("Локальная LLM вместе с GigaAM-v4 разгоняет память до ~3,1 ГБ, замедляет вставку на 9–12 с и может мешать диктовке или вызывать перезагрузку телефона.\n\nВключить на свой риск?")
+                    .setTitle("Включить локальную LLM?")
+                    .setMessage("Локальная нейросеть загружается по требованию (кнопка И✨ и оговорки) и выгружается после простоя.\n\n• Uni-Merge-Qwen3.5-0.8B (~582 МБ) на GPU Adreno (Vulkan) — самый лёгкий и быстрый вариант.\n• Модели 1.7B–2B требуют больше RAM и времени.\n\nПри ошибках драйвера GPU движок автоматически переключится на CPU.")
                     .setPositiveButton("Включить", (d, w) -> {
                         if (onConfirm != null) onConfirm.run();
                         renderCurrentScreenSafely();
@@ -4183,12 +4251,14 @@ public final class GboardPatchesSettingsActivity extends Activity
                     Context ctx = host != null && host.getContext() != null ? host.getContext() : fallbackCtx;
                     String activeEng = GboardVoiceSelectorSettings.getActiveEngine(ctx);
                     boolean isTiny = GboardVoiceSelectorSettings.ENGINE_TINYASR.equals(activeEng);
+                    boolean isGov = GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(activeEng);
 
                     List<GboardPatchesSettingsContract.StatusBlock> blocks = new ArrayList<GboardPatchesSettingsContract.StatusBlock>();
                     String pipeTinyName = com.akshaykadam.pixelboard.extension.govorun.ReikoTinyAsrManager.isRuItInstalled(ctx)
                             ? "TinyASR-RU-IT" : "TinyASR";
+                    String pipeActiveLabel = isGov ? "сейчас Говорун" : (isTiny ? ("сейчас " + pipeTinyName) : "сейчас GigaAM-v4");
                     blocks.add(new GboardPatchesSettingsContract.StatusBlock(
-                            "Схема работы конвейера (" + (isTiny ? ("сейчас " + pipeTinyName) : "сейчас GigaAM-v4") + ")",
+                            "Схема работы конвейера (" + pipeActiveLabel + ")",
                             "1. Микрофон → 2. Шумодав (только при MIC) → 3. Движок речи → 4. Пост-фильтр и словарь → 5. Пунктуация → 6. Локальная LLM (если включена).\nПункты ниже разделены на общие и специфичные только для GigaAM-v4.",
                             GboardPatchesSettingsContract.StatusTone.INFO));
 
@@ -4238,14 +4308,14 @@ public final class GboardPatchesSettingsActivity extends Activity
                             }));
                     commonRows.add(new GboardPatchesSettingsContract.SelectorRow(
                             "Модель нейро-шумодава",
-                            "GTCRN (~0.5 МБ) — сверхлёгкий; DPDFNet (~8.8 МБ) — сильнее режет шум улицы и кафе.",
+                            "GTCRN (~0.5 МБ) — лёгкий для улицы; DPDFNet (~8.8 МБ) — агрессивный для метро/кафе (в тишине может тишить голос).",
                             com.akshaykadam.pixelboard.extension.govorun.ReikoDenoiserManager.getDisplayName(curDenModel),
                             true,
                             () -> showChoiceDialog(
                                     "Модель нейро-шумодава",
                                     new String[] {
                                             "GTCRN (~0.5 МБ, лёгкий)",
-                                            "DPDFNet (~8.8 МБ, сильный)"
+                                            "DPDFNet (~8.8 МБ, сильный — только для шума)"
                                     },
                                     new String[] {
                                             GboardVoiceSelectorSettings.DENOISER_GTCRN,
@@ -4417,14 +4487,16 @@ public final class GboardPatchesSettingsActivity extends Activity
                 "3D-Speaker · только для GigaAM-v4",
                 host -> {
                     Context ctx = host != null && host.getContext() != null ? host.getContext() : fallbackCtx;
-                    boolean isTiny = GboardVoiceSelectorSettings.ENGINE_TINYASR.equals(GboardVoiceSelectorSettings.getActiveEngine(ctx));
+                    String svEngine = GboardVoiceSelectorSettings.getActiveEngine(ctx);
+                    boolean isGigaActive = GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(svEngine);
+                    String svEngineName = GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(svEngine) ? "Говорун" : "TinyASR";
                     List<GboardPatchesSettingsContract.StatusBlock> blocks = new ArrayList<GboardPatchesSettingsContract.StatusBlock>();
                     blocks.add(new GboardPatchesSettingsContract.StatusBlock(
                             "Связка с движком",
-                            isTiny
-                                    ? "Сейчас выбран TinyASR — отпечаток голоса 3D-Speaker работает только в связке с GigaAM-v4 и при TinyASR не проверяется."
+                            !isGigaActive
+                                    ? ("Сейчас выбран " + svEngineName + " — отпечаток голоса 3D-Speaker работает только в связке с GigaAM-v4.")
                                     : "Работает в связке с GigaAM-v4: отбрасывает чужие голоса на фоне по записанным образцам твоего голоса.",
-                            isTiny ? GboardPatchesSettingsContract.StatusTone.WARNING : GboardPatchesSettingsContract.StatusTone.INFO));
+                            !isGigaActive ? GboardPatchesSettingsContract.StatusTone.WARNING : GboardPatchesSettingsContract.StatusTone.INFO));
                     List<GboardPatchesSettingsContract.Section> secs = new ArrayList<GboardPatchesSettingsContract.Section>();
                     buildRootScreen();
                     secs.add(new GboardPatchesSettingsContract.Section("Настройки 3D-Speaker", liveSvGroupRows));
@@ -4592,21 +4664,25 @@ public final class GboardPatchesSettingsActivity extends Activity
         boolean tinyNativeOk = com.akshaykadam.pixelboard.extension.govorun.ReikoTinyAsrEngine.isNativeAvailable();
         String curEngine = GboardVoiceSelectorSettings.getActiveEngine(context);
         boolean isTinySelected = GboardVoiceSelectorSettings.ENGINE_TINYASR.equals(curEngine);
+        boolean isGovSelected = GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(curEngine);
+        boolean govReadyMain = com.akshaykadam.pixelboard.extension.govorun.ReikoGovorunApiContract.isGovorunInstalled(context);
         boolean tinyRuItRoot = com.akshaykadam.pixelboard.extension.govorun.ReikoTinyAsrManager.isRuItInstalled(context);
         String tinyNameRoot = tinyRuItRoot ? "TinyASR-RU-IT" : "TinyASR";
         ramblerRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Движок диктовки: " + (isTinySelected ? (tinyNameRoot + " (32 МБ)") : "GigaAM-v4 (248 МБ)"),
-                isTinySelected
-                        ? (tinyReadyMain
-                                ? (tinyNameRoot + " en-ru-uk (стриминг + 2-й проход, готова ✓).")
-                                : "Нажми ниже, чтобы скачать 32 МБ модель TinyASR-RU-IT.")
-                        : (gigaReadyMain ? "GigaAM-v4 RNN-T INT8 (готова офлайн ✓)." : "Модель GigaAM-v4 ещё не скачана (~248 МБ)."),
+                "Движок диктовки: " + (isGovSelected ? "Говорун (внешний)" : (isTinySelected ? (tinyNameRoot + " (32 МБ)") : "GigaAM-v4 (248 МБ)")),
+                isGovSelected
+                        ? (govReadyMain ? "Говорун (com.govorun.lite) подключён ✓." : "Говорун (com.govorun.lite) не установлен.")
+                        : (isTinySelected
+                                ? (tinyReadyMain
+                                        ? (tinyNameRoot + " en-ru-uk (стриминг + 2-й проход, готова ✓).")
+                                        : "Нажми ниже, чтобы скачать 32 МБ модель TinyASR-RU-IT.")
+                                : (gigaReadyMain ? "GigaAM-v4 RNN-T INT8 (готова офлайн ✓)." : "Модель GigaAM-v4 ещё не скачана (~248 МБ).")),
                 true,
                 () -> showChoiceDialog(
-                        "Выбор офлайн-движка диктовки",
-                        new String[] { tinyNameRoot + " (32 МБ, RU+EN)", "GigaAM-v4 (248 МБ, RU)" },
-                        new String[] { GboardVoiceSelectorSettings.ENGINE_TINYASR, GboardVoiceSelectorSettings.ENGINE_GIGAAM },
-                        isTinySelected ? GboardVoiceSelectorSettings.ENGINE_TINYASR : GboardVoiceSelectorSettings.ENGINE_GIGAAM,
+                        "Выбор движка диктовки",
+                        new String[] { tinyNameRoot + " (32 МБ, RU+EN)", "GigaAM-v4 (248 МБ, RU)", "Говорун (внешний сервис)" },
+                        new String[] { GboardVoiceSelectorSettings.ENGINE_TINYASR, GboardVoiceSelectorSettings.ENGINE_GIGAAM, GboardVoiceSelectorSettings.ENGINE_GOVORUN },
+                        isGovSelected ? GboardVoiceSelectorSettings.ENGINE_GOVORUN : (isTinySelected ? GboardVoiceSelectorSettings.ENGINE_TINYASR : GboardVoiceSelectorSettings.ENGINE_GIGAAM),
                         null,
                         null,
                         sel -> {
@@ -5131,16 +5207,18 @@ public final class GboardPatchesSettingsActivity extends Activity
         String curLlmModel = GboardVoiceSelectorSettings.getLocalLlmModel(context);
         engineVoiceRows.add(new GboardPatchesSettingsContract.ActionRow(
                 "Модель LLM: " + com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.describeModel(curLlmModel),
-                "Разовая докачка GGUF Q4_0 с HuggingFace (работает полностью офлайн).",
+                "Разовая докачка GGUF (Q4_K_M / Q4_0) с HuggingFace (работает полностью офлайн).",
                 true,
                 () -> showChoiceDialog(
                         "Модель локальной LLM (GGUF)",
                         new String[] {
+                                "Uni-Merge-Qwen3.5-0.8B (~582 МБ, GPU, рекомендуем)",
                                 "Qwen3-1.7B Q4_0 (~1.06 ГБ, баланс)",
                                 "Qwen3.5-2B Q4_0 (~1.21 ГБ, сильнее RU)",
                                 "Gemma 3 1B Q4 (~806 МБ, лёгкая)"
                         },
                         new String[] {
+                                com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.MODEL_QWEN35_08B_UNIMERGE,
                                 com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.MODEL_QWEN3_1_7B,
                                 com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.MODEL_QWEN35_2B,
                                 com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.MODEL_GEMMA3_1B
@@ -5150,6 +5228,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                         null,
                         selected -> {
                             GboardVoiceSelectorSettings.setLocalLlmModel(context, selected);
+                            com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.unloadAsync("model_switch");
                             renderCurrentScreenSafely();
                         })));
         boolean llmDownloaded = com.akshaykadam.pixelboard.extension.govorun.ReikoLocalLlmEngine.isModelDownloaded(context);
@@ -5896,10 +5975,10 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> aboutRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Версия сборки: (261231-1215-29.51-TINY) Рэйко",
+                "Версия сборки: (261231-1300-29.53-GPU) Рэйко",
                 "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
                 true,
-                () -> Toast.makeText(context, "Рэйко 261231-1215-29.51-TINY • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+                () -> Toast.makeText(context, "Рэйко 261231-1300-29.53-GPU • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
 
         // 0925-20: Clean thematic grouping + live 3-variant menu switcher (Табы / Хаб 2×2 / Аккордеон)
         String curLayout = GboardVoiceSelectorSettings.getSettingsLayout(context);
@@ -6399,17 +6478,21 @@ public final class GboardPatchesSettingsActivity extends Activity
             if ("voice".equals(curTab)) {
                 String activeEng = GboardVoiceSelectorSettings.getActiveEngine(context);
                 boolean isTiny = GboardVoiceSelectorSettings.ENGINE_TINYASR.equals(activeEng);
+                boolean isGovTab = GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(activeEng);
+                boolean govOk = com.akshaykadam.pixelboard.extension.govorun.ReikoGovorunApiContract.isGovorunInstalled(context);
                 boolean tinyOk = com.akshaykadam.pixelboard.extension.govorun.ReikoTinyAsrManager.isModelReady(context);
                 boolean tinyRuItTab = com.akshaykadam.pixelboard.extension.govorun.ReikoTinyAsrManager.isRuItInstalled(context);
                 String tinyTabName = tinyRuItTab ? "TinyASR-RU-IT" : "TinyASR";
                 boolean gigaOk = ReikoGigaAmManager.isModelReady(context);
                 List<GboardPatchesSettingsContract.Row> voiceMenuRows = new ArrayList<GboardPatchesSettingsContract.Row>();
                 voiceMenuRows.add(new GboardPatchesSettingsContract.NavigationRow(
-                        "Движки диктовки: " + (isTiny ? tinyTabName : "GigaAM-v4"),
-                        (isTiny
-                                ? ("Активна " + tinyTabName + " (" + (tinyOk ? "готова ✓" : "нужно скачать 32 МБ") + "). ")
-                                : ("Активна GigaAM-v4 (" + (gigaOk ? "готова ✓" : "нужно скачать 248 МБ") + "). "))
-                                + "Нажми, чтобы открыть выбор моделей тумблерами и пояснения.",
+                        "Движки диктовки: " + (isGovTab ? "Говорун" : (isTiny ? tinyTabName : "GigaAM-v4")),
+                        (isGovTab
+                                ? ("Активен Говорун (" + (govOk ? "установлен ✓" : "не установлен") + "). ")
+                                : (isTiny
+                                        ? ("Активна " + tinyTabName + " (" + (tinyOk ? "готова ✓" : "нужно скачать 32 МБ") + "). ")
+                                        : ("Активна GigaAM-v4 (" + (gigaOk ? "готова ✓" : "нужно скачать 248 МБ") + "). ")))
+                                + "Нажми, чтобы открыть выбор движков и файлов моделей.",
                         true,
                         () -> openReikoEnginesSubmenu(context)));
                 voiceMenuRows.add(new GboardPatchesSettingsContract.NavigationRow(
