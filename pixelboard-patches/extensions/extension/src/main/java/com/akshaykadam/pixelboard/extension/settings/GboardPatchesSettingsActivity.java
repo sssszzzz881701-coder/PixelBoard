@@ -3505,7 +3505,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                     List<GboardPatchesSettingsContract.Row> postRows = new ArrayList<GboardPatchesSettingsContract.Row>();
                     postRows.add(new GboardPatchesSettingsContract.SelectorRow(
                             "Ускоритель GigaAM-v4 (ONNX)",
-                            "CPU — надёжный режим по умолчанию. XNNPACK — экспериментальный ARM64 SIMD с автоматическим откатом на CPU.",
+                            "На чём работает GigaAM-v4: CPU — стабильно и без сюрпризов; XNNPACK — быстрее на ядрах телефона, при ошибке сам откатится на CPU.",
                             isXnnpack ? "XNNPACK (ARM64 SIMD, эксперимент)" : "CPU (надёжно)",
                             true,
                             () -> showChoiceDialog(
@@ -4068,9 +4068,11 @@ public final class GboardPatchesSettingsActivity extends Activity
                                 : "CPU (запасной)";
                         modelRows.add(new GboardPatchesSettingsContract.SelectorRow(
                                 "Ускоритель LLM",
-                                "Adreno GPU (Vulkan) — быстрее и меньше нагрузка на CPU. При ошибках драйвера автоматически переключится на CPU.",
+                                isLocalMode
+                                        ? "Adreno GPU (Vulkan) — быстрее и меньше нагрузка на CPU. При сбое сам откатится на CPU."
+                                        : "Неактивно: включи режим «Локальная GGUF-модель» выше.",
                                 backendValueLabel,
-                                true,
+                                isLocalMode,
                                 () -> showChoiceDialog(
                                         "Ускоритель локальной LLM",
                                         new String[] {
@@ -4124,19 +4126,28 @@ public final class GboardPatchesSettingsActivity extends Activity
                                     }));
                         }
                         boolean llmDownloadingNow = ReikoLocalLlmEngine.isDownloading();
+                        int llmDlPct = ReikoLocalLlmEngine.getDownloadProgressPct();
                         modelRows.add(new GboardPatchesSettingsContract.CommandRow(
                                 activeDownloaded
                                         ? "Активная модель уже на диске ✓"
-                                        : (llmDownloadingNow ? "Идёт загрузка GGUF…" : ("Скачать выбранную GGUF-модель (" + ReikoLocalLlmEngine.describeModel(curModel) + ")")),
+                                        : (llmDownloadingNow
+                                                ? ("Загрузка GGUF: " + llmDlPct + "%…")
+                                                : ("Скачать выбранную GGUF-модель (" + ReikoLocalLlmEngine.describeModel(curModel) + ")")),
                                 llmDownloadingNow
-                                        ? "Дождись окончания текущей загрузки."
-                                        : "Разовая загрузка с HuggingFace (нативный llama.cpp готов ✓).",
-                                !activeDownloaded && !llmDownloadingNow,
+                                        ? "Дождись окончания текущей загрузки (прогресс обновляется прямо здесь)."
+                                        : (isLocalMode
+                                                ? "Разовая загрузка с HuggingFace (нативный llama.cpp готов ✓)."
+                                                : "Сначала выбери режим «Локальная GGUF-модель» выше."),
+                                isLocalMode && !activeDownloaded && !llmDownloadingNow,
                                 () -> {
                                     Toast.makeText(ctx, "Загрузка " + ReikoLocalLlmEngine.describeModel(curModel) + "…", Toast.LENGTH_SHORT).show();
                                     ReikoLocalLlmEngine.downloadActiveModelAsync(ctx, new ReikoLocalLlmEngine.DownloadListener() {
+                                        int lastUiPct = -1;
                                         @Override public void onProgress(int pct, long doneMb, long totalMb) {
-                                            if (pct % 25 == 0) Toast.makeText(ctx, "Загрузка LLM: " + pct + "% (" + doneMb + "/" + totalMb + " МБ)", Toast.LENGTH_SHORT).show();
+                                            if (pct == 100 || pct - lastUiPct >= 5) {
+                                                lastUiPct = pct;
+                                                renderCurrentScreenSafely();
+                                            }
                                         }
                                         @Override public void onComplete(java.io.File modelFile) {
                                             Toast.makeText(ctx, "Модель LLM готова ✓", Toast.LENGTH_LONG).show();
@@ -4353,38 +4364,34 @@ public final class GboardPatchesSettingsActivity extends Activity
                     List<GboardPatchesSettingsContract.Row> commonRows = new ArrayList<GboardPatchesSettingsContract.Row>();
                     boolean rpReadyPipe = com.akshaykadam.pixelboard.extension.govorun.ReikoRuPunctManager.isModelReady(ctx);
                     boolean rpOnPipe = GboardVoiceSelectorSettings.isRuPunctEnabled(ctx);
-                    commonRows.add(new GboardPatchesSettingsContract.CommandRow(
-                            "Нейропунктуация RuPunct (29 МБ, ~30 мс): "
-                                    + (rpReadyPipe ? (rpOnPipe ? "ВКЛ ✓" : "ВЫКЛ") : "не скачана"),
-                            rpReadyPipe
-                                    ? "По умолчанию выкл (TinyASR-RU-IT и GigaAM-v4 сами ставят знаки). Нажми, чтобы переключить."
-                                    : "Опциональная модель пунктуации (выкл по умолчанию). Нажми, чтобы скачать (~29 МБ).",
-                            true,
-                            () -> {
-                                if (!com.akshaykadam.pixelboard.extension.govorun.ReikoRuPunctManager.isModelReady(ctx)) {
-                                    ReikoVoiceRouter.triggerRuPunctDownload(ctx, this::renderCurrentScreenSafely);
-                                } else {
-                                    boolean next = !GboardVoiceSelectorSettings.isRuPunctEnabled(ctx);
+                    if (rpReadyPipe) {
+                        commonRows.add(new GboardPatchesSettingsContract.ToggleRow(
+                                "Нейропунктуация RuPunct (29 МБ, ~30 мс)",
+                                "По умолчанию выкл (TinyASR-RU-IT и GigaAM-v4 сами ставят знаки).",
+                                true,
+                                rpOnPipe,
+                                next -> {
                                     GboardVoiceSelectorSettings.setRuPunctEnabled(ctx, next);
                                     Toast.makeText(ctx, next ? "Нейропунктуация RuPunct включена ✓" : "Нейропунктуация RuPunct выключена", Toast.LENGTH_SHORT).show();
                                     renderCurrentScreenSafely();
-                                }
-                            }));
+                                }));
+                    } else {
+                        commonRows.add(new GboardPatchesSettingsContract.CommandRow(
+                                "Скачать RuPunct (~29 МБ)",
+                                "Опциональная модель пунктуации (выкл по умолчанию).",
+                                true,
+                                () -> ReikoVoiceRouter.triggerRuPunctDownload(ctx, this::renderCurrentScreenSafely)));
+                    }
                     final String curDenModel = GboardVoiceSelectorSettings.getNeuralDenoiserModel(ctx);
                     final boolean denActiveReady = com.akshaykadam.pixelboard.extension.govorun.ReikoDenoiserManager.isModelReady(ctx, curDenModel);
                     final boolean denOnPipe = GboardVoiceSelectorSettings.isNeuralDenoiserEnabled(ctx);
-                    commonRows.add(new GboardPatchesSettingsContract.CommandRow(
-                            "Нейро-шумодав (" + com.akshaykadam.pixelboard.extension.govorun.ReikoDenoiserManager.getDisplayName(curDenModel) + "): "
-                                    + (denActiveReady ? (denOnPipe ? "ВКЛ ✓" : "ВЫКЛ") : "не скачан"),
-                            denActiveReady
-                                    ? "Нажми, чтобы переключить. Очищает речь от шума улицы/ветра до распознавания (авто-откат при сбое)."
-                                    : "Нажми, чтобы скачать выбранную модель нейро-шумодава и включить очистку речи.",
-                            true,
-                            () -> {
-                                if (!com.akshaykadam.pixelboard.extension.govorun.ReikoDenoiserManager.isModelReady(ctx, curDenModel)) {
-                                    ReikoVoiceRouter.triggerDenoiserDownload(ctx, curDenModel, this::renderCurrentScreenSafely);
-                                } else {
-                                    boolean next = !GboardVoiceSelectorSettings.isNeuralDenoiserEnabled(ctx);
+                    if (denActiveReady) {
+                        commonRows.add(new GboardPatchesSettingsContract.ToggleRow(
+                                "Нейро-шумодав (" + com.akshaykadam.pixelboard.extension.govorun.ReikoDenoiserManager.getDisplayName(curDenModel) + ")",
+                                "Очищает речь от шума улицы/ветра до распознавания (авто-откат при сбое).",
+                                true,
+                                denOnPipe,
+                                next -> {
                                     GboardVoiceSelectorSettings.setNeuralDenoiserEnabled(ctx, next);
                                     com.akshaykadam.pixelboard.extension.govorun.ReikoNeuralDenoiser.resetSessionFailure();
                                     if (!next) {
@@ -4392,12 +4399,19 @@ public final class GboardPatchesSettingsActivity extends Activity
                                     }
                                     Toast.makeText(ctx, next ? "Нейро-шумодав включён ✓" : "Нейро-шумодав выключен", Toast.LENGTH_SHORT).show();
                                     renderCurrentScreenSafely();
-                                }
-                            }));
+                                }));
+                    } else {
+                        commonRows.add(new GboardPatchesSettingsContract.CommandRow(
+                                "Скачать шумодав " + com.akshaykadam.pixelboard.extension.govorun.ReikoDenoiserManager.getDisplayName(curDenModel),
+                                "Скачает выбранную модель нейро-шумодава и включит очистку речи.",
+                                true,
+                                () -> ReikoVoiceRouter.triggerDenoiserDownload(ctx, curDenModel, this::renderCurrentScreenSafely)));
+                    }
                     commonRows.add(new GboardPatchesSettingsContract.SelectorRow(
                             "Модель нейро-шумодава",
                             "GTCRN (~0.5 МБ) — лёгкий для улицы; DPDFNet (~8.8 МБ) — агрессивный для метро/кафе (в тишине может тишить голос).",
-                            com.akshaykadam.pixelboard.extension.govorun.ReikoDenoiserManager.getDisplayName(curDenModel),
+                            com.akshaykadam.pixelboard.extension.govorun.ReikoDenoiserManager.getDisplayName(curDenModel)
+                                    + (denActiveReady ? " · готова ✓" : " · не скачана"),
                             true,
                             () -> showChoiceDialog(
                                     "Модель нейро-шумодава",
@@ -5135,16 +5149,36 @@ public final class GboardPatchesSettingsActivity extends Activity
                     GboardVoiceSelectorSettings.setVadNsEnabled(context, value);
                     renderCurrentScreenSafely();
                 }));
-        boolean autoCopyMissedOn = GboardVoiceSelectorSettings.isAutoCopyMissedToClipboard(context);
-        engineVoiceRows.add(new GboardPatchesSettingsContract.ToggleRow(
-                "Автокопирование в буфер при срыве",
-                "Если клавиатура свернулась или текст не успел в поле, он копируется во временный буфер (чип в тулбаре).",
+        final String clipBackupMode = GboardVoiceSelectorSettings.getClipboardBackupMode(context);
+        String clipBackupLabel = GboardVoiceSelectorSettings.CLIP_BACKUP_ALWAYS_ON_HIDE.equals(clipBackupMode)
+                ? "Дублировать при сворачивании"
+                : (GboardVoiceSelectorSettings.CLIP_BACKUP_DRAFTS_ONLY.equals(clipBackupMode)
+                        ? "Только в черновики голоса"
+                        : "Только если не вставилось");
+        engineVoiceRows.add(new GboardPatchesSettingsContract.SelectorRow(
+                "Резервное копирование в буфер",
+                "По умолчанию не засоряет системный буфер обмена, если текст успешно вставился в поле.",
+                clipBackupLabel,
                 true,
-                autoCopyMissedOn,
-                value -> {
-                    GboardVoiceSelectorSettings.setAutoCopyMissedToClipboard(context, value);
-                    renderCurrentScreenSafely();
-                }));
+                () -> showChoiceDialog(
+                        "Резервное копирование в буфер",
+                        new String[] {
+                                "Только если не вставилось (по умолчанию)",
+                                "Дублировать при сворачивании клавиатуры",
+                                "Только в черновики голоса (не трогать буфер)"
+                        },
+                        new String[] {
+                                GboardVoiceSelectorSettings.CLIP_BACKUP_FAILED_ONLY,
+                                GboardVoiceSelectorSettings.CLIP_BACKUP_ALWAYS_ON_HIDE,
+                                GboardVoiceSelectorSettings.CLIP_BACKUP_DRAFTS_ONLY
+                        },
+                        clipBackupMode,
+                        null,
+                        null,
+                        val -> {
+                            GboardVoiceSelectorSettings.setClipboardBackupMode(context, val);
+                            renderCurrentScreenSafely();
+                        })));
         boolean headsetLeOn = GboardVoiceSelectorSettings.isHeadsetLeEnabled(context);
         soundHeadsetRows.add(new GboardPatchesSettingsContract.ToggleRow(
                 "OnePlus Buds Pro 4 (LE Audio / гарнитура)",
@@ -6063,10 +6097,10 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> aboutRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Версия сборки: (270101-1220-29.61-GPU) Рэйко",
+                "Версия сборки: (270101-1955-29.62-GPU) Рэйко",
                 "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
                 true,
-                () -> Toast.makeText(context, "Рэйко 270101-1220-29.61-GPU • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+                () -> Toast.makeText(context, "Рэйко 270101-1955-29.62-GPU • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
 
         // 0925-20: Clean thematic grouping + live 3-variant menu switcher (Табы / Хаб 2×2 / Аккордеон)
         String curLayout = GboardVoiceSelectorSettings.getSettingsLayout(context);

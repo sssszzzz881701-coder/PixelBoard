@@ -81,6 +81,10 @@ public final class GboardVoiceSelectorSettings {
     public static final String CLOUD_LINE_ONE = "1line";
     public static final String CLOUD_LINE_TWO = "2line";
     public static final String PREF_AUTO_COPY_MISSED_TO_CLIPBOARD = "pref_reiko_auto_copy_missed_to_clipboard";
+    public static final String PREF_CLIPBOARD_BACKUP_MODE = "pref_reiko_clipboard_backup_mode";
+    public static final String CLIP_BACKUP_FAILED_ONLY = "failed_only";
+    public static final String CLIP_BACKUP_ALWAYS_ON_HIDE = "always_on_hide";
+    public static final String CLIP_BACKUP_DRAFTS_ONLY = "drafts_only";
     private static final String PREF_FLUID_PILL_MODE = "reiko_fluid_pill_mode";
     public static final String FLUID_PILL_TIMER = "timer";
     public static final String FLUID_PILL_WORDS_MODEL = "words_model";
@@ -851,7 +855,33 @@ public final class GboardVoiceSelectorSettings {
     public static void setAutoCopyMissedToClipboard(Context context, boolean enabled) {
         if (context == null) return;
         SharedPreferences p = prefs(context);
-        if (p != null) p.edit().putBoolean(PREF_AUTO_COPY_MISSED_TO_CLIPBOARD, enabled).apply();
+        if (p != null) p.edit().putBoolean(PREF_AUTO_COPY_MISSED_TO_CLIPBOARD, enabled)
+                .putString(PREF_CLIPBOARD_BACKUP_MODE, enabled ? CLIP_BACKUP_FAILED_ONLY : CLIP_BACKUP_DRAFTS_ONLY).apply();
+    }
+
+    public static String getClipboardBackupMode(Context context) {
+        if (context == null) return CLIP_BACKUP_FAILED_ONLY;
+        SharedPreferences p = prefs(context);
+        if (p == null) return CLIP_BACKUP_FAILED_ONLY;
+        if (!p.contains(PREF_CLIPBOARD_BACKUP_MODE)) {
+            return p.getBoolean(PREF_AUTO_COPY_MISSED_TO_CLIPBOARD, true)
+                    ? CLIP_BACKUP_FAILED_ONLY : CLIP_BACKUP_DRAFTS_ONLY;
+        }
+        String v = p.getString(PREF_CLIPBOARD_BACKUP_MODE, CLIP_BACKUP_FAILED_ONLY);
+        if (CLIP_BACKUP_ALWAYS_ON_HIDE.equals(v) || CLIP_BACKUP_DRAFTS_ONLY.equals(v)) return v;
+        return CLIP_BACKUP_FAILED_ONLY;
+    }
+
+    public static void setClipboardBackupMode(Context context, String mode) {
+        if (context == null) return;
+        String safe = (CLIP_BACKUP_ALWAYS_ON_HIDE.equals(mode) || CLIP_BACKUP_DRAFTS_ONLY.equals(mode))
+                ? mode : CLIP_BACKUP_FAILED_ONLY;
+        SharedPreferences p = prefs(context);
+        if (p != null) {
+            p.edit().putString(PREF_CLIPBOARD_BACKUP_MODE, safe)
+                    .putBoolean(PREF_AUTO_COPY_MISSED_TO_CLIPBOARD, !CLIP_BACKUP_DRAFTS_ONLY.equals(safe))
+                    .apply();
+        }
     }
 
     public static String getFluidPillMode(Context context) {

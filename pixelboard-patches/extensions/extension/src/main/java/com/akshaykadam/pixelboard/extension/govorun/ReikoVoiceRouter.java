@@ -1930,12 +1930,45 @@ public final class ReikoVoiceRouter {
                                     GboardTrackpadRuntime.getCurrentIme(), rawTrimmed, trimmed, swipeMode);
                         }
                         if (backupOnHide) {
-                            ReikoVoiceDraftStore.addDraft(appCtx, trimmed);
-                            boolean copied = copyMissedTextToClipboard(appCtx, trimmed);
-                            try {
-                                ReikoVoiceLogger.logEvent(appCtx, "DRAFT", "saved_after_kb_hidden",
-                                        new JSONObject().put("len", trimmed.length()).put("clip", copied));
-                            } catch (Throwable ignored) {}
+                            final String clipMode = GboardVoiceSelectorSettings.getClipboardBackupMode(appCtx);
+                            if (GboardVoiceSelectorSettings.CLIP_BACKUP_ALWAYS_ON_HIDE.equals(clipMode)) {
+                                ReikoVoiceDraftStore.addDraft(appCtx, trimmed);
+                                boolean copied = copyMissedTextToClipboard(appCtx, trimmed);
+                                try {
+                                    ReikoVoiceLogger.logEvent(appCtx, "DRAFT", "saved_after_kb_hidden",
+                                            new JSONObject().put("len", trimmed.length()).put("clip", copied).put("mode", clipMode));
+                                } catch (Throwable ignored) {}
+                            } else if (GboardVoiceSelectorSettings.CLIP_BACKUP_DRAFTS_ONLY.equals(clipMode)) {
+                                ReikoVoiceDraftStore.addDraft(appCtx, trimmed);
+                                try {
+                                    ReikoVoiceLogger.logEvent(appCtx, "DRAFT", "saved_after_kb_hidden",
+                                            new JSONObject().put("len", trimmed.length()).put("clip", false).put("mode", clipMode));
+                                } catch (Throwable ignored) {}
+                            } else {
+                                // 29.62: Verify commit actually landed before touching clipboard (skip password fields).
+                                boolean verified = true;
+                                try {
+                                    String tailNeedle = finalOut.length() > 16
+                                            ? finalOut.substring(finalOut.length() - 16) : finalOut;
+                                    CharSequence after = ic.getTextBeforeCursor(Math.min(finalOut.length() + 8, 80), 0);
+                                    if (after != null && after.length() > 0 && !after.toString().contains(tailNeedle)) {
+                                        verified = false;
+                                    }
+                                } catch (Throwable ignored) {}
+                                if (!verified) {
+                                    ReikoVoiceDraftStore.addDraft(appCtx, trimmed);
+                                    boolean copied = copyMissedTextToClipboard(appCtx, trimmed);
+                                    try {
+                                        ReikoVoiceLogger.logEvent(appCtx, "DRAFT", "saved_verify_mismatch",
+                                                new JSONObject().put("len", trimmed.length()).put("clip", copied).put("mode", clipMode));
+                                    } catch (Throwable ignored) {}
+                                } else {
+                                    try {
+                                        ReikoVoiceLogger.logEvent(appCtx, "DRAFT", "clip_skipped_verified",
+                                                new JSONObject().put("len", trimmed.length()).put("clip", false).put("mode", clipMode));
+                                    } catch (Throwable ignored) {}
+                                }
+                            }
                         }
                     }
                 } else {
@@ -2122,6 +2155,11 @@ public final class ReikoVoiceRouter {
                 double sumSq = 0.0;
                 long sampleCount = 0L;
                 long audioStartMs = 0L;
+                final boolean debugWavOn = ReikoAudioDebugStore.isEnabled(appCtx);
+                final ByteArrayOutputStream govWavBuf = debugWavOn ? new ByteArrayOutputStream(65536) : null;
+                if (debugWavOn) {
+                    synchronized (GOV_DBG_WAV_LOCK) { govDebugWavRaw = null; govDebugWavDurMs = 0L; govDebugWavRms = 0; }
+                }
                 final java.util.concurrent.LinkedBlockingQueue<byte[]> tinyPreviewQ =
                         wantTinyPreview ? new java.util.concurrent.LinkedBlockingQueue<byte[]>(128) : null;
                 final java.util.concurrent.atomic.AtomicBoolean tinyPreviewAlive =
@@ -2202,6 +2240,9 @@ public final class ReikoVoiceRouter {
                     while (LISTENING.get() && sessionId.equals(activeSessionId)) {
                         int read = rec.read(chunk, 0, chunk.length);
                         if (read > 0) {
+                            if (govWavBuf != null && govWavBuf.size() + read <= GOV_MAX_DEBUG_WAV_BYTES) {
+                                govWavBuf.write(chunk, 0, read);
+                            }
                             if (tinyPreviewQ != null && tinyPreviewAlive.get()) {
                                 byte[] copy = new byte[read];
                                 System.arraycopy(chunk, 0, copy, 0, read);
@@ -2273,6 +2314,18 @@ public final class ReikoVoiceRouter {
                     }
                     int rms = sampleCount > 0L ? (int) Math.sqrt(sumSq / sampleCount) : 0;
                     long durMs = audioStartMs > 0L ? (SystemClock.uptimeMillis() - audioStartMs) : 0L;
+                    if (govWavBuf != null && govWavBuf.size() > 0) {
+                        byte[] captured = govWavBuf.toByteArray();
+                        if (CANCELLED.get()) {
+                            ReikoAudioDebugStore.saveSample(appCtx, captured, captured.length, durMs, rms, "", true);
+                        } else {
+                            synchronized (GOV_DBG_WAV_LOCK) {
+                                govDebugWavRaw = captured;
+                                govDebugWavDurMs = durMs;
+                                govDebugWavRms = rms;
+                            }
+                        }
+                    }
                     try {
                         JSONObject d = new JSONObject()
                                 .put("bytes", totalBytes)
@@ -2521,6 +2574,11 @@ public final class ReikoVoiceRouter {
     // 29.56: Govorun 2 continuous cloud-preview buffer (Tap mode)
     private static final Object GOVORUN_BUF_LOCK = new Object();
     private static final StringBuilder GOVORUN_SESSION_BUF = new StringBuilder();
+    private static final Object GOV_DBG_WAV_LOCK = new Object();
+    private static byte[] govDebugWavRaw = null;
+    private static long govDebugWavDurMs = 0L;
+    private static int govDebugWavRms = 0;
+    private static final int GOV_MAX_DEBUG_WAV_BYTES = 5760000; // 180s @ 16kHz PCM16 mono
     private static volatile boolean govorunPendingStop = false;
     private static volatile boolean govorunContinuousActive = false;
     private static Runnable govorunFlushTimeoutRunnable = null;
@@ -2586,6 +2644,20 @@ public final class ReikoVoiceRouter {
                                 .put("post_filter", postFiltered)
                                 .put("reason", reason));
             } catch (Throwable ignored) {}
+            final byte[] dbgRaw;
+            final long dbgDur;
+            final int dbgRms;
+            synchronized (GOV_DBG_WAV_LOCK) {
+                dbgRaw = govDebugWavRaw;
+                dbgDur = govDebugWavDurMs;
+                dbgRms = govDebugWavRms;
+                govDebugWavRaw = null;
+                govDebugWavDurMs = 0L;
+                govDebugWavRms = 0;
+            }
+            if (dbgRaw != null && dbgRaw.length > 0 && ReikoAudioDebugStore.isEnabled(appCtx)) {
+                ReikoAudioDebugStore.saveSample(appCtx, dbgRaw, dbgRaw.length, dbgDur, dbgRms, finalCommit, false);
+            }
             if (!finalCommit.isEmpty()) {
                 commitTextOrToast(appCtx, finalCommit);
             }

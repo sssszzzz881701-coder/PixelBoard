@@ -663,9 +663,9 @@ public final class ReikoBackspace2dController {
                     int padV = Math.round(8f * d);
                     tv.setPadding(padH, padV, padH, padV);
                     GradientDrawable bg = new GradientDrawable();
-                    bg.setColor(0xFF1A1526);
-                    bg.setCornerRadius(18f * d);
-                    bg.setStroke(Math.max(1, Math.round(1.3f * d)), 0xCCD48CE8);
+                    bg.setColor(0xF0151122);
+                    bg.setCornerRadius(20f * d);
+                    bg.setStroke(Math.max(1, Math.round(1.6f * d)), 0xE6C68EFF);
                     tv.setBackground(bg);
                     host.addView(tv, new android.widget.FrameLayout.LayoutParams(
                             android.view.ViewGroup.LayoutParams.MATCH_PARENT,
