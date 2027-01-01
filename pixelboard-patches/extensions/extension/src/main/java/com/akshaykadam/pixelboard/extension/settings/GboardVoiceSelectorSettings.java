@@ -64,6 +64,10 @@ public final class GboardVoiceSelectorSettings {
     public static final String AUDIO_SOURCE_MIC = "mic";
     public static final String PREF_GIGAAM_NS_ENABLED = "reiko_gigaam_ns_enabled";
     public static final String PREF_POST_FILTER_ENABLED = "reiko_post_filter_enabled";
+    // 29.61: Granular local post-processing & formatting toggles
+    public static final String PREF_POST_FILTER_GOVORUN_ENABLED = "reiko_post_filter_govorun_enabled";
+    public static final String PREF_AUTO_LISTS_ENABLED = "reiko_auto_lists_enabled";
+    public static final String PREF_CAPITALIZE_SENTENCES_ENABLED = "reiko_capitalize_sentences_enabled";
     public static final String PREF_CUSTOM_DICT = "reiko_custom_dict";
     public static final String PREF_CLOUD_SOFTNESS = "pref_reiko_cloud_softness";
     public static final String PREF_CLOUD_VIOLET = "pref_reiko_cloud_violet";
@@ -688,6 +692,42 @@ public final class GboardVoiceSelectorSettings {
         if (context == null) return;
         SharedPreferences p = prefs(context);
         if (p != null) p.edit().putBoolean(PREF_POST_FILTER_ENABLED, enabled).apply();
+    }
+
+    public static boolean isPostFilterForGovorunEnabled(Context context) {
+        if (context == null) return true;
+        SharedPreferences p = prefs(context);
+        return p == null || p.getBoolean(PREF_POST_FILTER_GOVORUN_ENABLED, true);
+    }
+
+    public static void setPostFilterForGovorunEnabled(Context context, boolean enabled) {
+        if (context == null) return;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putBoolean(PREF_POST_FILTER_GOVORUN_ENABLED, enabled).apply();
+    }
+
+    public static boolean isAutoListsEnabled(Context context) {
+        if (context == null) return true;
+        SharedPreferences p = prefs(context);
+        return p == null || p.getBoolean(PREF_AUTO_LISTS_ENABLED, true);
+    }
+
+    public static void setAutoListsEnabled(Context context, boolean enabled) {
+        if (context == null) return;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putBoolean(PREF_AUTO_LISTS_ENABLED, enabled).apply();
+    }
+
+    public static boolean isCapitalizeSentencesEnabled(Context context) {
+        if (context == null) return true;
+        SharedPreferences p = prefs(context);
+        return p == null || p.getBoolean(PREF_CAPITALIZE_SENTENCES_ENABLED, true);
+    }
+
+    public static void setCapitalizeSentencesEnabled(Context context, boolean enabled) {
+        if (context == null) return;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putBoolean(PREF_CAPITALIZE_SENTENCES_ENABLED, enabled).apply();
     }
 
     public static String getCustomDict(Context context) {

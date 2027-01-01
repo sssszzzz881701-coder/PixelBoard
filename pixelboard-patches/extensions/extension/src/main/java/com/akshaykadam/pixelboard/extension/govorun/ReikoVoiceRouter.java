@@ -2032,9 +2032,16 @@ public final class ReikoVoiceRouter {
                     if (sid != null && activeSessionId != null && !sid.equals(activeSessionId)) return;
                     if (isDirectGov) {
                         if (text != null && !text.trim().isEmpty()) {
-                            commitTextOrToast(appCtx, text.trim() + " ");
-                            int wc = countWordsSimple(text);
-                            ReikoFluidCloudController.updateLiveStats(appCtx, wc, "Говорун 2");
+                            String outText = text.trim();
+                            if (GboardVoiceSelectorSettings.isPostFilterEnabled(appCtx)
+                                    && GboardVoiceSelectorSettings.isPostFilterForGovorunEnabled(appCtx)) {
+                                outText = ReikoTextCorrector.applyPostFilter(appCtx, outText);
+                            }
+                            if (!outText.isEmpty()) {
+                                commitTextOrToast(appCtx, outText + " ");
+                                int wc = countWordsSimple(outText);
+                                ReikoFluidCloudController.updateLiveStats(appCtx, wc, "Говорун 2");
+                            }
                         }
                         return;
                     }
@@ -2564,11 +2571,24 @@ public final class ReikoVoiceRouter {
         }
         ReikoVoicePillOverlay.hide();
         if (!CANCELLED.get() && !toCommit.isEmpty() && appCtx != null) {
+            String finalCommit = toCommit;
+            boolean postFiltered = false;
+            if (GboardVoiceSelectorSettings.isPostFilterEnabled(appCtx)
+                    && GboardVoiceSelectorSettings.isPostFilterForGovorunEnabled(appCtx)) {
+                finalCommit = ReikoTextCorrector.applyPostFilter(appCtx, toCommit);
+                postFiltered = true;
+            }
             try {
                 ReikoVoiceLogger.logEvent(appCtx, "CB", "govorun_buffer_commit",
-                        new JSONObject().put("len", toCommit.length()).put("reason", reason));
+                        new JSONObject()
+                                .put("len", finalCommit.length())
+                                .put("raw_len", toCommit.length())
+                                .put("post_filter", postFiltered)
+                                .put("reason", reason));
             } catch (Throwable ignored) {}
-            commitTextOrToast(appCtx, toCommit);
+            if (!finalCommit.isEmpty()) {
+                commitTextOrToast(appCtx, finalCommit);
+            }
         }
     }
 

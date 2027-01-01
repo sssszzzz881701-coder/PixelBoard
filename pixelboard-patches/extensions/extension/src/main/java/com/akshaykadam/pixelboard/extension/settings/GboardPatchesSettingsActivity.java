@@ -3791,11 +3791,38 @@ public final class GboardPatchesSettingsActivity extends Activity
                     List<GboardPatchesSettingsContract.Row> ctrlRows = new ArrayList<GboardPatchesSettingsContract.Row>();
                     ctrlRows.add(new GboardPatchesSettingsContract.ToggleRow(
                             "Применять словарь и пост-фильтр (0 мс)",
-                            "Мгновенные автозамены после TinyASR и GigaAM + hotwords для GigaAM-v4.",
+                            "Мгновенные автозамены после TinyASR, GigaAM и (если включено ниже) Говоруна 2 + hotwords для GigaAM-v4.",
                             true,
                             GboardVoiceSelectorSettings.isPostFilterEnabled(ctx),
                             checked -> {
                                 GboardVoiceSelectorSettings.setPostFilterEnabled(ctx, checked);
+                                renderCurrentScreenSafely();
+                            }));
+                    ctrlRows.add(new GboardPatchesSettingsContract.ToggleRow(
+                            "Постобработка для Говоруна 2 (0 мс)",
+                            "Прогонять финальный текст Говоруна 2 через автозамены, автосписки и чистку пунктуации.",
+                            GboardVoiceSelectorSettings.isPostFilterEnabled(ctx),
+                            GboardVoiceSelectorSettings.isPostFilterForGovorunEnabled(ctx),
+                            checked -> {
+                                GboardVoiceSelectorSettings.setPostFilterForGovorunEnabled(ctx, checked);
+                                renderCurrentScreenSafely();
+                            }));
+                    ctrlRows.add(new GboardPatchesSettingsContract.ToggleRow(
+                            "Автосписки (1. / 2. / 3. и - )",
+                            "Оформлять перечисления («первое… второе…», «1-е… 2-е…», «1) … 2) …», «список: …») построчно.",
+                            GboardVoiceSelectorSettings.isPostFilterEnabled(ctx),
+                            GboardVoiceSelectorSettings.isAutoListsEnabled(ctx),
+                            checked -> {
+                                GboardVoiceSelectorSettings.setAutoListsEnabled(ctx, checked);
+                                renderCurrentScreenSafely();
+                            }));
+                    ctrlRows.add(new GboardPatchesSettingsContract.ToggleRow(
+                            "Заглавные буквы после точек",
+                            "Автоматически поднимать регистр после . ! ? (пропуская сокращения т. д., т. е., т. п.).",
+                            GboardVoiceSelectorSettings.isPostFilterEnabled(ctx),
+                            GboardVoiceSelectorSettings.isCapitalizeSentencesEnabled(ctx),
+                            checked -> {
+                                GboardVoiceSelectorSettings.setCapitalizeSentencesEnabled(ctx, checked);
                                 renderCurrentScreenSafely();
                             }));
                     ctrlRows.add(new GboardPatchesSettingsContract.ActionRow(
@@ -6036,10 +6063,10 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> aboutRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Версия сборки: (270101-1150-29.60-GPU) Рэйко",
+                "Версия сборки: (270101-1220-29.61-GPU) Рэйко",
                 "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
                 true,
-                () -> Toast.makeText(context, "Рэйко 270101-1150-29.60-GPU • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+                () -> Toast.makeText(context, "Рэйко 270101-1220-29.61-GPU • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
 
         // 0925-20: Clean thematic grouping + live 3-variant menu switcher (Табы / Хаб 2×2 / Аккордеон)
         String curLayout = GboardVoiceSelectorSettings.getSettingsLayout(context);

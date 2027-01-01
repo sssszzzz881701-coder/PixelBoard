@@ -390,9 +390,15 @@ public final class ReikoTextCorrector {
         s = cleanPunctuationArtifacts(s);
         s = fixMidSentenceRandomCaps(s);
         s = formatBoundaries(s);
-        s = formatOrdinalDictatedList(s);
-        s = formatDictatedList(s);
-        s = capitalizeAfterSentenceEnd(s);
+        boolean autoLists = forceEnable || ctx == null || GboardVoiceSelectorSettings.isAutoListsEnabled(ctx);
+        boolean capSentences = forceEnable || ctx == null || GboardVoiceSelectorSettings.isCapitalizeSentencesEnabled(ctx);
+        if (autoLists) {
+            s = formatOrdinalDictatedList(s);
+            s = formatDictatedList(s);
+        }
+        if (capSentences) {
+            s = capitalizeAfterSentenceEnd(s);
+        }
         if (isPhantomArtifact(s)) return "";
         s = applyPunctuationMode(ctx, s);
         return s;
@@ -406,11 +412,15 @@ public final class ReikoTextCorrector {
      * 29.38: Lowercases common Russian words accidentally capitalized mid-sentence on ASR chunk boundaries.
      */
 
+    // 29.61 (QA-fixed): Matches word ordinals ("первое", "во-первых") and numeric ordinals
+    // ("1-е", "1-я", "2-е", "3-й", "1)", "2)") with explicit non-overlapping delimiter groups
+    // (dash/colon/"это" required for words and N-е/N-я; plain space allowed only for "1)", "2)").
     private static final Pattern ORDINAL_ITEM_MARKER = Pattern.compile(
             "(?iu)(?:^|[.!?;:\\n]\\s*|\\s+)(?:(?:пункт\\s+)?"
             + "(первое|второе|третье|четв[её]ртое|пятое|шестое|седьмое|восьмое|девятое|десятое|"
-            + "во-первых|во-вторых|в-третьих|в-четв[её]ртых|в-пятых))"
-            + "\\s*(?:[.,;:]\\s*)?(?:[—–-]\\s*|:\\s*|(?:это\\s+))");
+            + "во-первых|во-вторых|в-третьих|в-четв[её]ртых|в-пятых|"
+            + "(?:[1-9]|10)-(?:[еёяй]|[ое]е)|(?:[1-9]|10)\\)))"
+            + "((?:[.,;:]?\\s*+(?:[—–-]|[:]|это\\s+)\\s*+)|(?:\\s+))");
 
     private static final Pattern SENTENCE_END_LOWER = Pattern.compile(
             "([.!?…])([ \\t]+)([\\p{Ll}])");
@@ -428,6 +438,17 @@ public final class ReikoTextCorrector {
         if (w.equals("восьмое")) return 8;
         if (w.equals("девятое")) return 9;
         if (w.equals("десятое")) return 10;
+        if (w.length() >= 2 && Character.isDigit(w.charAt(0))) {
+            int idx = 0;
+            while (idx < w.length() && Character.isDigit(w.charAt(idx))) idx++;
+            char tail = idx < w.length() ? w.charAt(idx) : '\0';
+            if (tail == '-' || tail == ')') {
+                try {
+                    int n = Integer.parseInt(w.substring(0, idx));
+                    if (n >= 1 && n <= 10) return n;
+                } catch (NumberFormatException ignored) {}
+            }
+        }
         return 0;
     }
 
@@ -459,8 +480,17 @@ public final class ReikoTextCorrector {
             int bodyStart = m.end();
             // If matched "это " as delimiter, keep "это " inside item body
             String fullMatch = input.substring(m.start(), m.end());
-            if (fullMatch.toLowerCase(RU).endsWith("это ")) {
-                bodyStart = m.end() - 4;
+            String delim = m.group(2) == null ? "" : m.group(2);
+            String lowerDelim = delim.toLowerCase(RU);
+            int estoIdx = lowerDelim.indexOf("это ");
+            if (estoIdx >= 0) {
+                bodyStart = m.start(2) + estoIdx;
+            } else {
+                String token = m.group(1) == null ? "" : m.group(1);
+                boolean isNumericParen = token.endsWith(")");
+                boolean hasPunctDelim = delim.indexOf('—') >= 0 || delim.indexOf('–') >= 0
+                        || delim.indexOf(':') >= 0 || delim.indexOf('-') >= 0;
+                if (!isNumericParen && !hasPunctDelim) continue;
             }
             spans.add(new int[]{markerStart, bodyStart});
             nums.add(num);
@@ -490,6 +520,10 @@ public final class ReikoTextCorrector {
             // Strip any stray leading dash or punctuation left over
             body = body.replaceAll("^[—–\\-.,;:]+\\s*", "").trim();
             if (body.isEmpty()) continue;
+            // 29.61: Normalize trailing semicolon/comma at the end of list items to a clean period
+            if (body.endsWith(";") || body.endsWith(",")) {
+                body = body.substring(0, body.length() - 1).trim() + ".";
+            }
             if (Character.isLowerCase(body.charAt(0))) {
                 body = body.substring(0, 1).toUpperCase(RU) + body.substring(1);
             }
@@ -528,7 +562,7 @@ public final class ReikoTextCorrector {
     }
 
     private static final Pattern LIST_INTRO_COLON = Pattern.compile(
-            "(?iu)(?:^|[.!?\\n]\\s*)(список|пункты|план|задачи|шаги|варианты|итоги|плюсы|минусы|перечень)\\s*:\\s*([^\\n]+)$");
+            "(?iu)(?:^|[.!?\\n]\\s*)(список|пункты|план|задачи|шаги|варианты|итоги|плюсы|минусы|перечень|особенности|перечисляю|причины|критерии|преимущества|недостатки|параметры|требования|этапы|моменты)\\s*:\\s*([^\\n]+)$");
 
     /**
      * 29.38: Instant (0 ms) deterministic bullet-list formatter.
@@ -546,7 +580,7 @@ public final class ReikoTextCorrector {
         String[] rawItems = cleanTail.split("\\s*(?:,|;|\\s+и\\s+)\\s*");
         if (rawItems.length < 3) return input;
         StringBuilder formatted = new StringBuilder();
-        formatted.append(input, 0, m.start(2));
+        formatted.append(input.substring(0, m.start(2)).replaceAll("[ \\t]+$", ""));
         for (String raw : rawItems) {
             String item = raw.trim();
             if (item.isEmpty() || item.length() > 65) return input;
