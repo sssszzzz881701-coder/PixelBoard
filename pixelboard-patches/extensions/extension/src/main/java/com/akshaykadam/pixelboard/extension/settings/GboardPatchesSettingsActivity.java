@@ -3413,11 +3413,58 @@ public final class GboardPatchesSettingsActivity extends Activity
                                         }
                                         renderCurrentScreenSafely();
                                     })));
-                    modeRows.add(new GboardPatchesSettingsContract.ActionRow(
-                            "Жест микрофона: удержание → GigaAM-v4 (2 мин + замочек ↑)",
-                            "Короткий тап запускает активный режим. Долгое удержание сразу включает точную GigaAM-v4 с таймером 2:00 в Fluid Cloud; свайп вверх фиксирует запись замочком 🔒.",
-                            false,
-                            null));
+                    String govPrevMode = GboardVoiceSelectorSettings.getGovorunPreviewMode(ctx);
+                    modeRows.add(new GboardPatchesSettingsContract.SelectorRow(
+                            "Облачко Говоруна 2",
+                            "Прямой ввод с чистой волной, мгновенный черновик TinyASR → точный финал Говоруна, или буфер Говоруна.",
+                            GboardVoiceSelectorSettings.describeGovorunPreviewMode(govPrevMode),
+                            true,
+                            () -> showChoiceDialog(
+                                    "Облачко Говоруна 2",
+                                    new String[] {
+                                            "Прямо в поле + чистая волна (без «Слушаю…»)",
+                                            "Гибрид: живое превью TinyASR → финал Говоруна",
+                                            "Буфер Говоруна в облачке (вставка по Стоп)"
+                                    },
+                                    new String[] {
+                                            GboardVoiceSelectorSettings.GOVORUN_PREVIEW_DIRECT,
+                                            GboardVoiceSelectorSettings.GOVORUN_PREVIEW_HYBRID,
+                                            GboardVoiceSelectorSettings.GOVORUN_PREVIEW_BUFFERED
+                                    },
+                                    govPrevMode,
+                                    null,
+                                    null,
+                                    val -> {
+                                        GboardVoiceSelectorSettings.setGovorunPreviewMode(ctx, val);
+                                        Toast.makeText(ctx, GboardVoiceSelectorSettings.describeGovorunPreviewMode(val), Toast.LENGTH_SHORT).show();
+                                        renderCurrentScreenSafely();
+                                    })));
+                    String holdEng = GboardVoiceSelectorSettings.getHoldEngine(ctx);
+                    modeRows.add(new GboardPatchesSettingsContract.SelectorRow(
+                            "Удержание микрофона / Замочек ↑",
+                            "Выбери, какой движок запускается при удержании микрофона и свайпе вверх на замочек 🔒.",
+                            GboardVoiceSelectorSettings.describeHoldEngine(holdEng),
+                            true,
+                            () -> showChoiceDialog(
+                                    "Движок на удержание / Замочек ↑",
+                                    new String[] {
+                                            "GigaAM-v4 (офлайн, до 2 мин + VAD)",
+                                            "Говорун 2 (внешний сервис)",
+                                            "Гибрид: живое превью TinyASR → Говорун 2"
+                                    },
+                                    new String[] {
+                                            GboardVoiceSelectorSettings.HOLD_ENGINE_GIGAAM,
+                                            GboardVoiceSelectorSettings.HOLD_ENGINE_GOVORUN,
+                                            GboardVoiceSelectorSettings.HOLD_ENGINE_HYBRID
+                                    },
+                                    holdEng,
+                                    null,
+                                    null,
+                                    val -> {
+                                        GboardVoiceSelectorSettings.setHoldEngine(ctx, val);
+                                        Toast.makeText(ctx, "Удержание: " + GboardVoiceSelectorSettings.describeHoldEngine(val), Toast.LENGTH_SHORT).show();
+                                        renderCurrentScreenSafely();
+                                    })));
 
                     List<GboardPatchesSettingsContract.Section> secs = new ArrayList<GboardPatchesSettingsContract.Section>();
                     secs.add(new GboardPatchesSettingsContract.Section("Режим диктовки", modeRows));
@@ -3632,52 +3679,64 @@ public final class GboardPatchesSettingsActivity extends Activity
                                 "Удалить файлы TinyASR",
                                 "Освободит ~33 МБ. Активным станет GigaAM-v4.",
                                 true,
-                                () -> new AlertDialog.Builder(ctx)
-                                        .setTitle("Удалить файлы TinyASR?")
-                                        .setMessage("Освободит ~33 МБ. Активным движком станет GigaAM-v4.")
-                                        .setPositiveButton("Удалить", (d, w) -> {
-                                            com.akshaykadam.pixelboard.extension.govorun.ReikoTinyAsrManager.deleteModel(ctx);
-                                            if (GboardVoiceSelectorSettings.ENGINE_TINYASR.equals(GboardVoiceSelectorSettings.getActiveEngine(ctx))) {
-                                                GboardVoiceSelectorSettings.setActiveEngine(ctx, GboardVoiceSelectorSettings.ENGINE_GIGAAM);
-                                                GboardVoiceSelectorSettings.setTinyAsrTwoPassEnabled(ctx, false);
-                                            }
-                                            Toast.makeText(ctx, "Файлы TinyASR удалены", Toast.LENGTH_SHORT).show();
-                                            renderCurrentScreenSafely();
-                                        })
-                                        .setNegativeButton("Отмена", null)
-                                        .show()));
+                                () -> {
+                                    AlertDialog dlg = new AlertDialog.Builder(ctx)
+                                            .setTitle("Удалить файлы TinyASR?")
+                                            .setMessage("Освободит ~33 МБ. Активным движком станет GigaAM-v4.")
+                                            .setPositiveButton("Удалить", (d, w) -> {
+                                                com.akshaykadam.pixelboard.extension.govorun.ReikoTinyAsrManager.deleteModel(ctx);
+                                                if (GboardVoiceSelectorSettings.ENGINE_TINYASR.equals(GboardVoiceSelectorSettings.getActiveEngine(ctx))) {
+                                                    GboardVoiceSelectorSettings.setActiveEngine(ctx, GboardVoiceSelectorSettings.ENGINE_GIGAAM);
+                                                    GboardVoiceSelectorSettings.setTinyAsrTwoPassEnabled(ctx, false);
+                                                }
+                                                Toast.makeText(ctx, "Файлы TinyASR удалены", Toast.LENGTH_SHORT).show();
+                                                renderCurrentScreenSafely();
+                                            })
+                                            .setNegativeButton("Отмена", null)
+                                            .show();
+                                    android.widget.Button pos = dlg.getButton(AlertDialog.BUTTON_POSITIVE);
+                                    if (pos != null) pos.setTextColor(0xFFEF4444);
+                                }));
                     }
                     if (ruPunctReady) {
                         delRows.add(new GboardPatchesSettingsContract.CommandRow(
                                 "Удалить файлы RuPunct ONNX",
                                 "Освободит ~31 МБ на диске.",
                                 true,
-                                () -> new AlertDialog.Builder(ctx)
-                                        .setTitle("Удалить RuPunct ONNX?")
-                                        .setMessage("Освободит ~31 МБ на диске. Словарь и базовый пост-фильтр продолжат работать.")
-                                        .setPositiveButton("Удалить", (d, w) -> {
-                                            com.akshaykadam.pixelboard.extension.govorun.ReikoRuPunctManager.deleteModel(ctx);
-                                            Toast.makeText(ctx, "Файлы RuPunct удалены", Toast.LENGTH_SHORT).show();
-                                            renderCurrentScreenSafely();
-                                        })
-                                        .setNegativeButton("Отмена", null)
-                                        .show()));
+                                () -> {
+                                    AlertDialog dlg = new AlertDialog.Builder(ctx)
+                                            .setTitle("Удалить RuPunct ONNX?")
+                                            .setMessage("Освободит ~31 МБ на диске. Словарь и базовый пост-фильтр продолжат работать.")
+                                            .setPositiveButton("Удалить", (d, w) -> {
+                                                com.akshaykadam.pixelboard.extension.govorun.ReikoRuPunctManager.deleteModel(ctx);
+                                                Toast.makeText(ctx, "Файлы RuPunct удалены", Toast.LENGTH_SHORT).show();
+                                                renderCurrentScreenSafely();
+                                            })
+                                            .setNegativeButton("Отмена", null)
+                                            .show();
+                                    android.widget.Button pos = dlg.getButton(AlertDialog.BUTTON_POSITIVE);
+                                    if (pos != null) pos.setTextColor(0xFFEF4444);
+                                }));
                     }
                     if (gtcrnReady || dpdfReady) {
                         delRows.add(new GboardPatchesSettingsContract.CommandRow(
                                 "Удалить файлы нейро-шумодава",
                                 "Удалит GTCRN / DPDFNet и автоматически выключит нейро-шумодав.",
                                 true,
-                                () -> new AlertDialog.Builder(ctx)
-                                        .setTitle("Удалить нейро-шумодав?")
-                                        .setMessage("Файлы GTCRN и DPDFNet будут удалены, а тумблер нейро-шумодава выключится.")
-                                        .setPositiveButton("Удалить", (d, w) -> {
-                                            com.akshaykadam.pixelboard.extension.govorun.ReikoDenoiserManager.deleteAllModels(ctx);
-                                            Toast.makeText(ctx, "Файлы нейро-шумодава удалены", Toast.LENGTH_SHORT).show();
-                                            renderCurrentScreenSafely();
-                                        })
-                                        .setNegativeButton("Отмена", null)
-                                        .show()));
+                                () -> {
+                                    AlertDialog dlg = new AlertDialog.Builder(ctx)
+                                            .setTitle("Удалить нейро-шумодав?")
+                                            .setMessage("Файлы GTCRN и DPDFNet будут удалены, а тумблер нейро-шумодава выключится.")
+                                            .setPositiveButton("Удалить", (d, w) -> {
+                                                com.akshaykadam.pixelboard.extension.govorun.ReikoDenoiserManager.deleteAllModels(ctx);
+                                                Toast.makeText(ctx, "Файлы нейро-шумодава удалены", Toast.LENGTH_SHORT).show();
+                                                renderCurrentScreenSafely();
+                                            })
+                                            .setNegativeButton("Отмена", null)
+                                            .show();
+                                    android.widget.Button pos = dlg.getButton(AlertDialog.BUTTON_POSITIVE);
+                                    if (pos != null) pos.setTextColor(0xFFEF4444);
+                                }));
                     }
                     if (!delRows.isEmpty()) {
                         secs.add(new GboardPatchesSettingsContract.Section("Очистка хранилища", delRows));
@@ -5976,10 +6035,10 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> aboutRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Версия сборки: (270101-0110-29.55-GPU) Рэйко",
+                "Версия сборки: (270101-0220-29.59-GPU) Рэйко",
                 "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
                 true,
-                () -> Toast.makeText(context, "Рэйко 270101-0110-29.55-GPU • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+                () -> Toast.makeText(context, "Рэйко 270101-0220-29.59-GPU • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
 
         // 0925-20: Clean thematic grouping + live 3-variant menu switcher (Табы / Хаб 2×2 / Аккордеон)
         String curLayout = GboardVoiceSelectorSettings.getSettingsLayout(context);
@@ -6354,6 +6413,13 @@ public final class GboardPatchesSettingsActivity extends Activity
                             ReikoBackspace2dController.setStepPreset(context, selected);
                             renderCurrentScreenSafely();
                         })));
+        String curUndoPos = GboardVoiceSelectorSettings.getUndoPosition(context);
+        String curUndoStyle = GboardVoiceSelectorSettings.getUndoStyle(context);
+        dedicatedTrackpadRows.add(new GboardPatchesSettingsContract.ActionRow(
+                "Кнопка «↩ Вернуть»: " + GboardVoiceSelectorSettings.describeUndoPosition(curUndoPos),
+                "Стиль: " + GboardVoiceSelectorSettings.describeUndoStyle(curUndoStyle) + " · Нажми, чтобы настроить с живым превью.",
+                bs2dOn,
+                () -> showUndoPillCustomizerDialog(context)));
         int curUnloadMin = GboardVoiceSelectorSettings.getModelIdleUnloadMin(context);
         afterDictationRows.add(new GboardPatchesSettingsContract.ActionRow(
                 "Выгружать модели из RAM: " + GboardVoiceSelectorSettings.describeModelIdleUnload(curUnloadMin),
@@ -7043,6 +7109,159 @@ public final class GboardPatchesSettingsActivity extends Activity
         return row;
     }
 
+    private void showUndoPillCustomizerDialog(final Context ctx) {
+        final float d = Math.max(1f, ctx.getResources().getDisplayMetrics().density);
+        final String[] posState = new String[] { GboardVoiceSelectorSettings.getUndoPosition(ctx) };
+        final String[] styleState = new String[] { GboardVoiceSelectorSettings.getUndoStyle(ctx) };
+        final int[] offsetState = new int[] { GboardVoiceSelectorSettings.getUndoFloatOffsetDp(ctx) };
+
+        LinearLayout root = new LinearLayout(ctx);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(18), dp(14), dp(18), dp(10));
+
+        // Live preview stage
+        final FrameLayout stage = new FrameLayout(ctx);
+        GradientDrawable stageBg = new GradientDrawable();
+        stageBg.setColor(0xFF141115);
+        stageBg.setCornerRadius(dp(14));
+        stageBg.setStroke(dp(1), 0x22FFFFFF);
+        stage.setBackground(stageBg);
+        LinearLayout.LayoutParams stageLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(96));
+        stageLp.bottomMargin = dp(14);
+        root.addView(stage, stageLp);
+
+        final TextView offsetLbl = new TextView(ctx);
+        offsetLbl.setTextColor(palette.textSecondary);
+        offsetLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+
+        final android.widget.SeekBar offsetSeek = new android.widget.SeekBar(ctx);
+        offsetSeek.setMax(88); // 8..96 dp
+        offsetSeek.setProgress(Math.max(0, offsetState[0] - 8));
+
+        final Runnable refreshLiveUndo = () -> {
+            stage.removeAllViews();
+            boolean cloud = GboardVoiceSelectorSettings.UNDO_STYLE_CLOUD.equals(styleState[0]);
+            boolean strip = GboardVoiceSelectorSettings.UNDO_POS_TB_STRIP.equals(posState[0]);
+            boolean topFloat = GboardVoiceSelectorSettings.UNDO_POS_TOP_FLOAT.equals(posState[0]);
+
+            FrameLayout pillHost = new FrameLayout(ctx);
+            TextView tv = new TextView(ctx);
+            tv.setText("↩ Вернуть (95)");
+            tv.setTextColor(0xFFF6EEFC);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+            tv.setGravity(Gravity.CENTER);
+            if (cloud) {
+                int soft = GboardVoiceSelectorSettings.getCloudSoftness(ctx);
+                pillHost.addView(new com.akshaykadam.pixelboard.extension.govorun.ReikoVoicePillOverlay.CloudGlowBgView(ctx, soft),
+                        new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                tv.setPadding(dp(20), dp(9), dp(20), dp(9));
+                tv.setShadowLayer(5f * d, 0f, 1.5f * d, android.graphics.Color.argb(215, 6, 4, 16));
+                pillHost.addView(tv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+            } else {
+                tv.setPadding(dp(14), dp(7), dp(14), dp(7));
+                GradientDrawable bg = new GradientDrawable();
+                bg.setColor(0xF21A1526);
+                bg.setCornerRadius(18f * d);
+                bg.setStroke(Math.max(1, Math.round(1.2f * d)), 0xBBD48CE8);
+                tv.setBackground(bg);
+                pillHost.addView(tv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+            }
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                    strip ? ViewGroup.LayoutParams.MATCH_PARENT : ViewGroup.LayoutParams.WRAP_CONTENT,
+                    dp(cloud ? 42 : 38),
+                    topFloat ? (Gravity.TOP | Gravity.CENTER_HORIZONTAL) : Gravity.CENTER);
+            if (strip) {
+                lp.leftMargin = dp(12);
+                lp.rightMargin = dp(48);
+            }
+            if (topFloat) {
+                lp.topMargin = dp(12);
+            }
+            stage.addView(pillHost, lp);
+            offsetLbl.setVisibility(topFloat ? View.VISIBLE : View.GONE);
+            offsetSeek.setVisibility(topFloat ? View.VISIBLE : View.GONE);
+            offsetLbl.setText("Отступ сверху: " + offsetState[0] + " dp (чтобы не наезжать на «Готово»)");
+        };
+
+        TextView posHead = new TextView(ctx);
+        posHead.setText("Позиция кнопки");
+        posHead.setTextColor(palette.accent);
+        posHead.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        posHead.setTypeface(posHead.getTypeface(), Typeface.BOLD);
+        root.addView(posHead);
+
+        android.widget.RadioGroup rgPos = new android.widget.RadioGroup(ctx);
+        String[][] posOpts = new String[][] {
+                { GboardVoiceSelectorSettings.UNDO_POS_TB_PILL, "На тулбаре (компактная капсула)" },
+                { GboardVoiceSelectorSettings.UNDO_POS_TB_STRIP, "На тулбаре (полоса до микрофона)" },
+                { GboardVoiceSelectorSettings.UNDO_POS_TOP_FLOAT, "Сверху (плавающая)" }
+        };
+        for (int i = 0; i < posOpts.length; i++) {
+            final String code = posOpts[i][0];
+            android.widget.RadioButton rb = new android.widget.RadioButton(ctx);
+            rb.setId(View.generateViewId());
+            rb.setText(posOpts[i][1]);
+            rb.setTextColor(palette.textPrimary);
+            rb.setChecked(code.equals(posState[0]));
+            rb.setOnClickListener(v -> { posState[0] = code; refreshLiveUndo.run(); });
+            rgPos.addView(rb);
+        }
+        root.addView(rgPos);
+
+        TextView stHead = new TextView(ctx);
+        stHead.setText("Визуальный стиль");
+        stHead.setTextColor(palette.accent);
+        stHead.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        stHead.setTypeface(stHead.getTypeface(), Typeface.BOLD);
+        stHead.setPadding(0, dp(10), 0, 0);
+        root.addView(stHead);
+
+        android.widget.RadioGroup rgSt = new android.widget.RadioGroup(ctx);
+        String[][] stOpts = new String[][] {
+                { GboardVoiceSelectorSettings.UNDO_STYLE_CLOUD, "Мягкое облачко (без контура)" },
+                { GboardVoiceSelectorSettings.UNDO_STYLE_BORDER, "Чёткая капсула с контуром" }
+        };
+        for (int i = 0; i < stOpts.length; i++) {
+            final String code = stOpts[i][0];
+            android.widget.RadioButton rb = new android.widget.RadioButton(ctx);
+            rb.setId(View.generateViewId());
+            rb.setText(stOpts[i][1]);
+            rb.setTextColor(palette.textPrimary);
+            rb.setChecked(code.equals(styleState[0]));
+            rb.setOnClickListener(v -> { styleState[0] = code; refreshLiveUndo.run(); });
+            rgSt.addView(rb);
+        }
+        root.addView(rgSt);
+
+        offsetLbl.setPadding(0, dp(10), 0, dp(4));
+        root.addView(offsetLbl);
+        root.addView(offsetSeek);
+        offsetSeek.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(android.widget.SeekBar sb, int progress, boolean fromUser) {
+                offsetState[0] = 8 + progress;
+                offsetLbl.setText("Отступ сверху: " + offsetState[0] + " dp (чтобы не наезжать на «Готово»)");
+            }
+            @Override public void onStartTrackingTouch(android.widget.SeekBar sb) {}
+            @Override public void onStopTrackingTouch(android.widget.SeekBar sb) {}
+        });
+
+        refreshLiveUndo.run();
+
+        new AlertDialog.Builder(ctx)
+                .setTitle("Кнопка «↩ Вернуть (N)»")
+                .setView(root)
+                .setPositiveButton("Сохранить", (dlg, which) -> {
+                    GboardVoiceSelectorSettings.setUndoPosition(ctx, posState[0]);
+                    GboardVoiceSelectorSettings.setUndoStyle(ctx, styleState[0]);
+                    GboardVoiceSelectorSettings.setUndoFloatOffsetDp(ctx, offsetState[0]);
+                    Toast.makeText(ctx, "Сохранено ✓", Toast.LENGTH_SHORT).show();
+                    renderCurrentScreenSafely();
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
     private View createCommandRow(GboardPatchesSettingsContract.CommandRow rowModel) {
         AccessibleRow row = buildBaseRow();
 
@@ -7084,8 +7303,26 @@ public final class GboardPatchesSettingsActivity extends Activity
         textColumn.addView(summaryView);
         row.addView(textColumn);
         View previewButton = buildPreviewButton(rowModel);
+        String cmdTitleForBadge = rowModel.getTitle() != null ? rowModel.getTitle().toString() : "";
+        boolean isModelReadyBadge = cmdTitleForBadge.contains(": скачана ✓")
+                || cmdTitleForBadge.contains(": готова ✓")
+                || cmdTitleForBadge.contains(": готов ✓");
+        boolean isModelMissingBadge = cmdTitleForBadge.startsWith("Скачать ") && cmdTitleForBadge.contains("МБ");
         if (previewButton != null) {
             row.addView(previewButton, trailingLayoutParams(dp(10)));
+        } else if (isModelReadyBadge || isModelMissingBadge) {
+            TextView statusBadge = new TextView(this);
+            statusBadge.setText(isModelReadyBadge ? "✓ Готова" : "Скачать");
+            statusBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+            statusBadge.setTypeface(statusBadge.getTypeface(), Typeface.BOLD);
+            statusBadge.setTextColor(isModelReadyBadge ? 0xFF4ADE80 : 0xFF9A98A3);
+            statusBadge.setPadding(dp(9), dp(4), dp(9), dp(4));
+            GradientDrawable badgeBg = new GradientDrawable();
+            badgeBg.setCornerRadius(dp(12));
+            badgeBg.setColor(isModelReadyBadge ? 0x1F22C55E : 0x14FFFFFF);
+            badgeBg.setStroke(Math.max(1, dp(1)), isModelReadyBadge ? 0x6622C55E : 0xFF3A3842);
+            statusBadge.setBackground(badgeBg);
+            row.addView(statusBadge, trailingLayoutParams(dp(10)));
         } else if (trailingDownloadButton) {
             FrameLayout downloadBadge = new FrameLayout(this);
             downloadBadge.setBackground(buildCardDrawable(
@@ -7723,11 +7960,14 @@ public final class GboardPatchesSettingsActivity extends Activity
         public void draw(Canvas canvas) {
             Rect bounds = getBounds();
             float radius = bounds.height() / 2f;
+            // 29.59: High-contrast OLED Green ON / Neutral Grey OFF switches (Dusty Rose theme preserved elsewhere)
+            final int onTrack = 0xFF22C55E;
+            final int offTrack = 0xFF3A3842;
             if (isChecked) {
-                fillPaint.setColor(isEnabled ? palette.accent : blendAlpha(palette.accent, 0.38f));
+                fillPaint.setColor(isEnabled ? onTrack : blendAlpha(onTrack, 0.38f));
                 canvas.drawRoundRect(bounds.left, bounds.top, bounds.right, bounds.bottom, radius, radius, fillPaint);
             } else {
-                fillPaint.setColor(isEnabled ? palette.switchTrackUnchecked : blendAlpha(palette.switchTrackUnchecked, 0.38f));
+                fillPaint.setColor(isEnabled ? offTrack : blendAlpha(offTrack, 0.38f));
                 canvas.drawRoundRect(bounds.left, bounds.top, bounds.right, bounds.bottom, radius, radius, fillPaint);
             }
         }
@@ -7809,17 +8049,17 @@ public final class GboardPatchesSettingsActivity extends Activity
             float density = getResources().getDisplayMetrics().density;
 
             if (isChecked) {
-                thumbPaint.setColor(isEnabled ? palette.onPrimary : blendAlpha(palette.onPrimary, 0.6f));
+                thumbPaint.setColor(isEnabled ? 0xFFFFFFFF : blendAlpha(0xFFFFFFFF, 0.6f));
                 canvas.drawCircle(cx, cy, 12f * density, thumbPaint);
 
-                checkPaint.setColor(isEnabled ? palette.accent : blendAlpha(palette.accent, 0.6f));
+                checkPaint.setColor(isEnabled ? 0xFF16A34A : blendAlpha(0xFF16A34A, 0.6f));
                 checkPath.reset();
                 checkPath.moveTo(cx - (4.2f * density), cy - (0.2f * density));
                 checkPath.lineTo(cx - (1.2f * density), cy + (3.0f * density));
                 checkPath.lineTo(cx + (4.5f * density), cy - (3.2f * density));
                 canvas.drawPath(checkPath, checkPaint);
             } else {
-                thumbPaint.setColor(isEnabled ? palette.switchThumbUnchecked : blendAlpha(palette.switchThumbUnchecked, 0.38f));
+                thumbPaint.setColor(isEnabled ? 0xFF9A98A3 : blendAlpha(0xFF9A98A3, 0.38f));
                 canvas.drawCircle(cx, cy, 8f * density, thumbPaint);
             }
         }

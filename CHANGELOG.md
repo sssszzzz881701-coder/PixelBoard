@@ -1,3 +1,19 @@
+## 29.59 GPU (270101-0220-29.59-GPU)
+- Trackpad 2D fix: restored proven 29.55 `MotionEvent.obtain(event) + offsetLocation` with `scaleY = scale * 0.72f` and zero vertical deadzone.
+- AudioFocus fix for Govorun 2: `acquireAudioRoutingAndFocus` / `releaseAudioRoutingAndFocus` now run on Govorun 2 sessions (Auto / Duck / Pause).
+- Govorun 2 cloud modes (3 options): Direct insert + clean waveform (no "Слушаю…"), Hybrid raw TinyASR-RU-IT live cloud preview → Govorun 2 punctuated final commit, and Buffered Govorun cloud.
+- Configurable Hold/Lock (`↑`) engine: GigaAM-v4 / Govorun 2 / Hybrid TinyASR → Govorun 2.
+- 2D Backspace Undo pill (`↩ Вернуть (N)`): 3 positions (toolbar pill / toolbar strip / floating top with 8–96dp offset) × 2 styles (soft `CloudGlowBgView` / bordered `GradientDrawable`) + live preview customizer dialog in Settings.
+- Settings OLED UX: high-contrast green ON / grey OFF switches (`Material3SwitchTrackDrawable`/`ThumbDrawable`) preserving Dusty Rose theme, green `✓ Готова` / grey `Скачать` model badges on «Файлы моделей», and red destructive confirm buttons on model delete dialogs.
+- Full version string sync to `29.59 GPU` (`270101-0220-29.59-GPU`) and accurate `STOP` engine logging.
+
+## 29.58_GPU (270101-0208-29.58-GPU)
+- **Восстановлена ось Y у пробела-трекпада (`GboardTrackpadRuntime.java`):** убран `deadzone 7 dp` и чрезмерное замедление `scaleY = scale * 0.55` (`0.275×`); теперь X сохраняет точность пресета (`0.50× / 0.65×`), а Y работает отзывчиво (`max(scale, 0.85×)`) без рывка активации и без мерцания.
+
+## 29.57_GPU (270101-0155-29.57-GPU)
+- **Кнопка «↩ Вернуть (N)» точно на тулбаре клавиатуры:** привязана к реальным экранным координатам `LIVE_MIC_VIEW` / `keyboard_header` (полоса подсказок `в | есть | все`), а не к полноэкранному `inputArea`.
+- **2D Backspace порог перехвата `10 dp`:** отменяет нативный синий след свайпа Gboard раньше, до его старта при быстром движении влево.
+
 ## 29.56_GPU (270101-0145-29.56-GPU)
 - **2D Backspace (универсальный `InputConnection.setSelection`):** работает одинаково в Gemini (`BasicTextField` / Jetpack Compose), Заметках и браузерах; мгновенный симметричный возврат пальца вниз без «вязкости» (`computeSelStart` с учётом переносов строк и слов), добавлена телеметрия `bs2d_noop`.
 - **Кнопка «↩ Вернуть (N)» на тулбаре клавиатуры:** перенесена с верхнего края экрана прямо на верхнюю полосу клавиатуры (`android.R.id.inputArea` + экранные координаты) под большой палец.

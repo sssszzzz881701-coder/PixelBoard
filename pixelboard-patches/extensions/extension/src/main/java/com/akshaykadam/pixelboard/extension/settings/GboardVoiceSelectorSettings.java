@@ -33,6 +33,25 @@ public final class GboardVoiceSelectorSettings {
     public static final String PREF_VAD_NS_ENABLED = "pref_reiko_vad_ns_enabled";
     public static final String PREF_HEADSET_LE_ENABLED = "pref_reiko_headset_le_enabled";
     public static final String PREF_AUDIO_FOCUS_MODE = "pref_reiko_audio_focus_mode";
+    // 29.59: Govorun 2 cloud preview mode (direct / hybrid TinyASR->Govorun / buffered)
+    public static final String PREF_GOVORUN_PREVIEW_MODE = "pref_reiko_govorun_preview_mode";
+    public static final String GOVORUN_PREVIEW_DIRECT = "direct";
+    public static final String GOVORUN_PREVIEW_HYBRID = "hybrid";
+    public static final String GOVORUN_PREVIEW_BUFFERED = "buffered";
+    // 29.59: Configurable Hold/Lock engine (gigaam / govorun / hybrid)
+    public static final String PREF_HOLD_ENGINE = "pref_reiko_hold_engine";
+    public static final String HOLD_ENGINE_GIGAAM = "gigaam";
+    public static final String HOLD_ENGINE_GOVORUN = "govorun";
+    public static final String HOLD_ENGINE_HYBRID = "hybrid";
+    // 29.59: 2D Backspace Undo pill position, style, and floating top offset
+    public static final String PREF_UNDO_POSITION = "pref_reiko_undo_position";
+    public static final String UNDO_POS_TB_PILL = "tb_pill";
+    public static final String UNDO_POS_TB_STRIP = "tb_strip";
+    public static final String UNDO_POS_TOP_FLOAT = "top_float";
+    public static final String PREF_UNDO_STYLE = "pref_reiko_undo_style";
+    public static final String UNDO_STYLE_CLOUD = "cloud";
+    public static final String UNDO_STYLE_BORDER = "border";
+    public static final String PREF_UNDO_FLOAT_OFFSET_DP = "pref_reiko_undo_float_offset_dp";
     public static final String PREF_BEEP_ENABLED = "pref_reiko_beep_enabled";
     public static final String PREF_GIGAAM_THREADS = "pref_reiko_gigaam_threads";
     public static final String PREF_GIGAAM_DECODE_METHOD = "reiko_gigaam_decode_method";
@@ -471,6 +490,104 @@ public final class GboardVoiceSelectorSettings {
                 ? mode : AUDIO_FOCUS_AUTO;
         SharedPreferences p = prefs(context);
         if (p != null) p.edit().putString(PREF_AUDIO_FOCUS_MODE, safe).apply();
+    }
+
+    public static String getGovorunPreviewMode(Context context) {
+        if (context == null) return GOVORUN_PREVIEW_HYBRID;
+        SharedPreferences p = prefs(context);
+        String v = p == null ? GOVORUN_PREVIEW_HYBRID : p.getString(PREF_GOVORUN_PREVIEW_MODE, GOVORUN_PREVIEW_HYBRID);
+        if (GOVORUN_PREVIEW_DIRECT.equals(v) || GOVORUN_PREVIEW_BUFFERED.equals(v)) return v;
+        return GOVORUN_PREVIEW_HYBRID;
+    }
+
+    public static void setGovorunPreviewMode(Context context, String mode) {
+        if (context == null) return;
+        String safe = (GOVORUN_PREVIEW_DIRECT.equals(mode) || GOVORUN_PREVIEW_BUFFERED.equals(mode))
+                ? mode : GOVORUN_PREVIEW_HYBRID;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putString(PREF_GOVORUN_PREVIEW_MODE, safe).apply();
+    }
+
+    public static String describeGovorunPreviewMode(String mode) {
+        if (GOVORUN_PREVIEW_DIRECT.equals(mode)) return "Прямо в поле + чистая волна";
+        if (GOVORUN_PREVIEW_BUFFERED.equals(mode)) return "Буфер Говоруна в облачке";
+        return "Гибрид: превью TinyASR → финал Говоруна";
+    }
+
+    public static String getHoldEngine(Context context) {
+        if (context == null) return HOLD_ENGINE_GIGAAM;
+        SharedPreferences p = prefs(context);
+        String v = p == null ? HOLD_ENGINE_GIGAAM : p.getString(PREF_HOLD_ENGINE, HOLD_ENGINE_GIGAAM);
+        if (HOLD_ENGINE_GOVORUN.equals(v) || HOLD_ENGINE_HYBRID.equals(v)) return v;
+        return HOLD_ENGINE_GIGAAM;
+    }
+
+    public static void setHoldEngine(Context context, String mode) {
+        if (context == null) return;
+        String safe = (HOLD_ENGINE_GOVORUN.equals(mode) || HOLD_ENGINE_HYBRID.equals(mode))
+                ? mode : HOLD_ENGINE_GIGAAM;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putString(PREF_HOLD_ENGINE, safe).apply();
+    }
+
+    public static String describeHoldEngine(String mode) {
+        if (HOLD_ENGINE_GOVORUN.equals(mode)) return "Говорун 2 (внешний сервис)";
+        if (HOLD_ENGINE_HYBRID.equals(mode)) return "Гибрид: TinyASR → Говорун 2";
+        return "GigaAM-v4 (офлайн, до 2 мин)";
+    }
+
+    public static String getUndoPosition(Context context) {
+        if (context == null) return UNDO_POS_TB_PILL;
+        SharedPreferences p = prefs(context);
+        String v = p == null ? UNDO_POS_TB_PILL : p.getString(PREF_UNDO_POSITION, UNDO_POS_TB_PILL);
+        if (UNDO_POS_TB_STRIP.equals(v) || UNDO_POS_TOP_FLOAT.equals(v)) return v;
+        return UNDO_POS_TB_PILL;
+    }
+
+    public static void setUndoPosition(Context context, String pos) {
+        if (context == null) return;
+        String safe = (UNDO_POS_TB_STRIP.equals(pos) || UNDO_POS_TOP_FLOAT.equals(pos))
+                ? pos : UNDO_POS_TB_PILL;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putString(PREF_UNDO_POSITION, safe).apply();
+    }
+
+    public static String describeUndoPosition(String pos) {
+        if (UNDO_POS_TB_STRIP.equals(pos)) return "Тулбар (полоса до микрофона)";
+        if (UNDO_POS_TOP_FLOAT.equals(pos)) return "Сверху (плавающая)";
+        return "Тулбар (компактная капсула)";
+    }
+
+    public static String getUndoStyle(Context context) {
+        if (context == null) return UNDO_STYLE_CLOUD;
+        SharedPreferences p = prefs(context);
+        String v = p == null ? UNDO_STYLE_CLOUD : p.getString(PREF_UNDO_STYLE, UNDO_STYLE_CLOUD);
+        return UNDO_STYLE_BORDER.equals(v) ? UNDO_STYLE_BORDER : UNDO_STYLE_CLOUD;
+    }
+
+    public static void setUndoStyle(Context context, String style) {
+        if (context == null) return;
+        String safe = UNDO_STYLE_BORDER.equals(style) ? UNDO_STYLE_BORDER : UNDO_STYLE_CLOUD;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putString(PREF_UNDO_STYLE, safe).apply();
+    }
+
+    public static String describeUndoStyle(String style) {
+        return UNDO_STYLE_BORDER.equals(style) ? "Чёткая капсула с контуром" : "Мягкое облачко (без контура)";
+    }
+
+    public static int getUndoFloatOffsetDp(Context context) {
+        if (context == null) return 48;
+        SharedPreferences p = prefs(context);
+        int v = p == null ? 48 : p.getInt(PREF_UNDO_FLOAT_OFFSET_DP, 48);
+        return Math.max(8, Math.min(96, v));
+    }
+
+    public static void setUndoFloatOffsetDp(Context context, int dpVal) {
+        if (context == null) return;
+        int safe = Math.max(8, Math.min(96, dpVal));
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putInt(PREF_UNDO_FLOAT_OFFSET_DP, safe).apply();
     }
 
     public static String describeAudioFocusMode(String mode) {

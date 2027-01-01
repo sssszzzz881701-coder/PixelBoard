@@ -45,7 +45,7 @@ public final class ReikoBackspace2dController {
     public static final String STEP_MEDIUM = "medium";
     public static final String STEP_FAST = "fast";
 
-    private static final float ACTIVATE_DP = 14f;
+    private static final float ACTIVATE_DP = 10f;
     private static final float ABORT_OTHER_DIR_DP = 18f;
     private static final long UNDO_PILL_TTL_MS = 4500L;
     private static final int CHARS_PER_VISUAL_LINE = 38;
@@ -622,22 +622,52 @@ public final class ReikoBackspace2dController {
                 }
                 pendingUndoText = deleted;
                 float d = Math.max(1f, ime.getResources().getDisplayMetrics().density);
+                String undoPos = com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings.getUndoPosition(ime);
+                String undoStyle = com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings.getUndoStyle(ime);
+                boolean isCloudStyle = com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings.UNDO_STYLE_CLOUD.equals(undoStyle);
+                boolean isStrip = com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings.UNDO_POS_TB_STRIP.equals(undoPos);
+                boolean isTopFloat = com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings.UNDO_POS_TOP_FLOAT.equals(undoPos);
+
+                android.widget.FrameLayout host = new android.widget.FrameLayout(ime);
+                host.setClipChildren(false);
+                host.setClipToPadding(false);
+
                 TextView tv = new TextView(ime);
                 tv.setText("↩ Вернуть (" + deleted.length() + ")");
                 tv.setTextColor(0xFFF6EEFC);
                 tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
                 tv.setGravity(Gravity.CENTER);
-                int padH = Math.round(14f * d);
-                int padV = Math.round(7f * d);
-                tv.setPadding(padH, padV, padH, padV);
 
-                GradientDrawable bg = new GradientDrawable();
-                bg.setColor(0xF21A1526);
-                bg.setCornerRadius(18f * d);
-                bg.setStroke(Math.max(1, Math.round(1.2f * d)), 0xBBD48CE8);
-                tv.setBackground(bg);
+                if (isCloudStyle) {
+                    int softness = com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings.getCloudSoftness(ime);
+                    ReikoVoicePillOverlay.CloudGlowBgView cloudBg = new ReikoVoicePillOverlay.CloudGlowBgView(ime, softness);
+                    host.addView(cloudBg, new android.widget.FrameLayout.LayoutParams(
+                            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                            android.view.ViewGroup.LayoutParams.MATCH_PARENT));
+                    int padH = Math.round(20f * d);
+                    int padV = Math.round(9f * d);
+                    tv.setPadding(padH, padV, padH, padV);
+                    tv.setShadowLayer(5f * d, 0f, 1.5f * d, android.graphics.Color.argb(215, 6, 4, 16));
+                    host.addView(tv, new android.widget.FrameLayout.LayoutParams(
+                            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                            android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                            Gravity.CENTER));
+                } else {
+                    int padH = Math.round(14f * d);
+                    int padV = Math.round(7f * d);
+                    tv.setPadding(padH, padV, padH, padV);
+                    GradientDrawable bg = new GradientDrawable();
+                    bg.setColor(0xF21A1526);
+                    bg.setCornerRadius(18f * d);
+                    bg.setStroke(Math.max(1, Math.round(1.2f * d)), 0xBBD48CE8);
+                    tv.setBackground(bg);
+                    host.addView(tv, new android.widget.FrameLayout.LayoutParams(
+                            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                            android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                            Gravity.CENTER));
+                }
 
-                tv.setOnClickListener(new View.OnClickListener() {
+                host.setOnClickListener(new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
                         String restore = pendingUndoText;
@@ -656,13 +686,15 @@ public final class ReikoBackspace2dController {
                     }
                 });
 
-                tv.measure(
+                int screenW = ime.getResources().getDisplayMetrics().widthPixels;
+                int screenH = ime.getResources().getDisplayMetrics().heightPixels;
+                host.measure(
                         View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
                         View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-                int w = tv.getMeasuredWidth();
-                int h = tv.getMeasuredHeight();
+                int w = isStrip ? Math.max(Math.round(160f * d), screenW - Math.round(74f * d)) : host.getMeasuredWidth();
+                int h = Math.max(host.getMeasuredHeight(), Math.round((isCloudStyle ? 40f : 36f) * d));
 
-                PopupWindow popup = new PopupWindow(tv, w, h, false);
+                PopupWindow popup = new PopupWindow(host, w, h, false);
                 popup.setTouchable(true);
                 popup.setOutsideTouchable(false);
                 popup.setClippingEnabled(false);
@@ -675,20 +707,35 @@ public final class ReikoBackspace2dController {
                     popup.setWindowLayoutType(WindowManager.LayoutParams.TYPE_APPLICATION_PANEL);
                 } catch (Throwable ignored) {}
 
-                // 29.56: Dock directly on the keyboard toolbar strip (top of android.R.id.inputArea)
-                View inputArea = decor.findViewById(android.R.id.inputArea);
                 int[] anchorLoc = new int[2];
-                int anchorW;
-                if (inputArea != null && inputArea.isShown() && inputArea.getWidth() > 0 && inputArea.getHeight() > 0) {
-                    inputArea.getLocationOnScreen(anchorLoc);
-                    anchorW = inputArea.getWidth();
+                int topPx;
+                int leftPx;
+                if (isTopFloat) {
+                    int offsetDp = com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings.getUndoFloatOffsetDp(ime);
+                    int statusH = 0;
+                    try {
+                        int resId = ime.getResources().getIdentifier("status_bar_height", "dimen", "android");
+                        if (resId > 0) statusH = ime.getResources().getDimensionPixelSize(resId);
+                    } catch (Throwable ignored) {}
+                    if (statusH <= 0) statusH = Math.round(32f * d);
+                    topPx = statusH + Math.round(offsetDp * d);
+                    leftPx = Math.max(Math.round(12f * d), (screenW - w) / 2);
                 } else {
-                    decor.getLocationOnScreen(anchorLoc);
-                    anchorW = decor.getWidth();
+                    View toolbarRef = GboardTrackpadRuntime.getLiveMicView();
+                    if (toolbarRef != null && toolbarRef.isAttachedToWindow() && toolbarRef.isShown() && toolbarRef.getHeight() > 0) {
+                        toolbarRef.getLocationOnScreen(anchorLoc);
+                        topPx = anchorLoc[1] + (toolbarRef.getHeight() - h) / 2;
+                    } else {
+                        View headerView = findKeyboardHeaderView(decor);
+                        if (headerView != null && headerView.isShown() && headerView.getHeight() > 0) {
+                            headerView.getLocationOnScreen(anchorLoc);
+                            topPx = anchorLoc[1] + (headerView.getHeight() - h) / 2;
+                        } else {
+                            topPx = screenH - Math.round(310f * d);
+                        }
+                    }
+                    leftPx = isStrip ? Math.round(10f * d) : Math.max(Math.round(12f * d), (screenW - w) / 2);
                 }
-                int toolbarStripH = Math.round(44f * d);
-                int leftPx = anchorLoc[0] + Math.max(Math.round(12f * d), (anchorW - w) / 2);
-                int topPx = anchorLoc[1] + Math.max(Math.round(3f * d), (toolbarStripH - h) / 2);
                 try {
                     popup.showAtLocation(decor, Gravity.TOP | Gravity.START, leftPx, topPx);
                     undoPopup = popup;
@@ -699,6 +746,32 @@ public final class ReikoBackspace2dController {
                 }
             }
         });
+    }
+
+    private static View findKeyboardHeaderView(View root) {
+        if (root == null || !root.isShown() || root.getHeight() <= 0) return null;
+        int id = root.getId();
+        if (id != View.NO_ID) {
+            try {
+                String name = root.getResources().getResourceEntryName(id);
+                if (name != null) {
+                    String low = name.toLowerCase();
+                    if (low.equals("keyboard_header") || low.equals("header_area")
+                            || low.equals("key_pos_header_voice_input")
+                            || low.equals("key_pos_header_power_key")) {
+                        return root;
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }
+        if (root instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) root;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                View found = findKeyboardHeaderView(vg.getChildAt(i));
+                if (found != null) return found;
+            }
+        }
+        return null;
     }
 
     private static void hideUndoPopup() {

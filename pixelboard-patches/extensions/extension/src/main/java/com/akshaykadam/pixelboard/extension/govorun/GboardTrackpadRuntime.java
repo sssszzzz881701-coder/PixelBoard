@@ -950,28 +950,12 @@ public final class GboardTrackpadRuntime {
                             || action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL)) {
                         float relDx = rawX - actRawX;
                         float relDy = rawY - actRawY;
-                        // 29.56: Vertical deadzone (7dp) + gentler Y scale (0.55x) for precision single-line gliding
-                        float vDeadPx = 7f * Math.max(1f, density);
-                        float effDy;
-                        if (Math.abs(relDy) <= vDeadPx) {
-                            effDy = 0f;
-                        } else {
-                            effDy = Math.signum(relDy) * (Math.abs(relDy) - vDeadPx);
-                        }
-                        float scaleY = scale * 0.55f;
+                        // 29.59: Restore 29.55 proven 2D trackpad physics (MotionEvent.obtain(event) + offsetLocation preserves history/velocity, scaleY = scale * 0.72f, zero deadzone)
+                        float scaleY = scale * 0.72f;
                         float scaledX = actScaledX + relDx * scale;
-                        float scaledY = actScaledY + effDy * scaleY;
-                        MotionEvent.PointerProperties[] props = new MotionEvent.PointerProperties[] { new MotionEvent.PointerProperties() };
-                        event.getPointerProperties(idx, props[0]);
-                        MotionEvent.PointerCoords[] coords = new MotionEvent.PointerCoords[] { new MotionEvent.PointerCoords() };
-                        event.getPointerCoords(idx, coords[0]);
-                        coords[0].x = scaledX;
-                        coords[0].y = scaledY;
-                        MotionEvent scaled = MotionEvent.obtain(
-                                event.getDownTime(), event.getEventTime(), event.getAction(),
-                                1, props, coords, event.getMetaState(), event.getButtonState(),
-                                event.getXPrecision(), event.getYPrecision(), event.getDeviceId(),
-                                event.getEdgeFlags(), event.getSource(), event.getFlags());
+                        float scaledY = actScaledY + relDy * scaleY;
+                        MotionEvent scaled = MotionEvent.obtain(event);
+                        scaled.offsetLocation(scaledX - rawX, scaledY - rawY);
                         try {
                             boolean res = delegate.dispatchTouchEvent(scaled);
                             if (__reikoDiagTouch) {

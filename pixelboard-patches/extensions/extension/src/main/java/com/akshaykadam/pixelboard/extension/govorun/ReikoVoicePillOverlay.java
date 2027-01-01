@@ -1841,7 +1841,12 @@ public final class ReikoVoicePillOverlay {
 
         String uiMode = GboardVoiceSelectorSettings.getVoiceUiMode(ctx);
         boolean isToolbarMode = GboardVoiceSelectorSettings.UI_MODE_TOOLBAR.equals(uiMode);
-        boolean isFieldMode = GboardVoiceSelectorSettings.UI_MODE_FIELD.equals(uiMode);
+        boolean isGovDirectMinimal = GboardVoiceSelectorSettings.ENGINE_GOVORUN.equals(
+                GboardVoiceSelectorSettings.getActiveEngine(ctx))
+                && !holdSmartNoTextMode
+                && GboardVoiceSelectorSettings.GOVORUN_PREVIEW_DIRECT.equals(
+                        GboardVoiceSelectorSettings.getGovorunPreviewMode(ctx));
+        boolean isFieldMode = GboardVoiceSelectorSettings.UI_MODE_FIELD.equals(uiMode) || isGovDirectMinimal;
         int contentHeightPx = Math.round((isFieldMode ? 36f : (isToolbarMode ? 42f : 58f)) * d);
         // 0925-24: Shift waveform leftward (aligned under Notes ←) & cancel × rightward (aligned under Готово)
         int haloPadLeft = Math.round((isFieldMode ? 14f : (isToolbarMode ? 14f : 12f)) * d);

@@ -944,7 +944,16 @@ public final class ReikoVoiceRouter {
         ReikoAiFloatingOverlay.setMicPulseWarningLevel(0);
         ReikoAiFloatingOverlay.setMicPulseOverlayVisible(GboardTrackpadRuntime.getCurrentIme(), true);
         ReikoVoiceLogger.log(appCtx, "TOGGLE", "hold_smart_start");
-        // 29.33: Hold-to-Talk always runs GigaAM-v4 directly when ready (no auto-download on hold).
+        // 29.59: Configurable Hold/Lock engine (GigaAM-v4 / Govorun 2 / Hybrid TinyASR->Govorun)
+        String holdEngine = GboardVoiceSelectorSettings.getHoldEngine(appCtx);
+        if ((GboardVoiceSelectorSettings.HOLD_ENGINE_GOVORUN.equals(holdEngine)
+                || GboardVoiceSelectorSettings.HOLD_ENGINE_HYBRID.equals(holdEngine))
+                && ReikoGovorunApiContract.isGovorunInstalled(appCtx)) {
+            FORCE_HYBRID_NEXT_GOVORUN.set(GboardVoiceSelectorSettings.HOLD_ENGINE_HYBRID.equals(holdEngine));
+            startGovorunExternalFromHold(context);
+            return;
+        }
+        FORCE_HYBRID_NEXT_GOVORUN.set(false);
         if (ReikoGigaAmEngine.isRuntimeAvailable() && ReikoGigaAmManager.isModelReady(appCtx)) {
             startInAppGigaAmDictation(context, true);
         } else {
@@ -1366,6 +1375,14 @@ public final class ReikoVoiceRouter {
                             ReikoNeuralDenoiser.denoisePcm16InPlaceIfEnabled(appCtx, chunk, read);
                             activePcm.write(chunk, 0, read);
                             if (debugWavOn) fullDebugPcm.write(chunk, 0, read);
+                            if (tinyPreviewQ != null && tinyPreviewAlive.get()) {
+                                byte[] copy = new byte[read];
+                                System.arraycopy(chunk, 0, copy, 0, read);
+                                if (!tinyPreviewQ.offer(copy)) {
+                                    tinyPreviewQ.poll();
+                                    tinyPreviewQ.offer(copy);
+                                }
+                            }
                             totalBytes += read;
                             long nowMs = SystemClock.uptimeMillis();
                             int chunkRms = chunkSamples > 0 ? (int) Math.sqrt(chunkSumSq / chunkSamples) : 0;
@@ -1973,7 +1990,15 @@ public final class ReikoVoiceRouter {
             final boolean tryContinuous) throws Exception {
         final String sessionId = "pb-" + UUID.randomUUID().toString();
         activeSessionId = sessionId;
+        activeSessionEngineTag = "govorun";
         resetGovorunBuffer();
+        final String govMode = FORCE_HYBRID_NEXT_GOVORUN.getAndSet(false)
+                ? GboardVoiceSelectorSettings.GOVORUN_PREVIEW_HYBRID
+                : GboardVoiceSelectorSettings.getGovorunPreviewMode(appCtx);
+        final boolean isDirectGov = GboardVoiceSelectorSettings.GOVORUN_PREVIEW_DIRECT.equals(govMode);
+        final boolean wantTinyPreview = GboardVoiceSelectorSettings.GOVORUN_PREVIEW_HYBRID.equals(govMode)
+                && ReikoTinyAsrEngine.isNativeAvailable()
+                && ReikoTinyAsrManager.isModelReady(appCtx);
 
         ParcelFileDescriptor readEndLocal = null;
         ParcelFileDescriptor writeEndLocal = null;
@@ -2001,11 +2026,21 @@ public final class ReikoVoiceRouter {
                         ReikoVoiceLogger.logEvent(appCtx, "CB", "onFinalResult", d);
                     } catch (Throwable ignored) {}
                     if (CANCELLED.get()) return;
+                    if (isDirectGov) {
+                        if (text != null && !text.trim().isEmpty()) {
+                            commitTextOrToast(appCtx, text.trim() + " ");
+                            int wc = countWordsSimple(text);
+                            ReikoFluidCloudController.updateLiveStats(appCtx, wc, "Говорун 2");
+                        }
+                        return;
+                    }
                     String snapshot = appendGovorunChunk(text);
                     if (snapshot != null && !snapshot.isEmpty()) {
-                        ReikoVoicePillOverlay.updatePartialText(snapshot);
+                        if (!wantTinyPreview) {
+                            ReikoVoicePillOverlay.updatePartialText(snapshot);
+                        }
                         int wc = countWordsSimple(snapshot);
-                        ReikoFluidCloudController.updateLiveStats(appCtx, wc, "Говорун 2");
+                        ReikoFluidCloudController.updateLiveStats(appCtx, wc, wantTinyPreview ? "TinyASR → Говорун 2" : "Говорун 2");
                     }
                     if (govorunPendingStop && !LISTENING.get()) {
                         flushGovorunBufferIfReady(appCtx, "final_after_stop");
@@ -2074,7 +2109,52 @@ public final class ReikoVoiceRouter {
                 double sumSq = 0.0;
                 long sampleCount = 0L;
                 long audioStartMs = 0L;
+                final java.util.concurrent.LinkedBlockingQueue<byte[]> tinyPreviewQ =
+                        wantTinyPreview ? new java.util.concurrent.LinkedBlockingQueue<byte[]>(128) : null;
+                final java.util.concurrent.atomic.AtomicBoolean tinyPreviewAlive =
+                        new java.util.concurrent.atomic.AtomicBoolean(wantTinyPreview);
+                Thread tinyPreviewThread = null;
+                if (wantTinyPreview && tinyPreviewQ != null) {
+                    tinyPreviewThread = new Thread(new Runnable() {
+                        @Override
+                        public void run() {
+                            ReikoTinyAsrEngine.Session tSess = null;
+                            try {
+                                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+                                tSess = ReikoTinyAsrEngine.Session.open(appCtx, "ru", 0, true);
+                                if (tSess == null) return;
+                                final ReikoTinyAsrEngine.LiveListener previewListener = new ReikoTinyAsrEngine.LiveListener() {
+                                    @Override
+                                    public void onLiveText(String settled, String liveTail) {
+                                        if (!LISTENING.get() || CANCELLED.get()) return;
+                                        String s = settled != null ? settled.trim() : "";
+                                        String lt = liveTail != null ? liveTail.trim() : "";
+                                        String combined = (s.isEmpty() ? lt : (lt.isEmpty() ? s : (s + " " + lt))).trim();
+                                        if (!combined.isEmpty()) {
+                                            ReikoVoicePillOverlay.updatePartialText("✦ " + combined);
+                                        }
+                                    }
+                                };
+                                while (tinyPreviewAlive.get() && LISTENING.get() && sessionId.equals(activeSessionId)) {
+                                    byte[] pcm = tinyPreviewQ.poll(120L, java.util.concurrent.TimeUnit.MILLISECONDS);
+                                    if (pcm != null && pcm.length > 0) {
+                                        tSess.pushPcm16(pcm, pcm.length, previewListener);
+                                    }
+                                }
+                            } catch (Throwable ignored) {
+                            } finally {
+                                if (tSess != null) {
+                                    try { tSess.closeQuietly(); } catch (Throwable ignored) {}
+                                }
+                            }
+                        }
+                    }, "ReikoGovTinyPreview");
+                    tinyPreviewThread.setPriority(Math.max(Thread.MIN_PRIORITY, Thread.NORM_PRIORITY - 2));
+                    tinyPreviewThread.start();
+                }
                 try {
+                    // 29.59: Fix AudioFocus (Auto/Duck/Pause) for Govorun 2!
+                    acquireAudioRoutingAndFocus(appCtx);
                     int minBuf = AudioRecord.getMinBufferSize(
                             16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
                     int bufSize = Math.max(minBuf, 4096);
@@ -2109,6 +2189,11 @@ public final class ReikoVoiceRouter {
                     while (LISTENING.get() && sessionId.equals(activeSessionId)) {
                         int read = rec.read(chunk, 0, chunk.length);
                         if (read > 0) {
+                            if (tinyPreviewQ != null && tinyPreviewAlive.get()) {
+                                byte[] copy = new byte[read];
+                                System.arraycopy(chunk, 0, copy, 0, read);
+                                tinyPreviewQ.offer(copy);
+                            }
                             if (!usingFile && pipeOut != null) {
                                 try {
                                     pipeOut.write(chunk, 0, read);
@@ -2202,10 +2287,13 @@ public final class ReikoVoiceRouter {
                         stopGovorunDictation("Ошибка записи Говоруна: " + err.getMessage(), true);
                     }
                 } finally {
+                    tinyPreviewAlive.set(false);
+                    if (tinyPreviewQ != null) tinyPreviewQ.clear();
                     try { if (rec != null) { rec.stop(); rec.release(); } } catch (Throwable ignored) {}
                     try { if (pipeOut != null) pipeOut.close(); } catch (Throwable ignored) {}
                     try { if (fileOut != null) fileOut.close(); } catch (Throwable ignored) {}
                     try { if (pipeWriteEnd != null) pipeWriteEnd.close(); } catch (Throwable ignored) {}
+                    releaseAudioRoutingAndFocus(appCtx);
                 }
             }
         }, "GovorunAudioPipe");
@@ -2366,6 +2454,51 @@ public final class ReikoVoiceRouter {
         stopGovorunDictation(null, true);
     }
 
+    // 29.59: Hold-to-Talk external Govorun helper + hybrid preview override
+    private static final java.util.concurrent.atomic.AtomicBoolean FORCE_HYBRID_NEXT_GOVORUN =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+    private static volatile String activeSessionEngineTag = "unknown";
+
+    private static void startGovorunExternalFromHold(final Context context) {
+        HOLD_SMART_MODE.set(false);
+        TAP_TOGGLE_MODE.set(true);
+        final Context appCtx = context.getApplicationContext();
+        activeAppContext = appCtx;
+        activeOneShotMode = false;
+        activeInAppGigaAm = false;
+        activeSessionEngineTag = "govorun";
+        LISTENING.set(true);
+        final long bindStartMs = SystemClock.uptimeMillis();
+        ReikoVoicePillOverlay.showListening(appCtx);
+        final Intent bindIntent = ReikoGovorunApiContract.buildBindIntent();
+        final ServiceConnection conn = new ServiceConnection() {
+            @Override
+            public void onServiceConnected(ComponentName name, IBinder binder) {
+                if (!LISTENING.get()) { safeUnbind(appCtx, this); return; }
+                try {
+                    IRecognitionService api = IRecognitionService.Stub.asInterface(binder);
+                    if (api == null) { stopGovorunDictation("Не удалось подключить AIDL Говоруна", true); return; }
+                    activeService = api;
+                    String pkg = appCtx.getPackageName();
+                    boolean contSupported = false;
+                    try { contSupported = api.supportsContinuousRecognition(); } catch (Throwable ignored) {}
+                    startAdaptiveSession(appCtx, api, this, pkg, contSupported);
+                } catch (Throwable t) {
+                    stopGovorunDictation("Ошибка старта Говоруна: " + t.getMessage(), true);
+                }
+            }
+            @Override public void onServiceDisconnected(ComponentName name) {}
+        };
+        activeConnection = conn;
+        try {
+            if (!appCtx.bindService(bindIntent, conn, Context.BIND_AUTO_CREATE)) {
+                stopGovorunDictation("Не удалось подключиться к Говоруну", true);
+            }
+        } catch (Throwable t) {
+            stopGovorunDictation("Ошибка подключения к Говоруну", true);
+        }
+    }
+
     // 29.56: Govorun 2 continuous cloud-preview buffer (Tap mode)
     private static final Object GOVORUN_BUF_LOCK = new Object();
     private static final StringBuilder GOVORUN_SESSION_BUF = new StringBuilder();
@@ -2436,8 +2569,9 @@ public final class ReikoVoiceRouter {
             ReikoVoicePillOverlay.haptic(ctx, ReikoVoicePillOverlay.HAPTIC_STOP);
         }
         if (ctx != null && statusMsg != null) {
+            String actualEng = activeInAppGigaAm ? "gigaam" : activeSessionEngineTag;
             ReikoVoiceLogger.log(ctx, "STOP",
-                    "wasListening=" + wasListening + " cancel=" + immediateCancel + " oneshot=" + activeOneShotMode + " engine=" + GboardVoiceSelectorSettings.getActiveEngine(ctx) + " gigaam=" + (activeInAppGigaAm && GboardVoiceSelectorSettings.ENGINE_GIGAAM.equals(GboardVoiceSelectorSettings.getActiveEngine(ctx))) + " msg=" + statusMsg);
+                    "wasListening=" + wasListening + " cancel=" + immediateCancel + " oneshot=" + activeOneShotMode + " engine=" + actualEng + " gigaam=" + activeInAppGigaAm + " msg=" + statusMsg);
         }
         boolean isGovorunContinuousStop = !immediateCancel && !activeInAppGigaAm && !activeOneShotMode && govorunContinuousActive && !CANCELLED.get();
         if (isGovorunContinuousStop && wasListening) {
