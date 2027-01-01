@@ -1375,14 +1375,6 @@ public final class ReikoVoiceRouter {
                             ReikoNeuralDenoiser.denoisePcm16InPlaceIfEnabled(appCtx, chunk, read);
                             activePcm.write(chunk, 0, read);
                             if (debugWavOn) fullDebugPcm.write(chunk, 0, read);
-                            if (tinyPreviewQ != null && tinyPreviewAlive.get()) {
-                                byte[] copy = new byte[read];
-                                System.arraycopy(chunk, 0, copy, 0, read);
-                                if (!tinyPreviewQ.offer(copy)) {
-                                    tinyPreviewQ.poll();
-                                    tinyPreviewQ.offer(copy);
-                                }
-                            }
                             totalBytes += read;
                             long nowMs = SystemClock.uptimeMillis();
                             int chunkRms = chunkSamples > 0 ? (int) Math.sqrt(chunkSumSq / chunkSamples) : 0;
