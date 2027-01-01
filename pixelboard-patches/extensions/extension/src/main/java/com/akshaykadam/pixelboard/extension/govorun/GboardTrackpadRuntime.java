@@ -745,7 +745,8 @@ public final class GboardTrackpadRuntime {
                         if (micGestureMode == 0) {
                             if (dxDp < -16f && Math.abs(dxDp) >= Math.abs(dyDp)) {
                                 micGestureMode = 1;
-                            } else if (dyDp < -16f && Math.abs(dyDp) > Math.abs(dxDp)) {
+                            } else if (dyDp < -16f && Math.abs(dyDp) > Math.abs(dxDp)
+                                    && ReikoLocalLlmEngine.isReadyForInference(ime)) {
                                 micGestureMode = 2;
                             }
                         }

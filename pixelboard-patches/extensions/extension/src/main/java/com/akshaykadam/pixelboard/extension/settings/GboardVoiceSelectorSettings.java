@@ -917,6 +917,19 @@ public final class GboardVoiceSelectorSettings {
         if (p != null) p.edit().putString(PREF_SETTINGS_TAB, safe).apply();
     }
 
+    public static String getAccordionOpenSection(Context context) {
+        if (context == null) return "cloud";
+        SharedPreferences p = prefs(context);
+        return p == null ? "cloud" : p.getString("pref_reiko_accordion_open", "cloud");
+    }
+
+    public static void setAccordionOpenSection(Context context, String key) {
+        if (context == null) return;
+        String safe = (key == null || key.isEmpty()) ? "none" : key;
+        SharedPreferences p = prefs(context);
+        if (p != null) p.edit().putString("pref_reiko_accordion_open", safe).apply();
+    }
+
     public static int getCloudWaveScale(Context context) {
         if (context == null) return 144;
         SharedPreferences p = prefs(context);

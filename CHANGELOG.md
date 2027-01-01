@@ -1,3 +1,12 @@
+## 29.60_GPU (`270101-1150-29.60-GPU`) — 01.01.2027
+- **P0 Hold fix (`ReikoVoiceRouter.java`):** удержание микрофона с **Говоруном 2** / **Гибридом** теперь сохраняет `HOLD_SMART_MODE=true` и `TAP_TOGGLE_MODE=false` (остановка при отпускании и свайп вверх на замочек работают).
+- **P0 Swipe-up LLM gate (`GboardTrackpadRuntime.java`):** жест и подсказка `↑ Отпустите: Исправить` больше не взводятся, если локальная LLM выключена или не скачана.
+- **P0 Accordion fix (`GboardVoiceSelectorSettings.java`, `GboardPatchesSettingsActivity.java`):** выделен отдельный ключ `pref_reiko_accordion_open`, все 5 секций в «3 · Аккордеон» открываются штатно.
+- **P1 Govorun multi-chunk stop race:** финальный сброс буфера только в `onStopped` (или по watchdog 2 с), проверка `sessionId`, честный лог `"buffered"` / `"direct_commit"`.
+- **P1 GigaAM-v4 empty-final fallback:** при пустом финале (`len: 0`) на живой речи (`rms >= 300`) подставляется последний непустой текст превью (`lastPartialText`).
+- **P1 Undo pill & customizer (`ReikoBackspace2dController.java`, `GboardPatchesSettingsActivity.java`):** плотная тёмная OLED-подложка без просвечивания подсказок, `elevation`, `UNDO_PILL_TTL_MS = 6500L`, живое превью отступа сверху при движении `SeekBar`.
+- **P1 Cloud readability & settings UX:** убран наезд облачка на текст (`toolbarMode` / `fieldMode`), уплотнён OLED-центр `CloudGlowBgView`, убран ложный зелёный тумблер на нескачанной `Uni-Merge-Qwen3.5-0.8B` при выключенной LLM, добавлен `renderCurrentScreenSafely()` при выключении локальной GGUF, обновлены подписи и `RELEASE_NOTES.md`.
+
 ## 29.59 GPU (270101-0220-29.59-GPU)
 - Trackpad 2D fix: restored proven 29.55 `MotionEvent.obtain(event) + offsetLocation` with `scaleY = scale * 0.72f` and zero vertical deadzone.
 - AudioFocus fix for Govorun 2: `acquireAudioRoutingAndFocus` / `releaseAudioRoutingAndFocus` now run on Govorun 2 sessions (Auto / Duck / Pause).

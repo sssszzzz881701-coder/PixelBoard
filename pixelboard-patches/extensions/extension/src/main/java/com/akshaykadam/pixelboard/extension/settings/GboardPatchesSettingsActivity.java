@@ -3374,7 +3374,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                     List<GboardPatchesSettingsContract.Row> modeRows = new ArrayList<GboardPatchesSettingsContract.Row>();
                     modeRows.add(new GboardPatchesSettingsContract.SelectorRow(
                             "Режим диктовки",
-                            "Выбери один из четырёх режимов (3 офлайн-движка или внешний Говорун).",
+                            "Выбери один из четырёх режимов (3 офлайн-режима: TinyASR / гибрид / GigaAM-v4, или внешний Говорун).",
                             modeLabel,
                             true,
                             () -> showChoiceDialog(
@@ -4010,6 +4010,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                                 } else {
                                     GboardVoiceSelectorSettings.setLocalLlmEnabled(ctx, false);
                                     ReikoLocalLlmEngine.unloadAsync("toggle_off");
+                                    renderCurrentScreenSafely();
                                 }
                             }));
                     modeRowsSub.add(new GboardPatchesSettingsContract.ToggleRow(
@@ -4085,8 +4086,8 @@ public final class GboardPatchesSettingsActivity extends Activity
                             modelRows.add(new GboardPatchesSettingsContract.ToggleRow(
                                     md[1] + badge,
                                     md[2],
-                                    true,
-                                    selected,
+                                    isLocalMode,
+                                    isLocalMode && selected,
                                     checked -> {
                                         if (checked) {
                                             GboardVoiceSelectorSettings.setLocalLlmModel(ctx, mid);
@@ -6035,10 +6036,10 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> aboutRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Версия сборки: (270101-0220-29.59-GPU) Рэйко",
+                "Версия сборки: (270101-1150-29.60-GPU) Рэйко",
                 "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
                 true,
-                () -> Toast.makeText(context, "Рэйко 270101-0220-29.59-GPU • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+                () -> Toast.makeText(context, "Рэйко 270101-1150-29.60-GPU • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
 
         // 0925-20: Clean thematic grouping + live 3-variant menu switcher (Табы / Хаб 2×2 / Аккордеон)
         String curLayout = GboardVoiceSelectorSettings.getSettingsLayout(context);
@@ -6120,16 +6121,17 @@ public final class GboardPatchesSettingsActivity extends Activity
             accLists.add(soundHeadsetRows);
             accLists.add(svGroupRows);
             accLists.add(draftDiagRows);
+            String accOpen = GboardVoiceSelectorSettings.getAccordionOpenSection(context);
             for (int ai = 0; ai < accDefs.length; ai++) {
                 final String ak = accDefs[ai][0];
-                boolean isOpen = ak.equals(curTab);
+                boolean isOpen = ak.equals(accOpen);
                 List<GboardPatchesSettingsContract.Row> block = new ArrayList<GboardPatchesSettingsContract.Row>();
                 block.add(new GboardPatchesSettingsContract.ActionRow(
                         (isOpen ? "▾ " : "▸ ") + accDefs[ai][1],
                         accDefs[ai][2] + (isOpen ? " — нажми, чтобы свернуть" : " — нажми, чтобы раскрыть"),
                         true,
                         () -> {
-                            GboardVoiceSelectorSettings.setSettingsTab(context, isOpen ? "none" : ak);
+                            GboardVoiceSelectorSettings.setAccordionOpenSection(context, isOpen ? "none" : ak);
                             renderCurrentScreenSafely();
                         }));
                 if (isOpen) {
@@ -7176,7 +7178,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                 lp.rightMargin = dp(48);
             }
             if (topFloat) {
-                lp.topMargin = dp(12);
+                lp.topMargin = dp(Math.min(48, Math.max(4, Math.round(offsetState[0] * 0.55f))));
             }
             stage.addView(pillHost, lp);
             offsetLbl.setVisibility(topFloat ? View.VISIBLE : View.GONE);
@@ -7240,7 +7242,7 @@ public final class GboardPatchesSettingsActivity extends Activity
         offsetSeek.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(android.widget.SeekBar sb, int progress, boolean fromUser) {
                 offsetState[0] = 8 + progress;
-                offsetLbl.setText("Отступ сверху: " + offsetState[0] + " dp (чтобы не наезжать на «Готово»)");
+                refreshLiveUndo.run();
             }
             @Override public void onStartTrackingTouch(android.widget.SeekBar sb) {}
             @Override public void onStopTrackingTouch(android.widget.SeekBar sb) {}

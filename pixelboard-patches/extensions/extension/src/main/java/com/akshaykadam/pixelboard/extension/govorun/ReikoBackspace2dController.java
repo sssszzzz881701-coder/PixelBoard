@@ -47,7 +47,7 @@ public final class ReikoBackspace2dController {
 
     private static final float ACTIVATE_DP = 10f;
     private static final float ABORT_OTHER_DIR_DP = 18f;
-    private static final long UNDO_PILL_TTL_MS = 4500L;
+    private static final long UNDO_PILL_TTL_MS = 6500L;
     private static final int CHARS_PER_VISUAL_LINE = 38;
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
@@ -634,32 +634,38 @@ public final class ReikoBackspace2dController {
 
                 TextView tv = new TextView(ime);
                 tv.setText("↩ Вернуть (" + deleted.length() + ")");
-                tv.setTextColor(0xFFF6EEFC);
-                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+                tv.setTextColor(0xFFF9F3FF);
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
                 tv.setGravity(Gravity.CENTER);
 
                 if (isCloudStyle) {
+                    // 29.60: Dense dark OLED scrim under cloud glow so suggestion words never bleed through
+                    GradientDrawable scrim = new GradientDrawable();
+                    scrim.setColor(0xEB130F1D);
+                    scrim.setCornerRadius(22f * d);
+                    scrim.setStroke(Math.max(1, Math.round(1f * d)), 0x66D48CE8);
+                    host.setBackground(scrim);
                     int softness = com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings.getCloudSoftness(ime);
                     ReikoVoicePillOverlay.CloudGlowBgView cloudBg = new ReikoVoicePillOverlay.CloudGlowBgView(ime, softness);
                     host.addView(cloudBg, new android.widget.FrameLayout.LayoutParams(
                             android.view.ViewGroup.LayoutParams.MATCH_PARENT,
                             android.view.ViewGroup.LayoutParams.MATCH_PARENT));
-                    int padH = Math.round(20f * d);
-                    int padV = Math.round(9f * d);
+                    int padH = Math.round(22f * d);
+                    int padV = Math.round(10f * d);
                     tv.setPadding(padH, padV, padH, padV);
-                    tv.setShadowLayer(5f * d, 0f, 1.5f * d, android.graphics.Color.argb(215, 6, 4, 16));
+                    tv.setShadowLayer(4f * d, 0f, 1.5f * d, android.graphics.Color.argb(235, 6, 4, 16));
                     host.addView(tv, new android.widget.FrameLayout.LayoutParams(
                             android.view.ViewGroup.LayoutParams.MATCH_PARENT,
                             android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
                             Gravity.CENTER));
                 } else {
-                    int padH = Math.round(14f * d);
-                    int padV = Math.round(7f * d);
+                    int padH = Math.round(16f * d);
+                    int padV = Math.round(8f * d);
                     tv.setPadding(padH, padV, padH, padV);
                     GradientDrawable bg = new GradientDrawable();
-                    bg.setColor(0xF21A1526);
+                    bg.setColor(0xFF1A1526);
                     bg.setCornerRadius(18f * d);
-                    bg.setStroke(Math.max(1, Math.round(1.2f * d)), 0xBBD48CE8);
+                    bg.setStroke(Math.max(1, Math.round(1.3f * d)), 0xCCD48CE8);
                     tv.setBackground(bg);
                     host.addView(tv, new android.widget.FrameLayout.LayoutParams(
                             android.view.ViewGroup.LayoutParams.MATCH_PARENT,
@@ -695,6 +701,8 @@ public final class ReikoBackspace2dController {
                 int h = Math.max(host.getMeasuredHeight(), Math.round((isCloudStyle ? 40f : 36f) * d));
 
                 PopupWindow popup = new PopupWindow(host, w, h, false);
+                popup.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
+                try { popup.setElevation((isTopFloat ? 8f : 4f) * d); } catch (Throwable ignored) {}
                 popup.setTouchable(true);
                 popup.setOutsideTouchable(false);
                 popup.setClippingEnabled(false);

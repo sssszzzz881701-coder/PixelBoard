@@ -1691,7 +1691,17 @@ public final class ReikoVoiceRouter {
                             ReikoVoiceLogger.incFinalResult();
                             commitTextOrToast(appCtx, finalText);
                         } else if (!rejectedBySv.get() && rms >= 300) {
-                            toast(appCtx, "Речь не распознана (помехи/фон)");
+                            String fallbackPartial = ReikoVoicePillOverlay.getLastPartialText();
+                            if (fallbackPartial != null) {
+                                fallbackPartial = fallbackPartial.replace("✦", "").trim();
+                            }
+                            if (fallbackPartial != null && fallbackPartial.length() >= 3) {
+                                ReikoVoiceLogger.log(appCtx, "GIGAAM", "empty_final_fallback_partial len=" + fallbackPartial.length());
+                                ReikoVoiceLogger.incFinalResult();
+                                commitTextOrToast(appCtx, fallbackPartial);
+                            } else {
+                                toast(appCtx, "Речь не распознана (помехи/фон)");
+                            }
                         }
                     } else {
                         decodeQueue.offer(new AudioSegment(null, null, true, "short"));
@@ -2014,10 +2024,12 @@ public final class ReikoVoiceRouter {
                                 .put("seq_cb", sequence)
                                 .put("len", text == null ? 0 : text.length())
                                 .put("ic", GboardTrackpadRuntime.getCurrentInputConnection() != null)
-                                .put("buffered", !CANCELLED.get());
+                                .put("buffered", !isDirectGov && !CANCELLED.get())
+                                .put("direct_commit", isDirectGov);
                         ReikoVoiceLogger.logEvent(appCtx, "CB", "onFinalResult", d);
                     } catch (Throwable ignored) {}
                     if (CANCELLED.get()) return;
+                    if (sid != null && activeSessionId != null && !sid.equals(activeSessionId)) return;
                     if (isDirectGov) {
                         if (text != null && !text.trim().isEmpty()) {
                             commitTextOrToast(appCtx, text.trim() + " ");
@@ -2034,12 +2046,14 @@ public final class ReikoVoiceRouter {
                         int wc = countWordsSimple(snapshot);
                         ReikoFluidCloudController.updateLiveStats(appCtx, wc, wantTinyPreview ? "TinyASR → Говорун 2" : "Говорун 2");
                     }
-                    if (govorunPendingStop && !LISTENING.get()) {
-                        flushGovorunBufferIfReady(appCtx, "final_after_stop");
-                    }
+                    // 29.60: Do not flush on the first post-stop chunk; wait for onStopped (or 2s watchdog) so multi-chunk tails are never lost.
                 }
                 @Override
                 public void onStopped(String sid) {
+                    if (sid != null && activeSessionId != null && !sid.equals(activeSessionId)) {
+                        ReikoVoiceLogger.log(appCtx, "CB", "onStopped_stale_sid");
+                        return;
+                    }
                     ReikoVoiceLogger.log(appCtx, "CB", "onStopped");
                     if (!activeOneShotMode) {
                         flushGovorunBufferIfReady(appCtx, "onStopped");
@@ -2432,6 +2446,9 @@ public final class ReikoVoiceRouter {
     public static void cancelActiveDictation() {
         STOP_REQUESTED.set(true);
         HOLD_SMART_MODE.set(false);
+        HOLD_SMART_LOCKED.set(false);
+        TAP_TOGGLE_MODE.set(false);
+        FORCE_HYBRID_NEXT_GOVORUN.set(false);
         IMPROVE_NEXT_COMMIT.set(false);
         CANCELLED.set(true);
         ReikoAiFloatingOverlay.removeStatusPillOnly();
@@ -2452,8 +2469,11 @@ public final class ReikoVoiceRouter {
     private static volatile String activeSessionEngineTag = "unknown";
 
     private static void startGovorunExternalFromHold(final Context context) {
-        HOLD_SMART_MODE.set(false);
-        TAP_TOGGLE_MODE.set(true);
+        // 29.60 P0 fix: Keep HOLD_SMART_MODE=true and TAP_TOGGLE_MODE=false so releasing finger stops Govorun 2 / Hybrid Hold dictation and swipe-up lock works.
+        CANCELLED.set(false);
+        STOP_REQUESTED.set(false);
+        HOLD_SMART_MODE.set(true);
+        TAP_TOGGLE_MODE.set(false);
         final Context appCtx = context.getApplicationContext();
         activeAppContext = appCtx;
         activeOneShotMode = false;
@@ -2461,7 +2481,7 @@ public final class ReikoVoiceRouter {
         activeSessionEngineTag = "govorun";
         LISTENING.set(true);
         final long bindStartMs = SystemClock.uptimeMillis();
-        ReikoVoicePillOverlay.showListening(appCtx);
+        ReikoVoicePillOverlay.showHoldSmartListening(appCtx, 0L, FORCE_HYBRID_NEXT_GOVORUN.get() ? "TinyASR → Говорун 2" : "Говорун 2");
         final Intent bindIntent = ReikoGovorunApiContract.buildBindIntent();
         final ServiceConnection conn = new ServiceConnection() {
             @Override
@@ -2555,6 +2575,12 @@ public final class ReikoVoiceRouter {
     public static void stopGovorunDictation(final String statusMsg, final boolean immediateCancel) {
         STOP_REQUESTED.set(true);
         HOLD_SMART_MODE.set(false);
+        HOLD_SMART_LOCKED.set(false);
+        TAP_TOGGLE_MODE.set(false);
+        boolean isGovorunContinuousStop = !immediateCancel && !activeInAppGigaAm && !activeOneShotMode && govorunContinuousActive && !CANCELLED.get();
+        if (isGovorunContinuousStop) {
+            synchronized (GOVORUN_BUF_LOCK) { govorunPendingStop = true; }
+        }
         boolean wasListening = LISTENING.getAndSet(false);
         final Context ctx = activeAppContext;
         if (wasListening && ctx != null && !CANCELLED.get()) {
@@ -2565,7 +2591,6 @@ public final class ReikoVoiceRouter {
             ReikoVoiceLogger.log(ctx, "STOP",
                     "wasListening=" + wasListening + " cancel=" + immediateCancel + " oneshot=" + activeOneShotMode + " engine=" + actualEng + " gigaam=" + activeInAppGigaAm + " msg=" + statusMsg);
         }
-        boolean isGovorunContinuousStop = !immediateCancel && !activeInAppGigaAm && !activeOneShotMode && govorunContinuousActive && !CANCELLED.get();
         if (isGovorunContinuousStop && wasListening) {
             // 29.56: Keep cloud visible briefly while waiting for final Govorun chunk + onStopped (2s fail-safe)
             govorunPendingStop = true;

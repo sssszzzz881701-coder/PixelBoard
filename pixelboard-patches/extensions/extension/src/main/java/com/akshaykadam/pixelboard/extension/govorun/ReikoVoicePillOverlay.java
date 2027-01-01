@@ -624,10 +624,17 @@ public final class ReikoVoicePillOverlay {
         });
     }
 
+    private static volatile String lastPartialText = "";
+
+    public static String getLastPartialText() {
+        return lastPartialText == null ? "" : lastPartialText;
+    }
+
     public static void updatePartialText(final String partial) {
         if (partial == null) return;
         final String clean = partial.trim();
         if (clean.isEmpty()) return;
+        lastPartialText = clean;
         MAIN.post(new Runnable() {
             @Override
             public void run() {
@@ -1374,6 +1381,7 @@ public final class ReikoVoicePillOverlay {
                 orbCollapsed = false;
                 speechStarted = false;
                 hasPartialText = false;
+                lastPartialText = "";
                 liveTextMode = fallbackCtx != null && GboardVoiceSelectorSettings.isLivePartialTextEnabled(fallbackCtx);
                 latestRms = 0;
                 smoothedEnergy = 0f;
@@ -1430,6 +1438,7 @@ public final class ReikoVoicePillOverlay {
                 orbCollapsed = false;
                 speechStarted = true;
                 hasPartialText = false;
+                lastPartialText = "";
                 liveTextMode = false;
                 latestRms = 0;
                 smoothedEnergy = 0.18f;
@@ -2274,7 +2283,7 @@ public final class ReikoVoicePillOverlay {
                 if (inputArea != null && inputArea.getHeight() > 0 && inputArea.getHeight() < decorH * 0.72f) {
                     int[] aLoc = new int[2];
                     inputArea.getLocationInWindow(aLoc);
-                    int insideTop = (aLoc[1] - dLoc[1]) - Math.round(4f * d);
+                    int insideTop = (aLoc[1] - dLoc[1]) + Math.round(2f * d);
                     return Math.max(0, Math.min(insideTop, decorH - pillHeightPx));
                 }
             } catch (Throwable ignored) {}
@@ -2288,7 +2297,7 @@ public final class ReikoVoicePillOverlay {
                 if (inputArea != null && inputArea.getHeight() > 0) {
                     int[] aLoc = new int[2];
                     inputArea.getLocationInWindow(aLoc);
-                    int aboveKb = (aLoc[1] - dLoc[1]) - pillHeightPx + Math.round(8f * d);
+                    int aboveKb = (aLoc[1] - dLoc[1]) - pillHeightPx - Math.round(4f * d);
                     return Math.max(0, Math.min(aboveKb, decorH - pillHeightPx));
                 }
             } catch (Throwable ignored) {}
@@ -2516,7 +2525,7 @@ public final class ReikoVoicePillOverlay {
                 float coreRx = Math.max(1f, w * 0.45f);
                 float coreRy = Math.max(1f, h * 0.38f);
                 if (cachedTextCoreShader == null) {
-                    int baseA = Math.max(150, Math.min(232, Math.round(216f * Math.max(0.78f, opacityRatio))));
+                    int baseA = Math.max(178, Math.min(242, Math.round(226f * Math.max(0.84f, opacityRatio))));
                     int darkR = warningRed ? 58 : 12;
                     int darkG = warningRed ? 11 : 13;
                     int darkB = warningRed ? 18 : 20;
