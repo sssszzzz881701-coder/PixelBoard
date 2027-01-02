@@ -28,6 +28,7 @@ public final class GboardVoiceSelectorSettings {
     public static final String PREF_POSTPROC_MODE = "pref_reiko_postproc_mode";
     public static final String PREF_VOICE_UI_MODE = "pref_reiko_voice_ui_mode";
     public static final String PREF_LIVE_PARTIAL_TEXT = "pref_reiko_live_partial_text";
+    private static final String PREF_MIGRATED_2964_LIVE_CLOUD_OFF = "pref_reiko_migrated_2964_live_cloud_off";
 
     // 0925-20 open test toggles & device tuning
     public static final String PREF_VAD_NS_ENABLED = "pref_reiko_vad_ns_enabled";
@@ -427,10 +428,18 @@ public final class GboardVoiceSelectorSettings {
     }
 
     public static boolean isLivePartialTextEnabled(Context context) {
-        if (context == null) return true;
+        if (context == null) return false;
         SharedPreferences p = prefs(context);
-        // 29.63: Default cloud to clean waveform + timer without interim preview text (36647.mp4).
-        return p != null && p.getBoolean(PREF_LIVE_PARTIAL_TEXT, false);
+        if (p == null) return false;
+        // 29.64: One-time migration to turn off legacy live preview cloud overlap (36664.mp4).
+        if (!p.getBoolean(PREF_MIGRATED_2964_LIVE_CLOUD_OFF, false)) {
+            p.edit()
+                    .putBoolean(PREF_LIVE_PARTIAL_TEXT, false)
+                    .putBoolean(PREF_MIGRATED_2964_LIVE_CLOUD_OFF, true)
+                    .apply();
+            return false;
+        }
+        return p.getBoolean(PREF_LIVE_PARTIAL_TEXT, false);
     }
 
     public static void setLivePartialTextEnabled(Context context, boolean enabled) {

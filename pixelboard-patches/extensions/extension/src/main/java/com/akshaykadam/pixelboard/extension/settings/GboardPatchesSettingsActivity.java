@@ -1783,7 +1783,9 @@ public final class GboardPatchesSettingsActivity extends Activity
                 ViewGroup.LayoutParams.WRAP_CONTENT));
 
         footerVersionView = new TextView(this);
-        footerVersionView.setText("PixelBoard " + resolvePatchVersion());
+        footerVersionView.setText("Рэйко · 270102-0600-29.64-GPU");
+        footerVersionView.setSingleLine(true);
+        footerVersionView.setEllipsize(TextUtils.TruncateAt.END);
         footerVersionView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
         footerVersionView.setTextColor(palette.textSecondary);
         footerVersionView.setGravity(Gravity.CENTER);
@@ -1816,7 +1818,7 @@ public final class GboardPatchesSettingsActivity extends Activity
             }
         } catch (Throwable ignored) {
         }
-        return "1.4.2-voice-step4-eva6";
+        return "270102-0600-29.64-GPU";
     }
 
     private View buildToolbar() {
@@ -2898,36 +2900,51 @@ public final class GboardPatchesSettingsActivity extends Activity
         row.setGravity(android.view.Gravity.CENTER_VERTICAL);
 
         final String curTab = GboardVoiceSelectorSettings.getSettingsTab(this);
+        // 29.64: Dark OLED Glass floating morphing tab capsule (compact icon ↔ icon + label).
         final String[][] tabs = new String[][] {
-                { "general", "⚙️ Общие" },
-                { "voice", "🎤 Голос и ИИ" },
-                { "appearance", "🎨 Внешний вид" },
-                { "logs", "📊 Логи" }
+                { "general", "⚙️", "Общие" },
+                { "voice", "🎤", "Голос" },
+                { "appearance", "🎨", "Вид" },
+                { "logs", "📊", "Логи" }
         };
+        android.graphics.drawable.GradientDrawable capsuleBg = new android.graphics.drawable.GradientDrawable();
+        capsuleBg.setCornerRadius(28f * d);
+        capsuleBg.setColor(0xE6161418);
+        capsuleBg.setStroke(Math.max(1, Math.round(1f * d)), 0x26FFFFFF);
+        row.setBackground(capsuleBg);
+        row.setPadding(Math.round(6f * d), Math.round(6f * d), Math.round(6f * d), Math.round(6f * d));
+        row.setMinimumHeight(Math.round(56f * d));
+
         for (int i = 0; i < tabs.length; i++) {
             final String key = tabs[i][0];
-            final String label = tabs[i][1];
+            final String icon = tabs[i][1];
+            final String shortLabel = tabs[i][2];
             final boolean active = key.equals(curTab);
 
             android.widget.TextView pill = new android.widget.TextView(this);
-            pill.setText(label);
-            pill.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13.5f);
+            pill.setText(active ? (icon + " " + shortLabel) : icon);
+            pill.setContentDescription(shortLabel);
+            pill.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, active ? 13f : 18f);
             pill.setSingleLine(true);
             pill.setTypeface(null, active ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
-            pill.setTextColor(active ? palette.onPrimary : palette.textSecondary);
+            pill.setTextColor(active ? 0xFFE2B7C6 : palette.textSecondary);
             pill.setGravity(android.view.Gravity.CENTER);
-            pill.setMinHeight(Math.round(48f * d));
-            pill.setPadding(Math.round(16f * d), Math.round(8f * d), Math.round(16f * d), Math.round(8f * d));
+            pill.setMinHeight(Math.round(44f * d));
+            pill.setMinimumWidth(Math.round((active ? 112f : 44f) * d));
+            int hPad = Math.round((active ? 14f : 8f) * d);
+            pill.setPadding(hPad, Math.round(6f * d), hPad, Math.round(6f * d));
 
             android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
-            bg.setCornerRadius(999f * d);
-            bg.setColor(active ? palette.accent : palette.surfaceAlt);
-            bg.setStroke(Math.round(1f * d), active ? palette.accent : palette.surfaceStroke);
+            bg.setCornerRadius(22f * d);
+            bg.setColor(active ? 0xFF2B252E : 0x00000000);
+            if (active) {
+                bg.setStroke(Math.max(1, Math.round(1f * d)), 0x44E2B7C6);
+            }
             pill.setBackground(bg);
 
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            if (i > 0) lp.leftMargin = Math.round(8f * d);
+                    LinearLayout.LayoutParams.WRAP_CONTENT, Math.round(44f * d));
+            if (i > 0) lp.leftMargin = Math.round(4f * d);
             pill.setLayoutParams(lp);
             pill.setOnClickListener(v -> {
                 if (!key.equals(GboardVoiceSelectorSettings.getSettingsTab(this))) {
@@ -4745,7 +4762,7 @@ public final class GboardPatchesSettingsActivity extends Activity
 
         writingToolsRows.add(new GboardPatchesSettingsContract.ToggleRow(
                 "Предпросмотр буфера в Переводчике",
-                "Показывать текст из буфера обмена при открытии встроенного Переводчика (в PixelBoard 1.4.3 выключено по умолчанию ради приватности)",
+                "Показывать текст из буфера обмена при открытии встроенного Переводчика (выключено по умолчанию ради приватности)",
                 patchesPrefs != null,
                 GboardTranslateClipboardRuntime.isPreviewEnabled(patchesPrefs),
                 value -> {
@@ -6097,10 +6114,10 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> aboutRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Версия сборки: (270102-0408-29.63-GPU) Рэйко",
+                "Версия сборки: (270102-0600-29.64-GPU) Рэйко",
                 "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
                 true,
-                () -> Toast.makeText(context, "Рэйко 270102-0408-29.63-GPU • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+                () -> Toast.makeText(context, "Рэйко 270102-0600-29.64-GPU • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
 
         // 0925-20: Clean thematic grouping + live 3-variant menu switcher (Табы / Хаб 2×2 / Аккордеон)
         String curLayout = GboardVoiceSelectorSettings.getSettingsLayout(context);
@@ -6445,7 +6462,7 @@ public final class GboardPatchesSettingsActivity extends Activity
         boolean bs2dOn = ReikoBackspace2dController.isEnabled(context);
         dedicatedTrackpadRows.add(new GboardPatchesSettingsContract.ToggleRow(
                 "2D-свайп с Backspace (влево + вверх)",
-                "Тяни с Backspace влево для выделения слов и вверх для захвата строк выше; возврат пальца отменяет, после удаления — кнопка «↩ Вернуть».",
+                "Тяни с Backspace влево для выделения слов и вверх для захвата строк выше; возврат пальца отменяет, после удаления — чип «↩» / «↩ N».",
                 true,
                 bs2dOn,
                 value -> {

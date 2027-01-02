@@ -524,7 +524,7 @@ public final class ReikoVoiceRouter {
                 return;
             }
             ReikoVoiceLogger.log(context, "TOGGLE", "stop_requested");
-            stopGovorunDictation((activeOneShotMode || activeInAppGigaAm) ? "Распознаю…" : "Остановлено", false);
+            stopGovorunDictation("Распознаю…", false);
             return;
         }
         IMPROVE_NEXT_COMMIT.set(false);
@@ -2541,7 +2541,7 @@ public final class ReikoVoiceRouter {
         activeSessionEngineTag = "govorun";
         LISTENING.set(true);
         final long bindStartMs = SystemClock.uptimeMillis();
-        ReikoVoicePillOverlay.showHoldSmartListening(appCtx, 0L, FORCE_HYBRID_NEXT_GOVORUN.get() ? "TinyASR → Говорун 2" : "Говорун 2");
+        ReikoVoicePillOverlay.showHoldSmartListening(appCtx, 0L, "Говорун 2");
         final Intent bindIntent = ReikoGovorunApiContract.buildBindIntent();
         final ServiceConnection conn = new ServiceConnection() {
             @Override

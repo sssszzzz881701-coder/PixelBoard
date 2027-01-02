@@ -36,6 +36,11 @@ public final class ReikoTextCorrector {
             + "фича реквест = фичер-реквест\n"
             + "гига ам = GigaAM\n"
             + "гигаам = GigaAM\n"
+            + "гига амб четыре = GigaAM-v4\n"
+            + "гига амб 4 = GigaAM-v4\n"
+            + "giga amv 4 = GigaAM-v4\n"
+            + "gigaamv4 = GigaAM-v4\n"
+            + "говарун = Говорун\n"
             + "говорум = Говорун\n"
             + "комару = Говорун\n"
             + "камару = Говорун\n"
@@ -574,18 +579,35 @@ public final class ReikoTextCorrector {
         if (input == null || input.indexOf(':') < 0) return input == null ? "" : input;
         Matcher m = LIST_INTRO_COLON.matcher(input);
         if (!m.find()) return input;
-        String tail = m.group(2).trim();
-        if (tail.length() < 8 || tail.length() > 260) return input;
-        // Strip trailing period before splitting items
-        String cleanTail = tail.endsWith(".") ? tail.substring(0, tail.length() - 1).trim() : tail;
-        String[] rawItems = cleanTail.split("\\s*(?:,|;|\\s+и\\s+)\\s*");
+        String fullTail = m.group(2).trim();
+        if (fullTail.length() < 8 || fullTail.length() > 260) return input;
+        // 29.64: Stop at first sentence terminator so prose after the list never becomes bogus bullets.
+        int endSentence = -1;
+        for (int i = 0; i < fullTail.length(); i++) {
+            char c = fullTail.charAt(i);
+            if (c == '.' || c == '!' || c == '?') {
+                endSentence = i;
+                break;
+            }
+        }
+        String listPart = (endSentence >= 0 ? fullTail.substring(0, endSentence) : fullTail).trim();
+        String restAfter = (endSentence >= 0 && endSentence + 1 < fullTail.length())
+                ? fullTail.substring(endSentence + 1).trim() : "";
+        if (listPart.length() < 8 || listPart.length() > 160) return input;
+        String[] rawItems = listPart.split("\\s*(?:,|;|\\s+и\\s+)\\s*");
         if (rawItems.length < 3) return input;
         StringBuilder formatted = new StringBuilder();
         formatted.append(input.substring(0, m.start(2)).replaceAll("[ \\t]+$", ""));
         for (String raw : rawItems) {
             String item = raw.trim();
-            if (item.isEmpty() || item.length() > 65) return input;
+            if (item.isEmpty() || item.length() > 40) return input;
+            if (item.indexOf('.') >= 0 || item.indexOf('!') >= 0 || item.indexOf('?') >= 0) return input;
+            int words = item.split("\\s+").length;
+            if (words > 5) return input;
             formatted.append("\n- ").append(item);
+        }
+        if (!restAfter.isEmpty()) {
+            formatted.append("\n").append(restAfter);
         }
         return formatted.toString().trim();
     }

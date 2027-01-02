@@ -808,7 +808,7 @@ public final class ReikoAiFloatingOverlay {
             final InputMethodService ime, final boolean showUndo) {
         final ViewGroup decor = getDecorView(ime);
         if (decor == null || !decor.isAttachedToWindow()) return;
-        // 29.63: Strict SENSITIVE_BLOCK & mutual exclusion with ACTION_UNDO
+        // 29.64: Strict SENSITIVE_BLOCK & mutual exclusion with ACTION_UNDO
         if (OverlaySlotCoordinator.isEnabled(ime)) {
             if (OverlaySlotCoordinator.isSensitiveField()) {
                 removeToolbarSelOnly();
@@ -839,7 +839,7 @@ public final class ReikoAiFloatingOverlay {
         if (leftPx > maxLeft) leftPx = maxLeft;
         int topPx = Math.max(0, micAnchor[1] - chipH / 2);
 
-        // 29.63: Dark OLED Glass Micro-Dock chip ("И✨", 48×34 dp, radius 17 dp, #CC120E1C, 1 dp #66B37EFF)
+        // 29.64: Dark OLED Glass Micro-Dock chip ("И✨", 48×34 dp, radius 17 dp, #CC120E1C, 1 dp #66B37EFF)
         FrameLayout bar = new FrameLayout(ime);
         bar.setTag(TAG_TOOLBAR_SEL_AI);
         bar.setClickable(true);
@@ -892,7 +892,7 @@ public final class ReikoAiFloatingOverlay {
         } catch (Throwable ignored) {}
     }
 
-    /** 29.63: 204 dp Floating Style Sheet: 2×2 (Исправить, Связный, Короче, Деловой) + Выделить всё / Копировать / Вставить. */
+    /** 29.64: 204 dp Floating Style Sheet: 2×2 (Исправить, Связный, Короче, Деловой) + Выделить всё / Копировать / Вставить. */
     private static void showMicroDockStyleSheet(
             final InputMethodService ime,
             final ViewGroup decor,

@@ -156,7 +156,7 @@ public final class ReikoBackspace2dController {
         hideUndoPopup();
     }
 
-    /** 29.63: Called on every onStartInputView / field switch / send reset. */
+    /** 29.64: Called on every onStartInputView / field switch / send reset. */
     public static void onEditorSessionChanged(InputMethodService ime) {
         lastImeRef = ime;
         clearStacks();
@@ -165,7 +165,7 @@ public final class ReikoBackspace2dController {
         OverlaySlotCoordinator.releaseSlot(OverlaySlotCoordinator.SLOT_ACTION_UNDO);
     }
 
-    /** 29.63: Suspend (not evict) Undo chip during spacebar trackpad drag; drop Redo. */
+    /** 29.64: Suspend (not evict) Undo chip during spacebar trackpad drag; drop Redo. */
     public static void onTrackpadGestureStart() {
         OverlaySlotCoordinator.suspendForTrackpad();
         REDO_STACK.clear();
@@ -178,7 +178,7 @@ public final class ReikoBackspace2dController {
         });
     }
 
-    /** 29.63: Resume surviving Undo chip after trackpad drag if TTL remains. */
+    /** 29.64: Resume surviving Undo chip after trackpad drag if TTL remains. */
     public static void onTrackpadGestureEnd() {
         OverlaySlotCoordinator.resumeFromTrackpad();
         final InputMethodService ime = lastImeRef;
@@ -221,7 +221,7 @@ public final class ReikoBackspace2dController {
         if (action == MotionEvent.ACTION_DOWN) {
             lastImeRef = ime;
             lastDecorRef = decor;
-            // 29.63: Any new touch outside the chip drops Redo; do not unconditionally kill Undo.
+            // 29.64: Any new touch outside the chip drops Redo; do not unconditionally kill Undo.
             if (showRedoAfterUndo) {
                 REDO_STACK.clear();
                 showRedoAfterUndo = false;
@@ -346,7 +346,7 @@ public final class ReikoBackspace2dController {
                         deleted = snapshotText.substring(safeStart, safeEnd);
                     }
                     if (!deleted.isEmpty()) {
-                        // 29.63: Capture 24-char context fingerprint and reserve slotGen BEFORE commitText("", 1)
+                        // 29.64: Capture 24-char context fingerprint and reserve slotGen BEFORE commitText("", 1)
                         String ctxB = "";
                         String ctxA = "";
                         try {
