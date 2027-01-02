@@ -253,7 +253,7 @@ public final class PixelBoardUpdateFeature implements GboardPatchesSettingsContr
         } else {
             changelogRelease = new ReleaseInfo(
                     installedVersion,
-                    "Рэйко v" + installedVersion,
+                    "Рэйко Пребета v" + installedVersion,
                     getDefaultChangelog(),
                     "",
                     PixelBoardUpdateManager.GITHUB_REPO_RELEASES_WEB,
@@ -344,7 +344,7 @@ public final class PixelBoardUpdateFeature implements GboardPatchesSettingsContr
                 true));
         infoRows.add(new GboardPatchesSettingsContract.DetailRow(
                 GboardSettingsText.get(context, R.string.gboard_patches_update_info_package_name),
-                context != null ? context.getPackageName() : "com.rpixlboard.keyboard.tiny",
+                context != null ? context.getPackageName() : "com.rpixlboard.keyboard.prebeta",
                 true));
         infoRows.add(new GboardPatchesSettingsContract.DetailRow(
                 GboardSettingsText.get(context, R.string.gboard_patches_update_info_author),

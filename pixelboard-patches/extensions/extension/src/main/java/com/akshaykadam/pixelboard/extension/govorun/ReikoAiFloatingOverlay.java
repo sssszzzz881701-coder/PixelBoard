@@ -62,7 +62,7 @@ public final class ReikoAiFloatingOverlay {
     private static FrameLayout aiBtn;
     private static PopupWindow aiMenuPopup;
     private static PopupWindow activeStyleSheetPopup;
-    // 29.69: Compact 48dp right-edge vertical floating OLED glass rail
+    // 29.70: Compact 48dp right-edge vertical floating OLED glass rail
     private static PopupWindow verticalRailPopup;
     private static LinearLayout verticalRailRoot;
     private static GradientDrawable verticalRailBg;
@@ -665,7 +665,7 @@ public final class ReikoAiFloatingOverlay {
         if (decor == null || !decor.isAttachedToWindow() || decor.getWindowToken() == null) return;
         final float d = ime.getResources().getDisplayMetrics().density;
 
-        // 29.69: Guard floating bird cluster with OverlaySlotCoordinator (password/PIN/OTP + undo mutual exclusion).
+        // 29.70: Guard floating bird cluster with OverlaySlotCoordinator (password/PIN/OTP + undo mutual exclusion).
         if (OverlaySlotCoordinator.isEnabled(ime)) {
             if (OverlaySlotCoordinator.isSensitiveField()) {
                 removeClusterAndMenu();
@@ -850,7 +850,7 @@ public final class ReikoAiFloatingOverlay {
             final InputMethodService ime, final boolean showUndo) {
         final ViewGroup decor = getDecorView(ime);
         if (decor == null || !decor.isAttachedToWindow()) return;
-        // 29.69: Strict SENSITIVE_BLOCK & mutual exclusion with ACTION_UNDO
+        // 29.70: Strict SENSITIVE_BLOCK & mutual exclusion with ACTION_UNDO
         if (OverlaySlotCoordinator.isEnabled(ime)) {
             if (OverlaySlotCoordinator.isSensitiveField()) {
                 removeToolbarSelOnly();
@@ -881,7 +881,7 @@ public final class ReikoAiFloatingOverlay {
         if (leftPx > maxLeft) leftPx = maxLeft;
         int topPx = Math.max(0, micAnchor[1] - chipH / 2);
 
-        // 29.69: OLED Glass Pill (48x38 dp, radius 19 dp, #CC121018, 1.5 dp #99FF7EB6)
+        // 29.70: OLED Glass Pill (48x38 dp, radius 19 dp, #CC121018, 1.5 dp #99FF7EB6)
         FrameLayout bar = new FrameLayout(ime);
         bar.setTag(TAG_TOOLBAR_SEL_AI);
         bar.setClickable(true);
@@ -934,7 +934,7 @@ public final class ReikoAiFloatingOverlay {
         } catch (Throwable ignored) {}
     }
 
-    /** 29.69: 204 dp Floating Style Sheet: 2×2 (Исправить, Связный, Короче, Деловой) + Выделить всё / Копировать / Вставить. */
+    /** 29.70: 204 dp Floating Style Sheet: 2×2 (Исправить, Связный, Короче, Деловой) + Выделить всё / Копировать / Вставить. */
     private static void showMicroDockStyleSheet(
             final InputMethodService ime,
             final ViewGroup decor,
@@ -1895,7 +1895,7 @@ public final class ReikoAiFloatingOverlay {
                             new float[] { 0f, 0.72f, 1f },
                             Shader.TileMode.CLAMP));
                     int alphaCore = armed ? 245 : 226;
-                    // 29.69: Dark OLED Glass core (#CC121018) with dusty-rose / amber ring instead of legacy Gemini gradient.
+                    // 29.70: Dark OLED Glass core (#CC121018) with dusty-rose / amber ring instead of legacy Gemini gradient.
                     corePaint.setShader(null);
                     corePaint.setColor(armed ? 0xE6221622 : 0xCC121018);
                 }
@@ -2159,7 +2159,7 @@ public final class ReikoAiFloatingOverlay {
     }
 
     // =========================================================================
-    // 29.69: Compact 48dp right-edge vertical floating OLED glass rail
+    // 29.70: Compact 48dp right-edge vertical floating OLED glass rail
     // =========================================================================
 
     public static void showExternalUndoInRail(final InputMethodService ime, final boolean canRedo, final long ttlMs) {

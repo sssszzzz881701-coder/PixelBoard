@@ -136,7 +136,7 @@ public final class GboardPatchesSettingsActivity extends Activity
     private static final String GBOARD_PACKAGE_STABLE =
             "com.google.android.inputmethod.latin";
     private static final String GBOARD_PACKAGE_REVERSED_DEV =
-            "com.rpixlboard.keyboard.tiny";
+            "com.rpixlboard.keyboard.prebeta";
     private static final String LIVE_TRANSCRIBE_PACKAGE_NAME =
             "com.google.audio.hearing.visualization.accessibility.scribe";
     private static final String SPEECH_SERVICES_PACKAGE_NAME =
@@ -1724,7 +1724,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                 ViewGroup.LayoutParams.MATCH_PARENT));
         root.addView(shell);
 
-        // 29.69: Edge-to-edge ScrollView inside FrameLayout root so content glides under translucent glass top & bottom capsules (zero solid chins).
+        // 29.70: Edge-to-edge ScrollView inside FrameLayout root so content glides under translucent glass top & bottom capsules (zero solid chins).
         tabRibbonHost = new FrameLayout(this);
         tabRibbonHost.setBackgroundColor(0x00000000);
         tabRibbonHost.setVisibility(View.GONE);
@@ -1758,7 +1758,7 @@ public final class GboardPatchesSettingsActivity extends Activity
         contentColumn.addView(buildPanelCard());
 
         footerVersionView = new TextView(this);
-        footerVersionView.setText("Рэйко · 270102-0945-29.69-GPU");
+        footerVersionView.setText("Рэйко β · 270102-1815-29.70-PREBETA");
         footerVersionView.setSingleLine(true);
         footerVersionView.setEllipsize(TextUtils.TruncateAt.END);
         footerVersionView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
@@ -1839,7 +1839,7 @@ public final class GboardPatchesSettingsActivity extends Activity
             }
         } catch (Throwable ignored) {
         }
-        return "270102-0945-29.69-GPU";
+        return "270102-1815-29.70-PREBETA";
     }
 
     private View buildToolbar() {
@@ -2956,7 +2956,7 @@ public final class GboardPatchesSettingsActivity extends Activity
         row.setGravity(android.view.Gravity.CENTER_VERTICAL);
 
         final String curTab = GboardVoiceSelectorSettings.getSettingsTab(this);
-        // 29.69: Dark OLED Glass floating morphing tab capsule (compact icon ↔ icon + label).
+        // 29.70: Dark OLED Glass floating morphing tab capsule (compact icon ↔ icon + label).
         final String[][] tabs = new String[][] {
                 { "general", "⚙️", "Общие" },
                 { "voice", "🎤", "Голос" },
@@ -6186,10 +6186,53 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> aboutRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Версия сборки: (270102-0945-29.69-GPU) Рэйко",
+                "Версия сборки: (270102-1815-29.70-PREBETA) Рэйко Пребета",
                 "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
                 true,
-                () -> Toast.makeText(context, "Рэйко 270102-0945-29.69-GPU • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+                () -> Toast.makeText(context, "Рэйко Пребета 270102-1815-29.70-PREBETA • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+        aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
+                "Пребета 29.70: Замена тулбара капсулой (" + (com.akshaykadam.pixelboard.extension.govorun.ReikoPreBetaFeatures.isReplaceToolbarEnabled(context) ? "ВКЛ" : "ВЫКЛ") + ")",
+                "Опция полной замены стокового тулбара Gboard стеклом 0x9E с fallback на сток при сбое.",
+                true,
+                () -> {
+                    boolean next = !com.akshaykadam.pixelboard.extension.govorun.ReikoPreBetaFeatures.isReplaceToolbarEnabled(context);
+                    com.akshaykadam.pixelboard.extension.govorun.ReikoPreBetaFeatures.setReplaceToolbarEnabled(context, next);
+                    Toast.makeText(context, "Замена тулбара капсулой: " + (next ? "ВКЛ" : "ВЫКЛ"), Toast.LENGTH_SHORT).show();
+                    renderCurrentScreenSafely();
+                }));
+        aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
+                "Пребета 29.70: O-Haptics и микрофон в капсуле",
+                "Микрофон внутри капсулы: " + (com.akshaykadam.pixelboard.extension.govorun.ReikoPreBetaFeatures.isMicInCapsuleEnabled(context) ? "ВКЛ" : "ВЫКЛ") + " • O-Haptics: " + (com.akshaykadam.pixelboard.extension.govorun.ReikoPreBetaFeatures.isOHapticsEnabled(context) ? "ВКЛ" : "ВЫКЛ"),
+                true,
+                () -> {
+                    final boolean curMic = com.akshaykadam.pixelboard.extension.govorun.ReikoPreBetaFeatures.isMicInCapsuleEnabled(context);
+                    final boolean curHap = com.akshaykadam.pixelboard.extension.govorun.ReikoPreBetaFeatures.isOHapticsEnabled(context);
+                    final String[] items = new String[] {
+                            (curMic ? "✓ " : "○ ") + "Микрофон внутри капсулы",
+                            (curHap ? "✓ " : "○ ") + "Профиль O-Haptics (ColorOS 17)"
+                    };
+                    new android.app.AlertDialog.Builder(context)
+                            .setTitle("Рэйко Пребета 29.70")
+                            .setItems(items, (dPb, idxPb) -> {
+                                if (idxPb == 0) {
+                                    com.akshaykadam.pixelboard.extension.govorun.ReikoPreBetaFeatures.setMicInCapsuleEnabled(context, !curMic);
+                                } else {
+                                    com.akshaykadam.pixelboard.extension.govorun.ReikoPreBetaFeatures.setOHapticsEnabled(context, !curHap);
+                                }
+                                renderCurrentScreenSafely();
+                            })
+                            .setNegativeButton("Закрыть", null)
+                            .show();
+                }));
+        aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
+                "Диагностика хуков (Hook Health)",
+                "Проверка статуса капсулы, микрофона, PCM-гарда (0 WAV) и пакета prebeta.",
+                true,
+                () -> new android.app.AlertDialog.Builder(context)
+                        .setTitle("Hook Health • Пребета 29.70")
+                        .setMessage(com.akshaykadam.pixelboard.extension.govorun.ReikoPreBetaFeatures.buildDiagnosticsReport(context))
+                        .setPositiveButton("ОК", null)
+                        .show()));
 
         // 0925-20: Clean thematic grouping + live 3-variant menu switcher (Табы / Хаб 2×2 / Аккордеон)
         String curLayout = GboardVoiceSelectorSettings.getSettingsLayout(context);
@@ -9062,7 +9105,7 @@ public final class GboardPatchesSettingsActivity extends Activity
         }
     }
 
-    // 29.69: Built-in interactive sandbox to preview & test the compact 48dp vertical rail inside Settings.
+    // 29.70: Built-in interactive sandbox to preview & test the compact 48dp vertical rail inside Settings.
     private void showCapsuleTestDialog(final Context ctx) {
         try {
             LinearLayout container = new LinearLayout(ctx);

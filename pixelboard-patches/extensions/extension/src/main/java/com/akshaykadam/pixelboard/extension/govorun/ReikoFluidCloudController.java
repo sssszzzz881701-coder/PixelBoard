@@ -39,8 +39,8 @@ public final class ReikoFluidCloudController {
     private static final String CHANNEL_ID = "reiko_voice_fluid_silent_v3";
     private static final int NOTIF_ID = 4925;
 
-    private static final String ACTION_STOP = "com.rpixlboard.keyboard.tiny.action.FLUID_VOICE_STOP";
-    private static final String ACTION_CANCEL = "com.rpixlboard.keyboard.tiny.action.FLUID_VOICE_CANCEL";
+    private static final String ACTION_STOP = "com.rpixlboard.keyboard.prebeta.action.FLUID_VOICE_STOP";
+    private static final String ACTION_CANCEL = "com.rpixlboard.keyboard.prebeta.action.FLUID_VOICE_CANCEL";
 
     private static final int COLOR_ACCENT = Color.parseColor("#A855F7");
     private static final int COLOR_GLOW = Color.parseColor("#7C3AED");
@@ -262,7 +262,7 @@ public final class ReikoFluidCloudController {
         if (existing != null) return;
         NotificationChannel ch = new NotificationChannel(
                 CHANNEL_ID,
-                "Голосовой ввод Рэйко (Fluid Cloud)",
+                "Голосовой ввод Рэйко Пребета (Fluid Cloud)",
                 NotificationManager.IMPORTANCE_DEFAULT
         );
         ch.setDescription("Живой фиолетовый индикатор диктовки во Fluid Cloud");
@@ -365,7 +365,7 @@ public final class ReikoFluidCloudController {
                 useChrono = false;
                 accentColor = COLOR_DECODING;
             } else {
-                title = "Рэйко · " + wordsPart;
+                title = "Рэйко β · " + wordsPart;
                 text = "Модель: " + modelInfo;
                 accentColor = COLOR_ACCENT;
                 if (wordsPill) {

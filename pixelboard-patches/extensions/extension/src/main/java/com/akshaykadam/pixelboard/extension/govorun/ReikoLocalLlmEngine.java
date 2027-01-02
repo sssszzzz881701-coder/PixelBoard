@@ -64,7 +64,7 @@ public final class ReikoLocalLlmEngine {
 
     public static final long IDLE_UNLOAD_MS = 300_000L;
     private static final long MIN_VALID_GGUF_BYTES = 100L * 1024L * 1024L;
-    private static final String USER_AGENT = "ReiPixelBoard/29.69-gpu";
+    private static final String USER_AGENT = "ReiPixelBoard/29.70-prebeta";
 
     private static final Pattern SELF_CORRECTION_TRIGGER = Pattern.compile(
             "(?iu)(?<![\\p{L}])(ой[,\\s]+нет|ой[,\\s]+то\\s+есть|то\\s+есть|а[,\\s]+нет|нет[,\\s]+погоди|нет[,\\s]+подожди|нет[,\\s]+стоп|стоп[,\\s]+нет|точнее|вернее|в\\s+смысле|не\\s+то[,\\s]+а|извини[,\\s]+нет|короче[,\\s]+не)(?![\\p{L}])");

@@ -40,7 +40,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * Privacy: never logs typed characters, passwords, recognized speech text, or clipboard contents.
  */
 public final class ReikoVoiceLogger {
-    private static final String BUILD_CODE = "270102-0945-29.69-GPU";
+    private static final String BUILD_CODE = "270102-1815-29.70-PREBETA";
     private static volatile boolean BUILD_MARKER_CHECKED = false;
 
     public static String getBuildCode() {

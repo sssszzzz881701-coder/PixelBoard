@@ -680,7 +680,7 @@ internal fun applyPixelboardStringsOverride(includeUpdater: Boolean = false) = w
             }
         }
 
-        val localizedShareTitle = SHARE_TITLE_TRANSLATIONS[lang] ?: "Поделиться Рэйко"
+        val localizedShareTitle = SHARE_TITLE_TRANSLATIONS[lang] ?: "Поделиться Рэйко Пребета"
         if (!text.contains("name=\"pixelboard_custom_themes_title\"")) {
             val localizedCustomThemesTitle = CUSTOM_THEMES_TITLE_TRANSLATIONS[lang] ?: "Пользовательские темы"
             val endResourcesIndex = text.lastIndexOf("</resources>")
@@ -698,7 +698,7 @@ internal fun applyPixelboardStringsOverride(includeUpdater: Boolean = false) = w
         }
 
         if (includeUpdater && !text.contains("name=\"pixelboard_patches_updates_title\"")) {
-            val localizedUpdatesTitle = UPDATES_TITLE_TRANSLATIONS[lang] ?: "Обновления Рэйко"
+            val localizedUpdatesTitle = UPDATES_TITLE_TRANSLATIONS[lang] ?: "Обновления Рэйко Пребета"
             val endResourcesIndex = text.lastIndexOf("</resources>")
             if (endResourcesIndex >= 0) {
                 text = text.substring(0, endResourcesIndex) +
@@ -765,9 +765,9 @@ internal fun Element.setAndroidAttribute(localName: String, value: String) {
     }
 }
 
-internal const val PIXELBOARD_SETTINGS_TITLE = "Настройки (270102-0945-29.69-GPU) Рэйко"
-internal const val PIXELBOARD_SPELL_CHECKER_LABEL = "Проверка орфографии Рэйко"
-internal const val PIXELBOARD_SPELL_CHECKER_SETTINGS_LABEL = "Настройки проверки орфографии Рэйко"
+internal const val PIXELBOARD_SETTINGS_TITLE = "Настройки (270102-1815-29.70-PREBETA) Рэйко Пребета"
+internal const val PIXELBOARD_SPELL_CHECKER_LABEL = "Проверка орфографии Рэйко Пребета"
+internal const val PIXELBOARD_SPELL_CHECKER_SETTINGS_LABEL = "Настройки проверки орфографии Рэйко Пребета"
 internal const val GBOARD_SETTINGS_ACTIVITY_CLASS =
     "com.google.android.apps.inputmethod.latin.preference.SettingsActivity"
 internal const val GBOARD_SPELL_CHECKER_SERVICE_CLASS =
@@ -831,13 +831,13 @@ private val SETTINGS_TITLE_TRANSLATIONS = mapOf(
 )
 
 private val UPDATES_TITLE_TRANSLATIONS = mapOf(
-    "en" to "Обновления Рэйко",
+    "en" to "Обновления Рэйко Пребета",
     "es" to "Actualizaciones de PixelBoard",
     "fr" to "Mises à jour de PixelBoard",
     "de" to "PixelBoard-Updates",
     "it" to "Aggiornamenti PixelBoard",
     "pt" to "Atualizações do PixelBoard",
-    "ru" to "Обновления Рэйко",
+    "ru" to "Обновления Рэйко Пребета",
     "hi" to "PixelBoard अपडेट",
     "ja" to "PixelBoardのアップデート",
     "ko" to "PixelBoard 업데이트",
@@ -854,13 +854,13 @@ private val UPDATES_TITLE_TRANSLATIONS = mapOf(
 )
 
 private val SHARE_TITLE_TRANSLATIONS = mapOf(
-    "en" to "Поделиться Рэйко",
+    "en" to "Поделиться Рэйко Пребета",
     "es" to "Compartir PixelBoard",
     "fr" to "Partager PixelBoard",
     "de" to "PixelBoard teilen",
     "it" to "Condividi PixelBoard",
     "pt" to "Compartilhar PixelBoard",
-    "ru" to "Поделиться Рэйко",
+    "ru" to "Поделиться Рэйко Пребета",
     "hi" to "PixelBoard साझा करें",
     "ja" to "PixelBoard を共有",
     "ko" to "PixelBoard 공유",

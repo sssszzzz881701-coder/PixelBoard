@@ -1,3 +1,13 @@
+## 29.70_PREBETA (`270102-1815-29.70-PREBETA`) — Параллельная Пребета
+- **Параллельная установка с `29.69_GPU`:** отдельный пакет `com.rpixlboard.keyboard.prebeta`, имя **`Рэйко Пребета 29.70`**, отдельные broadcast-экшены Fluid Cloud и новая оранжевая иконка **`BETA` + `β`** (не перепутается с синей `TINY`).
+- **Новые модули (`ReikoPreBetaFeatures.java`):**
+  - Фича-флаг замены стокового тулбара Gboard капсулой `0x9E` (по умолчанию ВЫКЛ с безопасным fallback на сток) + переключатель микрофона внутри капсулы.
+  - Однократный расчёт авто-контраста `onStartInput` (без ежекадровых тормозов на 120 Гц).
+  - Опциональный профиль **O-Haptics** для OPPO/OnePlus (ColorOS 17).
+  - PCM-гард против ложной индикации записи / `0 WAV`.
+  - Экран **«Диагностика хуков (Hook Health)»** в настройках (по идее `KeyFlux v1.2.2`, MIT).
+- **CI:** добавлена проверка согласованности пакета `com.rpixlboard.keyboard.prebeta` и проверка выравнивания `16 KB` для `libtinyasr_jni.so`/`librupunct_jni.so` + наличия `libdictation_jni.so`.
+
 ## 29.69_GPU (270102-0945-29.69-GPU) — 2027-01-02
 - **OverlaySlotCoordinator (new):** lock-free priority coordinator (`VOICE_DICTATION > VOICE_GESTURE > TRACKPAD > BS2D_GESTURE > ACTION_UNDO > AI_SELECTION`), strict mutual exclusion between `↩` and `И✨`, synchronous `slotGen` reservation before `commitText("", 1)`, feature flag rollback `pref_reiko_slot_coordinator_enabled`.
 - **SENSITIVE_BLOCK default:** blocks `AI_SELECTION`, `ACTION_UNDO`, `BS2D_GESTURE`, and voice dictation in `PASSWORD` / `PIN` / `OTP` fields (`TRACKPAD` remains allowed).
