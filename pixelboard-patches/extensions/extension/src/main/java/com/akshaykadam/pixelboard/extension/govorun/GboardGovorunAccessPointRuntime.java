@@ -126,7 +126,7 @@ public final class GboardGovorunAccessPointRuntime {
         classes.setOnClick.invoke(builder, new Runnable() {
             @Override
             public void run() {
-                GboardGovorunRuntime.toggleDictation(appContext);
+                ReikoVoiceRouter.toggleGovorunDictation(appContext);
             }
         });
         return classes.build.invoke(builder);

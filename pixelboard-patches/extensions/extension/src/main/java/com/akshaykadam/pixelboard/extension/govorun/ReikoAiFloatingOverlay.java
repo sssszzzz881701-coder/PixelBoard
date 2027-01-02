@@ -59,6 +59,7 @@ public final class ReikoAiFloatingOverlay {
     private static FrameLayout undoBtn;
     private static FrameLayout aiBtn;
     private static PopupWindow aiMenuPopup;
+    private static PopupWindow activeStyleSheetPopup;
     private static PopupWindow statusPillPopup;
     private static ValueAnimator aiProcessingAnim;
     // 29.33: Prevent rapid-fire queued LLM calls & stale duplicate inserts
@@ -635,8 +636,20 @@ public final class ReikoAiFloatingOverlay {
         if (decor == null || !decor.isAttachedToWindow() || decor.getWindowToken() == null) return;
         final float d = ime.getResources().getDisplayMetrics().density;
 
-        int aiSz = Math.round(46f * d);
-        int undoSz = Math.round(42f * d);
+        // 29.66: Guard floating bird cluster with OverlaySlotCoordinator (password/PIN/OTP + undo mutual exclusion).
+        if (OverlaySlotCoordinator.isEnabled(ime)) {
+            if (OverlaySlotCoordinator.isSensitiveField()) {
+                removeClusterAndMenu();
+                return;
+            }
+            if (OverlaySlotCoordinator.getActiveSlot() >= OverlaySlotCoordinator.SLOT_ACTION_UNDO) {
+                removeClusterAndMenu();
+                return;
+            }
+            OverlaySlotCoordinator.acquireSlot(OverlaySlotCoordinator.SLOT_AI_SELECTION);
+        }
+        int aiSz = Math.round(40f * d);
+        int undoSz = Math.round(40f * d);
         int gapPx = Math.round(8f * d);
         int clusterW = (showUndo ? (undoSz + gapPx) : 0) + (showAi ? aiSz : 0);
         int clusterH = aiSz;
@@ -808,7 +821,7 @@ public final class ReikoAiFloatingOverlay {
             final InputMethodService ime, final boolean showUndo) {
         final ViewGroup decor = getDecorView(ime);
         if (decor == null || !decor.isAttachedToWindow()) return;
-        // 29.65: Strict SENSITIVE_BLOCK & mutual exclusion with ACTION_UNDO
+        // 29.66: Strict SENSITIVE_BLOCK & mutual exclusion with ACTION_UNDO
         if (OverlaySlotCoordinator.isEnabled(ime)) {
             if (OverlaySlotCoordinator.isSensitiveField()) {
                 removeToolbarSelOnly();
@@ -839,7 +852,7 @@ public final class ReikoAiFloatingOverlay {
         if (leftPx > maxLeft) leftPx = maxLeft;
         int topPx = Math.max(0, micAnchor[1] - chipH / 2);
 
-        // 29.65: Dark OLED Glass Micro-Dock chip ("И✨", 48×34 dp, radius 17 dp, #CC120E1C, 1 dp #66B37EFF)
+        // 29.66: OLED Glass Pill (48x38 dp, radius 19 dp, #CC121018, 1.5 dp #99FF7EB6)
         FrameLayout bar = new FrameLayout(ime);
         bar.setTag(TAG_TOOLBAR_SEL_AI);
         bar.setClickable(true);
@@ -892,7 +905,7 @@ public final class ReikoAiFloatingOverlay {
         } catch (Throwable ignored) {}
     }
 
-    /** 29.65: 204 dp Floating Style Sheet: 2×2 (Исправить, Связный, Короче, Деловой) + Выделить всё / Копировать / Вставить. */
+    /** 29.66: 204 dp Floating Style Sheet: 2×2 (Исправить, Связный, Короче, Деловой) + Выделить всё / Копировать / Вставить. */
     private static void showMicroDockStyleSheet(
             final InputMethodService ime,
             final ViewGroup decor,
@@ -988,13 +1001,18 @@ public final class ReikoAiFloatingOverlay {
         int leftPx = Math.max(Math.round(8f * d), Math.min(anchorLeftPx + Math.round(48f * d) - sheetW, screenW - sheetW - Math.round(8f * d)));
         int topPx = Math.max(Math.round(24f * d), anchorTopPx - sheetH - Math.round(8f * d));
 
+        try {
+            if (activeStyleSheetPopup != null) {
+                activeStyleSheetPopup.dismiss();
+                activeStyleSheetPopup = null;
+            }
+        } catch (Throwable ignored) {}
         PopupWindow pw = new PopupWindow(sheet, sheetW, sheetH, false);
         pw.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-        pw.setOutsideTouchable(true);
-        pw.setTouchable(true);
-        pw.setClippingEnabled(false);
+        configurePanelPopup(pw, true, true);
         try { pw.setElevation(8f * d); } catch (Throwable ignored) {}
         holder[0] = pw;
+        activeStyleSheetPopup = pw;
         try {
             pw.showAtLocation(decor, Gravity.TOP | Gravity.START, leftPx, topPx);
             sheet.setAlpha(0f);
@@ -1662,6 +1680,12 @@ public final class ReikoAiFloatingOverlay {
     }
 
     private static void removeClusterAndMenu() {
+        try {
+            if (activeStyleSheetPopup != null) {
+                activeStyleSheetPopup.dismiss();
+                activeStyleSheetPopup = null;
+            }
+        } catch (Throwable ignored) {}
         removeFloatingClusterOnly();
         removeToolbarSelOnly();
     }
@@ -1823,20 +1847,21 @@ public final class ReikoAiFloatingOverlay {
                             new float[] { 0f, 0.72f, 1f },
                             Shader.TileMode.CLAMP));
                     int alphaCore = armed ? 245 : 226;
-                    corePaint.setShader(new LinearGradient(
-                            cx - r * 0.75f, cy - r * 0.75f,
-                            cx + r * 0.75f, cy + r * 0.75f,
-                            new int[] {
-                                    Color.argb(alphaCore, 66, 133, 244),   // Gemini Blue #4285F4
-                                    Color.argb(alphaCore, 155, 114, 203),  // Gemini Purple #9B72CB
-                                    Color.argb(alphaCore, 217, 101, 112)   // Gemini Coral #D96570
-                            },
-                            new float[] { 0f, 0.52f, 1f },
-                            Shader.TileMode.CLAMP));
+                    // 29.66: Dark OLED Glass core (#CC121018) with dusty-rose / amber ring instead of legacy Gemini gradient.
+                    corePaint.setShader(null);
+                    corePaint.setColor(armed ? 0xE6221622 : 0xCC121018);
                 }
             }
             canvas.drawCircle(cx, cy, r, glowPaint);
-            canvas.drawCircle(cx, cy, r * (subtle ? 0.82f : 0.86f), corePaint);
+            float innerR = r * (subtle ? 0.84f : 0.88f);
+            canvas.drawCircle(cx, cy, innerR, corePaint);
+            Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            ringPaint.setStyle(Paint.Style.STROKE);
+            ringPaint.setStrokeWidth(Math.max(1.5f, r * 0.08f));
+            boolean lockedRing = false;
+            try { lockedRing = GboardVoiceSelectorSettings.isAiBirdLocked(getContext()); } catch (Throwable ignored) {}
+            ringPaint.setColor(lockedRing ? 0xAAFFBE5C : (subtle ? 0x9964B5F6 : 0xBBFF7EB6));
+            canvas.drawCircle(cx, cy, innerR, ringPaint);
         }
     }
 

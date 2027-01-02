@@ -195,7 +195,7 @@ public final class ReikoTinyAsrManager {
             conn.setInstanceFollowRedirects(true);
             conn.setConnectTimeout(20000);
             conn.setReadTimeout(45000);
-            conn.setRequestProperty("User-Agent", "ReiPixelBoard/29.65-gpu");
+            conn.setRequestProperty("User-Agent", "ReiPixelBoard/29.66-gpu");
             int code = conn.getResponseCode();
             if (code >= 300 && code < 400) {
                 String loc = conn.getHeaderField("Location");

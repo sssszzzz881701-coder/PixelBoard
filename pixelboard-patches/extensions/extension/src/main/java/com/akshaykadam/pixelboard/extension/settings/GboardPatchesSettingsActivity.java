@@ -1723,9 +1723,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                 ViewGroup.LayoutParams.MATCH_PARENT));
         root.addView(shell);
 
-        shell.addView(buildToolbar());
-
-        // 29.65: tabRibbonHost is mounted at BOTTOM | CENTER_HORIZONTAL of root FrameLayout below.
+        // 29.66: Edge-to-edge ScrollView inside FrameLayout root so content glides under translucent glass top & bottom capsules (zero solid chins).
         tabRibbonHost = new FrameLayout(this);
         tabRibbonHost.setBackgroundColor(0x00000000);
         tabRibbonHost.setVisibility(View.GONE);
@@ -1734,22 +1732,11 @@ public final class GboardPatchesSettingsActivity extends Activity
         tabRibbonDivider.setBackgroundColor(palette.surfaceStroke);
         tabRibbonDivider.setAlpha(0f);
         tabRibbonDivider.setVisibility(View.GONE);
-        shell.addView(tabRibbonDivider, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                Math.max(1, dp(1))));
 
         contentScrollView = new ScrollView(this);
         contentScrollView.setClipToPadding(false);
         contentScrollView.setFillViewport(true);
         contentScrollView.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            contentScrollView.setOnScrollChangeListener((v, sx, sy, osx, osy) -> {
-                if (tabRibbonDivider != null && tabRibbonDivider.getVisibility() == View.VISIBLE) {
-                    float alpha = Math.min(1f, Math.max(0f, sy / (float) Math.max(1, dp(16))));
-                    tabRibbonDivider.setAlpha(alpha);
-                }
-            });
-        }
         contentScrollView.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 0,
@@ -1761,13 +1748,25 @@ public final class GboardPatchesSettingsActivity extends Activity
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1) {
             contentColumn.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
         }
-        contentColumn.setPadding(0, 0, 0, dp(96));
+        contentColumn.setPadding(0, dp(TOOLBAR_HEIGHT_DP + 14), 0, dp(112));
         contentColumn.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT));
+                ViewGroup.LayoutParams.WRAP_CONTENT));
 
         contentColumn.addView(buildHeaderCard());
         contentColumn.addView(buildPanelCard());
+
+        footerVersionView = new TextView(this);
+        footerVersionView.setText("Рэйко · 270102-0750-29.66-GPU");
+        footerVersionView.setSingleLine(true);
+        footerVersionView.setEllipsize(TextUtils.TruncateAt.END);
+        footerVersionView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        footerVersionView.setTextColor(palette.textSecondary);
+        footerVersionView.setGravity(Gravity.CENTER);
+        footerVersionView.setPadding(0, dp(18), 0, dp(24));
+        contentColumn.addView(footerVersionView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
 
         contentScrollView.addView(contentColumn);
         shell.addView(contentScrollView);
@@ -1780,17 +1779,34 @@ public final class GboardPatchesSettingsActivity extends Activity
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        footerVersionView = new TextView(this);
-        footerVersionView.setText("Рэйко · 270102-0723-29.65-GPU");
-        footerVersionView.setSingleLine(true);
-        footerVersionView.setEllipsize(TextUtils.TruncateAt.END);
-        footerVersionView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-        footerVersionView.setTextColor(palette.textSecondary);
-        footerVersionView.setGravity(Gravity.CENTER);
-        footerVersionView.setPadding(0, dp(12), 0, dp(24));
-        shell.addView(footerVersionView, new LinearLayout.LayoutParams(
+        // Subtle top fade scrim behind the floating glass header capsule.
+        View topScrim = new View(this);
+        GradientDrawable topFade = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[] { 0xE6141116, 0x99141116, 0x00141116 });
+        topScrim.setBackground(topFade);
+        root.addView(topScrim, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT));
+                dp(TOOLBAR_HEIGHT_DP + 44),
+                Gravity.TOP));
+
+        // Floating translucent glass top toolbar mounted over the ScrollView.
+        View floatingToolbar = buildToolbar();
+        root.addView(floatingToolbar, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(TOOLBAR_HEIGHT_DP),
+                Gravity.TOP));
+
+        // Subtle bottom fade scrim behind the floating tab capsule.
+        View bottomScrim = new View(this);
+        GradientDrawable bottomFade = new GradientDrawable(
+                GradientDrawable.Orientation.BOTTOM_TOP,
+                new int[] { 0xE6141116, 0x80141116, 0x00141116 });
+        bottomScrim.setBackground(bottomFade);
+        root.addView(bottomScrim, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(96),
+                Gravity.BOTTOM));
         keyboardPreviewController = new GboardKeyboardPreviewController(
                 this,
                 this::targetSettingsPackages,
@@ -1822,13 +1838,14 @@ public final class GboardPatchesSettingsActivity extends Activity
             }
         } catch (Throwable ignored) {
         }
-        return "270102-0723-29.65-GPU";
+        return "270102-0750-29.66-GPU";
     }
 
     private View buildToolbar() {
         toolbarView = new FrameLayout(this);
-        toolbarView.setBackgroundColor(palette.windowBackground);
-        toolbarView.setLayoutParams(new LinearLayout.LayoutParams(
+        toolbarView.setBackgroundColor(0x00000000);
+        toolbarView.setPadding(dp(10), 0, dp(10), 0);
+        toolbarView.setLayoutParams(new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 dp(TOOLBAR_HEIGHT_DP)));
 
@@ -1863,12 +1880,35 @@ public final class GboardPatchesSettingsActivity extends Activity
             titleParams.setMarginStart(dp(56));
             titleParams.setMarginEnd(dp(56));
         }
+        toolbarTitleView.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        toolbarTitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f);
+        toolbarTitleView.setGravity(Gravity.CENTER);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1) {
+            toolbarTitleView.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
+        }
+        GradientDrawable titlePillBg = new GradientDrawable();
+        titlePillBg.setCornerRadius(dp(22));
+        titlePillBg.setColor(0xD91A161D);
+        titlePillBg.setStroke(Math.max(1, dp(1)), 0x28FFFFFF);
+        toolbarTitleView.setBackground(titlePillBg);
+        toolbarTitleView.setPadding(dp(16), dp(8), dp(16), dp(8));
         toolbarTitleView.setLayoutParams(titleParams);
 
+        GradientDrawable btnPillBg = new GradientDrawable();
+        btnPillBg.setShape(GradientDrawable.OVAL);
+        btnPillBg.setColor(0xD91A161D);
+        btnPillBg.setStroke(Math.max(1, dp(1)), 0x28FFFFFF);
+        backButton.setBackground(btnPillBg);
+
         View restart = buildRestartButton();
+        GradientDrawable rBtnPillBg = new GradientDrawable();
+        rBtnPillBg.setShape(GradientDrawable.OVAL);
+        rBtnPillBg.setColor(0xD91A161D);
+        rBtnPillBg.setStroke(Math.max(1, dp(1)), 0x28FFFFFF);
+        restart.setBackground(rBtnPillBg);
         FrameLayout.LayoutParams restartParams = new FrameLayout.LayoutParams(
-                dp(48),
-                dp(48),
+                dp(44),
+                dp(44),
                 Gravity.END | Gravity.CENTER_VERTICAL);
         restartParams.rightMargin = dp(4);
         restartParams.setMarginEnd(dp(4));
@@ -2585,8 +2625,19 @@ public final class GboardPatchesSettingsActivity extends Activity
                     screenActionContainer.setPadding(
                             dp(16), dp(8), dp(16), dp(16) + bottomInset);
                 }
+                if (tabRibbonHost != null && tabRibbonHost.getLayoutParams() instanceof FrameLayout.LayoutParams) {
+                    FrameLayout.LayoutParams tLp = (FrameLayout.LayoutParams) tabRibbonHost.getLayoutParams();
+                    int wantedBottom = dp(18) + bottomInset;
+                    if (tLp.bottomMargin != wantedBottom) {
+                        tLp.bottomMargin = wantedBottom;
+                        tabRibbonHost.setLayoutParams(tLp);
+                    }
+                }
+                if (contentColumn != null) {
+                    contentColumn.setPadding(0, dp(TOOLBAR_HEIGHT_DP + 14) + resolveTopInset(insets), 0, dp(112) + bottomInset);
+                }
                 if (footerVersionView != null) {
-                    footerVersionView.setPadding(0, dp(12), 0, dp(24) + bottomInset);
+                    footerVersionView.setPadding(0, dp(18), 0, dp(24));
                 }
                 if (keyboardPreviewController != null) {
                     keyboardPreviewController.updateSafeAreaInsets(resolveRightInset(insets),
@@ -2904,7 +2955,7 @@ public final class GboardPatchesSettingsActivity extends Activity
         row.setGravity(android.view.Gravity.CENTER_VERTICAL);
 
         final String curTab = GboardVoiceSelectorSettings.getSettingsTab(this);
-        // 29.65: Dark OLED Glass floating morphing tab capsule (compact icon ↔ icon + label).
+        // 29.66: Dark OLED Glass floating morphing tab capsule (compact icon ↔ icon + label).
         final String[][] tabs = new String[][] {
                 { "general", "⚙️", "Общие" },
                 { "voice", "🎤", "Голос" },
@@ -4290,6 +4341,15 @@ public final class GboardPatchesSettingsActivity extends Activity
                                         GboardVoiceSelectorSettings.setAiSelectionUiMode(ctx, sel);
                                         renderCurrentScreenSafely();
                                     })));
+                    boolean birdLockedLlm = GboardVoiceSelectorSettings.isAiBirdLocked(ctx);
+                    autoRows.add(new GboardPatchesSettingsContract.ActionRow(
+                            "Позиция «птички» И✦: " + (birdLockedLlm ? "Зафиксирована 🔒" : "Подвижная 🔓"),
+                            "Нажми, чтобы переключить фиксацию или сбросить координаты.",
+                            true,
+                            () -> {
+                                GboardVoiceSelectorSettings.setAiBirdLocked(ctx, !birdLockedLlm);
+                                renderCurrentScreenSafely();
+                            }));
                     int curUnload = GboardVoiceSelectorSettings.getModelIdleUnloadMin(ctx);
                     autoRows.add(new GboardPatchesSettingsContract.ActionRow(
                             "Выгрузка моделей из RAM: " + GboardVoiceSelectorSettings.describeModelIdleUnload(curUnload),
@@ -6118,10 +6178,10 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> aboutRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Версия сборки: (270102-0723-29.65-GPU) Рэйко",
+                "Версия сборки: (270102-0750-29.66-GPU) Рэйко",
                 "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
                 true,
-                () -> Toast.makeText(context, "Рэйко 270102-0723-29.65-GPU • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+                () -> Toast.makeText(context, "Рэйко 270102-0750-29.66-GPU • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
 
         // 0925-20: Clean thematic grouping + live 3-variant menu switcher (Табы / Хаб 2×2 / Аккордеон)
         String curLayout = GboardVoiceSelectorSettings.getSettingsLayout(context);
@@ -6670,45 +6730,70 @@ public final class GboardPatchesSettingsActivity extends Activity
                 String tinyTabName = tinyRuItTab ? "TinyASR-RU-IT" : "TinyASR";
                 boolean gigaOk = ReikoGigaAmManager.isModelReady(context);
                 List<GboardPatchesSettingsContract.Row> voiceMenuRows = new ArrayList<GboardPatchesSettingsContract.Row>();
+                String curBirdMode = GboardVoiceSelectorSettings.getAiSelectionUiMode(context);
+                boolean isBirdNow = GboardVoiceSelectorSettings.AI_SEL_UI_BIRD.equals(curBirdMode);
+                boolean birdLockedNow = GboardVoiceSelectorSettings.isAiBirdLocked(context);
+                voiceMenuRows.add(new GboardPatchesSettingsContract.ActionRow(
+                        "Плавающая панель и «птичка»: " + (isBirdNow ? "Птичка И✦" : "Тулбар И✨"),
+                        (isBirdNow ? (birdLockedNow ? "Зафиксирована 🔒" : "Подвижная 🔓") : "Кнопка на тулбаре")
+                                + " · скрыта в покое",
+                        true,
+                        () -> showChoiceDialog(
+                                "Плавающая панель и «птичка» И✨",
+                                new String[] {
+                                        "Панель на тулбаре (по умолч.)",
+                                        "Плавающая «птичка» (перетаскиваемая)",
+                                        birdLockedNow ? "🔓 Разблокировать позицию «птички»" : "🔒 Зафиксировать позицию «птички»",
+                                        "↺ Сбросить позицию «птички»"
+                                },
+                                new String[] { "toolbar", "bird", "toggle_lock", "reset_pos" },
+                                curBirdMode, null, null,
+                                sel -> {
+                                    if ("toolbar".equals(sel) || "bird".equals(sel)) {
+                                        GboardVoiceSelectorSettings.setAiSelectionUiMode(context, sel);
+                                    } else if ("toggle_lock".equals(sel)) {
+                                        GboardVoiceSelectorSettings.setAiBirdLocked(context, !birdLockedNow);
+                                    } else if ("reset_pos".equals(sel)) {
+                                        GboardVoiceSelectorSettings.resetAiBirdPosition(context);
+                                    }
+                                    renderCurrentScreenSafely();
+                                })));
                 voiceMenuRows.add(new GboardPatchesSettingsContract.NavigationRow(
                         "Движки диктовки: " + (isGovTab ? "Говорун" : (isTiny ? tinyTabName : "GigaAM-v4")),
-                        (isGovTab
-                                ? ("Активен Говорун (" + (govOk ? "установлен ✓" : "не установлен") + "). ")
+                        isGovTab
+                                ? (govOk ? "Говорун · активен ✓" : "Говорун · не установлен")
                                 : (isTiny
-                                        ? ("Активна " + tinyTabName + " (" + (tinyOk ? "готова ✓" : "нужно скачать 32 МБ") + "). ")
-                                        : ("Активна GigaAM-v4 (" + (gigaOk ? "готова ✓" : "нужно скачать 248 МБ") + "). ")))
-                                + "Нажми, чтобы открыть выбор движков и файлов моделей.",
+                                        ? (tinyTabName + (tinyOk ? " · готова ✓" : " · нужно 32 МБ"))
+                                        : ("GigaAM-v4" + (gigaOk ? " · готова ✓" : " · нужно 248 МБ"))),
                         true,
                         () -> openReikoEnginesSubmenu(context)));
                 voiceMenuRows.add(new GboardPatchesSettingsContract.NavigationRow(
-                        "Локальная LLM и улучшение текста (И✨)",
-                        ReikoLocalLlmEngine.getStatusSummary(context)
-                                + " · Выбор GGUF-моделей, стиль, оговорки, HTTP-сервер и кнопка И✨.",
+                        "Локальная LLM и И✨",
+                        ReikoLocalLlmEngine.getStatusSummary(context),
                         true,
                         () -> openReikoLlmSubmenu(context)));
                 voiceMenuRows.add(new GboardPatchesSettingsContract.NavigationRow(
-                        "Конвейер распознавания и словарь",
-                        "Пунктуация, единый словарь, микрофон, шумодав и отдельные параметры GigaAM-v4 (VAD, декодер, калибровка).",
+                        "Конвейер и словарь",
+                        "Пунктуация, словарь, микрофон и VAD",
                         true,
                         () -> openReikoPipelineSubmenu(context, engineVoiceRows, draftDiagRows)));
                 voiceMenuRows.add(new GboardPatchesSettingsContract.NavigationRow(
                         "Отпечаток голоса (3D-Speaker)",
-                        (GboardVoiceSelectorSettings.isSpeakerVerifyEnabled(context) ? "Вкл · " : "Выкл · ")
-                                + "Работает в связке только с GigaAM-v4. Запись образцов и порог.",
+                        GboardVoiceSelectorSettings.isSpeakerVerifyEnabled(context) ? "Вкл · GigaAM-v4" : "Выкл · GigaAM-v4",
                         true,
                         () -> openReikoVoiceprintSubmenu(context, svGroupRows)));
                 voiceMenuRows.add(new GboardPatchesSettingsContract.NavigationRow(
                         "Звук, гарнитура и после диктовки",
-                        "LE Audio (Buds Pro 4), поведение музыки, хранение последней записи, пометка 🎙 и выгрузка из RAM.",
+                        "LE Audio, музыка, автокопирование и RAM",
                         true,
                         () -> openReikoAudioAfterSubmenu(context, soundHeadsetRows, afterDictationRows)));
                 // 29.41: Avoid synchronous recursive filesystem scan on main UI thread during root settings render
                 voiceMenuRows.add(new GboardPatchesSettingsContract.NavigationRow(
                         "Хранилище и очистка",
-                        "Разбор моделей, логов и кэша по мегабайтам + очистка в 1 нажатие.",
+                        "Модели, логи и кэш · очистка в 1 тап",
                         true,
                         () -> openReikoStorageSubmenu(context)));
-                sections.add(new GboardPatchesSettingsContract.Section("Разделы «Голос и ИИ» (нажми для входа)", voiceMenuRows));
+                sections.add(new GboardPatchesSettingsContract.Section("Голос и ИИ", voiceMenuRows));
             } else if ("appearance".equals(curTab)) {
                 boolean liveOn = GboardVoiceSelectorSettings.isLivePartialTextEnabled(context);
                 boolean is3 = GboardVoiceSelectorSettings.isCloudTelegram3LineMode(context);
@@ -8278,8 +8363,8 @@ public final class GboardPatchesSettingsActivity extends Activity
     private TextView buildRowTitle(CharSequence text) {
         TextView titleView = new TextView(this);
         titleView.setTextColor(palette.textPrimary);
-        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
-        titleView.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f);
+        titleView.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         titleView.setLineSpacing(0f, 1.15f);
         titleView.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1) {

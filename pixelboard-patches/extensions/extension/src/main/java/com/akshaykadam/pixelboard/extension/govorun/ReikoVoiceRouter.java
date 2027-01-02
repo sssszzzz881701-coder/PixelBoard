@@ -587,15 +587,19 @@ public final class ReikoVoiceRouter {
         activeOneShotSessionId = null;
         activeService = null;
         activeSessionId = null;
+        String prevContSid = activeSessionId;
         if (prevSvc != null && prevOsSid != null) {
             try { prevSvc.cancel(appCtx.getPackageName(), prevOsSid); } catch (Throwable ignored) {}
+        }
+        if (prevSvc != null && prevContSid != null) {
+            try { prevSvc.cancel(appCtx.getPackageName(), prevContSid); } catch (Throwable ignored) {}
         }
         ServiceConnection prevConn = activeConnection;
         if (prevConn != null) {
             activeConnection = null;
             safeUnbind(appCtx, prevConn);
         }
-        // 29.65 P0 fix: Reset sticky CANCELLED/STOP_REQUESTED flags before normal external Govorun start.
+        // 29.66 P0 fix: Reset sticky CANCELLED/STOP_REQUESTED flags before normal external Govorun start.
         CANCELLED.set(false);
         STOP_REQUESTED.set(false);
         activeAppContext = appCtx;
@@ -2034,7 +2038,7 @@ public final class ReikoVoiceRouter {
                 ? GboardVoiceSelectorSettings.GOVORUN_PREVIEW_HYBRID
                 : GboardVoiceSelectorSettings.getGovorunPreviewMode(appCtx);
         final boolean isDirectGov = GboardVoiceSelectorSettings.GOVORUN_PREVIEW_DIRECT.equals(govMode);
-        // 29.65 P0 fix: Strictly respect PREF_LIVE_PARTIAL_TEXT so disabled live preview never runs TinyASR.
+        // 29.66 P0 fix: Strictly respect PREF_LIVE_PARTIAL_TEXT so disabled live preview never runs TinyASR.
         final boolean wantTinyPreview = GboardVoiceSelectorSettings.GOVORUN_PREVIEW_HYBRID.equals(govMode)
                 && GboardVoiceSelectorSettings.isLivePartialTextEnabled(appCtx)
                 && ReikoTinyAsrEngine.isNativeAvailable()
@@ -2113,9 +2117,14 @@ public final class ReikoVoiceRouter {
                         ReikoVoiceLogger.logEvent(appCtx, "ERR", "aidl_onError", d);
                     } catch (Throwable ignored) {}
                     if (!activeOneShotMode) {
-                        String errText = (code == ReikoGovorunApiContract.ERROR_PREEMPTED)
-                                ? "Прервано птичкой Говоруна (код 9). Выключи оверлей в Говоруне."
-                                : ReikoGovorunApiContract.formatError(code, safeMessage);
+                        String errText;
+                        if (code == ReikoGovorunApiContract.ERROR_PREEMPTED) {
+                            errText = "Прервано птичкой Говоруна (код 9). Выключи оверлей в Говоруне.";
+                        } else if (code == ReikoGovorunApiContract.ERROR_BUSY) {
+                            errText = "Говорун занят (код 2). Проверь, не активна ли птичка Говоруна.";
+                        } else {
+                            errText = ReikoGovorunApiContract.formatError(code, safeMessage);
+                        }
                         stopGovorunDictation(errText, true);
                     }
                 }
@@ -2190,7 +2199,7 @@ public final class ReikoVoiceRouter {
                                         String lt = liveTail != null ? liveTail.trim() : "";
                                         String combined = (s.isEmpty() ? lt : (lt.isEmpty() ? s : (s + " " + lt))).trim();
                                         if (!combined.isEmpty()) {
-                                            // 29.65: Clean punctuation-free rolling preview words (no ? ! , . noise).
+                                            // 29.66: Clean punctuation-free rolling preview words (no ? ! , . noise).
                                             String clean = combined.replaceAll("[?!,.;:…—–\\-]", " ").replaceAll("\\s+", " ").trim();
                                             if (!clean.isEmpty()) {
                                                 ReikoVoicePillOverlay.updatePartialText(clean);
@@ -2547,6 +2556,29 @@ public final class ReikoVoiceRouter {
         HOLD_SMART_MODE.set(true);
         TAP_TOGGLE_MODE.set(false);
         final Context appCtx = context.getApplicationContext();
+        // 29.66: Clean up previous watchdog/session/connection before hold Govorun start (prevents code=2 ERROR_BUSY).
+        Runnable prevWd = activeOneShotWatchdog;
+        if (prevWd != null) {
+            MAIN.removeCallbacks(prevWd);
+            activeOneShotWatchdog = null;
+        }
+        IRecognitionService prevSvc = activeService;
+        String prevOsSid = activeOneShotSessionId;
+        String prevContSid = activeSessionId;
+        activeOneShotSessionId = null;
+        activeSessionId = null;
+        activeService = null;
+        if (prevSvc != null && prevOsSid != null) {
+            try { prevSvc.cancel(appCtx.getPackageName(), prevOsSid); } catch (Throwable ignored) {}
+        }
+        if (prevSvc != null && prevContSid != null) {
+            try { prevSvc.cancel(appCtx.getPackageName(), prevContSid); } catch (Throwable ignored) {}
+        }
+        ServiceConnection prevConn = activeConnection;
+        if (prevConn != null) {
+            activeConnection = null;
+            safeUnbind(appCtx, prevConn);
+        }
         activeAppContext = appCtx;
         activeOneShotMode = false;
         activeInAppGigaAm = false;
@@ -2571,7 +2603,10 @@ public final class ReikoVoiceRouter {
                     stopGovorunDictation("Ошибка старта Говоруна: " + t.getMessage(), true);
                 }
             }
-            @Override public void onServiceDisconnected(ComponentName name) {}
+            @Override
+            public void onServiceDisconnected(ComponentName name) {
+                stopGovorunDictation("Связь с Говоруном прервана", true);
+            }
         };
         activeConnection = conn;
         try {
