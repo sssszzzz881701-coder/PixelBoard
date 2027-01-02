@@ -1724,7 +1724,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                 ViewGroup.LayoutParams.MATCH_PARENT));
         root.addView(shell);
 
-        // 29.67: Edge-to-edge ScrollView inside FrameLayout root so content glides under translucent glass top & bottom capsules (zero solid chins).
+        // 29.68: Edge-to-edge ScrollView inside FrameLayout root so content glides under translucent glass top & bottom capsules (zero solid chins).
         tabRibbonHost = new FrameLayout(this);
         tabRibbonHost.setBackgroundColor(0x00000000);
         tabRibbonHost.setVisibility(View.GONE);
@@ -1758,7 +1758,7 @@ public final class GboardPatchesSettingsActivity extends Activity
         contentColumn.addView(buildPanelCard());
 
         footerVersionView = new TextView(this);
-        footerVersionView.setText("Рэйко · 270102-0805-29.67-GPU");
+        footerVersionView.setText("Рэйко · 270102-0905-29.68-GPU");
         footerVersionView.setSingleLine(true);
         footerVersionView.setEllipsize(TextUtils.TruncateAt.END);
         footerVersionView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
@@ -1839,7 +1839,7 @@ public final class GboardPatchesSettingsActivity extends Activity
             }
         } catch (Throwable ignored) {
         }
-        return "270102-0805-29.67-GPU";
+        return "270102-0905-29.68-GPU";
     }
 
     private View buildToolbar() {
@@ -2956,7 +2956,7 @@ public final class GboardPatchesSettingsActivity extends Activity
         row.setGravity(android.view.Gravity.CENTER_VERTICAL);
 
         final String curTab = GboardVoiceSelectorSettings.getSettingsTab(this);
-        // 29.67: Dark OLED Glass floating morphing tab capsule (compact icon ↔ icon + label).
+        // 29.68: Dark OLED Glass floating morphing tab capsule (compact icon ↔ icon + label).
         final String[][] tabs = new String[][] {
                 { "general", "⚙️", "Общие" },
                 { "voice", "🎤", "Голос" },
@@ -6186,10 +6186,10 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> aboutRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Версия сборки: (270102-0805-29.67-GPU) Рэйко",
+                "Версия сборки: (270102-0905-29.68-GPU) Рэйко",
                 "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
                 true,
-                () -> Toast.makeText(context, "Рэйко 270102-0805-29.67-GPU • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+                () -> Toast.makeText(context, "Рэйко 270102-0905-29.68-GPU • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
 
         // 0925-20: Clean thematic grouping + live 3-variant menu switcher (Табы / Хаб 2×2 / Аккордеон)
         String curLayout = GboardVoiceSelectorSettings.getSettingsLayout(context);
@@ -6441,9 +6441,14 @@ public final class GboardPatchesSettingsActivity extends Activity
                     final android.widget.RadioButton rbSelBird = new android.widget.RadioButton(context);
                     rbSelBird.setText("Плавающая кнопка «как птичка» (перетаскиваемая)");
                     rbSelBird.setId(302);
+                    final android.widget.RadioButton rbSelRail = new android.widget.RadioButton(context);
+                    rbSelRail.setText("Компактная капсула справа 48 dp (рекомендуется)");
+                    rbSelRail.setId(303);
+                    rgSelUi.addView(rbSelRail);
                     rgSelUi.addView(rbSelToolbar);
                     rgSelUi.addView(rbSelBird);
-                    rgSelUi.check(GboardVoiceSelectorSettings.AI_SEL_UI_BIRD.equals(aiSelUiMode) ? 302 : 301);
+                    rgSelUi.check(GboardVoiceSelectorSettings.AI_SEL_UI_VERTICAL_RAIL.equals(aiSelUiMode) ? 303
+                            : (GboardVoiceSelectorSettings.AI_SEL_UI_BIRD.equals(aiSelUiMode) ? 302 : 301));
                     box.addView(rgSelUi);
 
                     final android.widget.CheckBox cbBirdLock = new android.widget.CheckBox(context);
@@ -6479,10 +6484,11 @@ public final class GboardPatchesSettingsActivity extends Activity
                                 GboardVoiceSelectorSettings.setLlmHoldBehavior(context, cbHoldAi.isChecked()
                                         ? GboardVoiceSelectorSettings.HOLD_BEHAVIOR_AI
                                         : GboardVoiceSelectorSettings.HOLD_BEHAVIOR_DICTATE);
+                                int selUiId = rgSelUi.getCheckedRadioButtonId();
                                 GboardVoiceSelectorSettings.setAiSelectionUiMode(context,
-                                        rgSelUi.getCheckedRadioButtonId() == 302
-                                                ? GboardVoiceSelectorSettings.AI_SEL_UI_BIRD
-                                                : GboardVoiceSelectorSettings.AI_SEL_UI_TOOLBAR);
+                                        selUiId == 303 ? GboardVoiceSelectorSettings.AI_SEL_UI_VERTICAL_RAIL
+                                                : (selUiId == 302 ? GboardVoiceSelectorSettings.AI_SEL_UI_BIRD
+                                                        : GboardVoiceSelectorSettings.AI_SEL_UI_TOOLBAR));
                                 GboardVoiceSelectorSettings.setAiBirdLocked(context, cbBirdLock.isChecked());
                                 renderCurrentScreenSafely();
                             })
@@ -9056,7 +9062,7 @@ public final class GboardPatchesSettingsActivity extends Activity
         }
     }
 
-    // 29.67: Built-in interactive sandbox to preview & test the compact 48dp vertical rail inside Settings.
+    // 29.68: Built-in interactive sandbox to preview & test the compact 48dp vertical rail inside Settings.
     private void showCapsuleTestDialog(final Context ctx) {
         try {
             LinearLayout container = new LinearLayout(ctx);

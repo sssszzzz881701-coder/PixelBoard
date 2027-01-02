@@ -45,7 +45,7 @@ public final class GboardGovorunRuntime {
         }
         InputMethodService service = (InputMethodService) imeInstance;
         activeImeRef = new WeakReference<InputMethodService>(service);
-        // 29.67: Track per-field session sequence & SENSITIVE_BLOCK state on every input start
+        // 29.68: Track per-field session sequence & SENSITIVE_BLOCK state on every input start
         OverlaySlotCoordinator.onStartInput(service, service.getCurrentInputEditorInfo());
         ReikoBackspace2dController.onEditorSessionChanged(service);
         GboardTrackpadRuntime.attachToService(service);

@@ -1,4 +1,4 @@
-## 29.67_GPU (270102-0805-29.67-GPU) — 2027-01-02
+## 29.68_GPU (270102-0905-29.68-GPU) — 2027-01-02
 - **OverlaySlotCoordinator (new):** lock-free priority coordinator (`VOICE_DICTATION > VOICE_GESTURE > TRACKPAD > BS2D_GESTURE > ACTION_UNDO > AI_SELECTION`), strict mutual exclusion between `↩` and `И✨`, synchronous `slotGen` reservation before `commitText("", 1)`, feature flag rollback `pref_reiko_slot_coordinator_enabled`.
 - **SENSITIVE_BLOCK default:** blocks `AI_SELECTION`, `ACTION_UNDO`, `BS2D_GESTURE`, and voice dictation in `PASSWORD` / `PIN` / `OTP` fields (`TRACKPAD` remains allowed).
 - **Dark OLED Glass Micro-Dock:** compact `#CC120E1C` chips (`34 dp` height, `17 dp` radius, `1 dp #66B37EFF`, `gap_mic = 6 dp`) replacing wide `toolbarSelBar` and wide `↩ Вернуть (N)` bar. Selection opens `204 dp` Style Sheet (2×2 + `Всё`/`Копир.`/`Вставить`).

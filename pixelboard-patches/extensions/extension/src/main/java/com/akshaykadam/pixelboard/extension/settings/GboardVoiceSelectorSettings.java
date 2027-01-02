@@ -431,7 +431,7 @@ public final class GboardVoiceSelectorSettings {
         if (context == null) return false;
         SharedPreferences p = prefs(context);
         if (p == null) return false;
-        // 29.67: One-time migration to turn off legacy live preview cloud overlap (36664.mp4).
+        // 29.68: One-time migration to turn off legacy live preview cloud overlap (36664.mp4).
         if (!p.getBoolean(PREF_MIGRATED_2964_LIVE_CLOUD_OFF, false)) {
             p.edit()
                     .putBoolean(PREF_LIVE_PARTIAL_TEXT, false)
@@ -1525,12 +1525,12 @@ public final class GboardVoiceSelectorSettings {
     public static float getAiRailPosYPct(Context ctx) {
         SharedPreferences p = prefs(ctx);
         float v = p == null ? 0.44f : p.getFloat(PREF_AI_RAIL_POS_Y_PCT, 0.44f);
-        return Math.max(0.16f, Math.min(0.72f, v));
+        return Math.max(0.16f, Math.min(0.85f, v));
     }
 
     public static void setAiRailPosYPct(Context ctx, float yPct) {
         SharedPreferences p = prefs(ctx);
-        float clamped = Math.max(0.16f, Math.min(0.72f, yPct));
+        float clamped = Math.max(0.16f, Math.min(0.85f, yPct));
         if (p != null) p.edit().putFloat(PREF_AI_RAIL_POS_Y_PCT, clamped).apply();
     }
 

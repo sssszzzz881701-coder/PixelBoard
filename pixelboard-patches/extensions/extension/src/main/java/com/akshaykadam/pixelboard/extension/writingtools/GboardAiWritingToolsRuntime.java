@@ -1,5 +1,6 @@
 package com.akshaykadam.pixelboard.extension.writingtools;
 
+import com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings;
 import android.content.Context;
 import android.util.Log;
 
@@ -714,7 +715,9 @@ public final class GboardAiWritingToolsRuntime {
                 return target;
             }
             if (GboardUndoSettings.isUndoPhenotypeFlag(flagName)) {
-                boolean enabled = GboardUndoSettings.isEnabled(context);
+                boolean railMode = context != null && GboardVoiceSelectorSettings.AI_SEL_UI_VERTICAL_RAIL.equals(
+                        GboardVoiceSelectorSettings.getAiSelectionUiMode(context));
+                boolean enabled = !railMode && GboardUndoSettings.isEnabled(context);
                 Object target = GboardUndoSettings.computeOverrideValue(flagName, originalResult, enabled);
                 if (target != null && !target.equals(originalResult)) {
                     logLimited(FLAG_LOG_COUNT,

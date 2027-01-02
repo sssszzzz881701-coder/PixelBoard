@@ -1,5 +1,6 @@
 package com.akshaykadam.pixelboard.extension.govorun;
 
+import com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.drawable.GradientDrawable;
@@ -156,7 +157,7 @@ public final class ReikoBackspace2dController {
         hideUndoPopup();
     }
 
-    /** 29.67: Called on every onStartInputView / field switch / send reset. */
+    /** 29.68: Called on every onStartInputView / field switch / send reset. */
     public static void onEditorSessionChanged(InputMethodService ime) {
         lastImeRef = ime;
         clearStacks();
@@ -165,7 +166,7 @@ public final class ReikoBackspace2dController {
         OverlaySlotCoordinator.releaseSlot(OverlaySlotCoordinator.SLOT_ACTION_UNDO);
     }
 
-    /** 29.67: Suspend (not evict) Undo chip during spacebar trackpad drag; drop Redo. */
+    /** 29.68: Suspend (not evict) Undo chip during spacebar trackpad drag; drop Redo. */
     public static void onTrackpadGestureStart() {
         OverlaySlotCoordinator.suspendForTrackpad();
         REDO_STACK.clear();
@@ -178,7 +179,7 @@ public final class ReikoBackspace2dController {
         });
     }
 
-    /** 29.67: Resume surviving Undo chip after trackpad drag if TTL remains. */
+    /** 29.68: Resume surviving Undo chip after trackpad drag if TTL remains. */
     public static void onTrackpadGestureEnd() {
         OverlaySlotCoordinator.resumeFromTrackpad();
         final InputMethodService ime = lastImeRef;
@@ -221,7 +222,7 @@ public final class ReikoBackspace2dController {
         if (action == MotionEvent.ACTION_DOWN) {
             lastImeRef = ime;
             lastDecorRef = decor;
-            // 29.67: Any new touch outside the chip drops Redo; do not unconditionally kill Undo.
+            // 29.68: Any new touch outside the chip drops Redo; do not unconditionally kill Undo.
             if (showRedoAfterUndo) {
                 REDO_STACK.clear();
                 showRedoAfterUndo = false;
@@ -346,7 +347,7 @@ public final class ReikoBackspace2dController {
                         deleted = snapshotText.substring(safeStart, safeEnd);
                     }
                     if (!deleted.isEmpty()) {
-                        // 29.67: Capture 24-char context fingerprint and reserve slotGen BEFORE commitText("", 1)
+                        // 29.68: Capture 24-char context fingerprint and reserve slotGen BEFORE commitText("", 1)
                         String ctxB = "";
                         String ctxA = "";
                         try {
@@ -775,6 +776,14 @@ public final class ReikoBackspace2dController {
                 lastImeRef = ime;
                 lastDecorRef = decor;
                 pendingUndoText = entry.text;
+                if (GboardVoiceSelectorSettings.AI_SEL_UI_VERTICAL_RAIL.equals(
+                        GboardVoiceSelectorSettings.getAiSelectionUiMode(ime))) {
+                    boolean canRedo = showRedoAfterUndo && !REDO_STACK.isEmpty();
+                    ReikoAiFloatingOverlay.showExternalUndoInRail(ime, canRedo, ttlMs);
+                    MAIN.removeCallbacks(HIDE_UNDO_RUNNABLE);
+                    MAIN.postDelayed(HIDE_UNDO_RUNNABLE, Math.max(500L, ttlMs));
+                    return;
+                }
 
                 final float d = Math.max(1f, ime.getResources().getDisplayMetrics().density);
                 final int chipH = Math.round(34f * d);
@@ -901,6 +910,14 @@ public final class ReikoBackspace2dController {
         });
     }
 
+    static void performUndoFromRail(InputMethodService ime) {
+        performUndoTap(ime != null ? ime : lastImeRef, lastDecorRef);
+    }
+
+    static void performRedoFromRail(InputMethodService ime) {
+        performRedoTap(ime != null ? ime : lastImeRef, lastDecorRef);
+    }
+
     private static void performUndoTap(InputMethodService ime, View decor) {
         UndoEntry entry = UNDO_STACK.poll();
         if (entry == null) {
@@ -1004,6 +1021,7 @@ public final class ReikoBackspace2dController {
         pendingUndoText = null;
         showRedoAfterUndo = false;
         dismissPopupWindowOnly();
+        ReikoAiFloatingOverlay.hideExternalUndoInRail();
         OverlaySlotCoordinator.setUndoSubState(OverlaySlotCoordinator.UndoSubState.IDLE);
         OverlaySlotCoordinator.releaseSlot(OverlaySlotCoordinator.SLOT_ACTION_UNDO);
     }

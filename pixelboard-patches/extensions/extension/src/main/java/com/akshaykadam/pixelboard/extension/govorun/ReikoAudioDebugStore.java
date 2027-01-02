@@ -383,9 +383,10 @@ public final class ReikoAudioDebugStore {
                         os.flush();
                         os.close();
                     }
-                    Toast.makeText(ctx,
-                            "Сохранено в Загрузки: " + zipName + " (" + wavCount + " WAV)",
-                            Toast.LENGTH_LONG).show();
+                    String exportMsg = wavCount == 0
+                            ? "Сохранено в Загрузки: " + zipName + " (0 WAV — запись аудио выкл. или пуста)"
+                            : "Сохранено в Загрузки: " + zipName + " (" + wavCount + " WAV)";
+                    Toast.makeText(ctx, exportMsg, Toast.LENGTH_LONG).show();
                     Intent send = new Intent(Intent.ACTION_SEND);
                     send.setType("application/zip");
                     send.putExtra(Intent.EXTRA_STREAM, uri);

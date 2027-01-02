@@ -1,5 +1,6 @@
 package com.akshaykadam.pixelboard.extension.govorun;
 
+import android.view.HapticFeedbackConstants;
 import android.animation.ValueAnimator;
 import android.content.Context;
 import android.content.SharedPreferences;
@@ -61,11 +62,13 @@ public final class ReikoAiFloatingOverlay {
     private static FrameLayout aiBtn;
     private static PopupWindow aiMenuPopup;
     private static PopupWindow activeStyleSheetPopup;
-    // 29.67: Compact 48dp right-edge vertical floating OLED glass rail
+    // 29.68: Compact 48dp right-edge vertical floating OLED glass rail
     private static PopupWindow verticalRailPopup;
     private static LinearLayout verticalRailRoot;
     private static GradientDrawable verticalRailBg;
     private static View verticalRailLockIcon;
+    private static boolean externalRailUndoActive = false;
+    private static boolean externalRailRedoAvailable = false;
     private static int verticalRailState = 0; // 0=IDLE, 1=SELECTION, 2=UNDO, 3=AI_REVIEW
     private static String reviewOriginalText = null;
     private static String reviewProposedText = null;
@@ -130,6 +133,8 @@ public final class ReikoAiFloatingOverlay {
             if (toolbarSelUndoBtn != null) {
                 toolbarSelUndoBtn.setVisibility(View.GONE);
             }
+            externalRailUndoActive = false;
+            externalRailRedoAvailable = false;
             if (currentSelectedText == null || currentSelectedText.isEmpty()) {
                 removeClusterAndMenu();
             }
@@ -294,7 +299,7 @@ public final class ReikoAiFloatingOverlay {
             public void run() {
                 currentSelectedText = null;
                 removeMenuOnly();
-                if (!undoAvailable) {
+                if (!undoAvailable && verticalRailState != RAIL_AI_REVIEW && verticalRailState != RAIL_UNDO) {
                     removeClusterAndMenu();
                 }
             }
@@ -659,7 +664,7 @@ public final class ReikoAiFloatingOverlay {
         if (decor == null || !decor.isAttachedToWindow() || decor.getWindowToken() == null) return;
         final float d = ime.getResources().getDisplayMetrics().density;
 
-        // 29.67: Guard floating bird cluster with OverlaySlotCoordinator (password/PIN/OTP + undo mutual exclusion).
+        // 29.68: Guard floating bird cluster with OverlaySlotCoordinator (password/PIN/OTP + undo mutual exclusion).
         if (OverlaySlotCoordinator.isEnabled(ime)) {
             if (OverlaySlotCoordinator.isSensitiveField()) {
                 removeClusterAndMenu();
@@ -844,7 +849,7 @@ public final class ReikoAiFloatingOverlay {
             final InputMethodService ime, final boolean showUndo) {
         final ViewGroup decor = getDecorView(ime);
         if (decor == null || !decor.isAttachedToWindow()) return;
-        // 29.67: Strict SENSITIVE_BLOCK & mutual exclusion with ACTION_UNDO
+        // 29.68: Strict SENSITIVE_BLOCK & mutual exclusion with ACTION_UNDO
         if (OverlaySlotCoordinator.isEnabled(ime)) {
             if (OverlaySlotCoordinator.isSensitiveField()) {
                 removeToolbarSelOnly();
@@ -875,7 +880,7 @@ public final class ReikoAiFloatingOverlay {
         if (leftPx > maxLeft) leftPx = maxLeft;
         int topPx = Math.max(0, micAnchor[1] - chipH / 2);
 
-        // 29.67: OLED Glass Pill (48x38 dp, radius 19 dp, #CC121018, 1.5 dp #99FF7EB6)
+        // 29.68: OLED Glass Pill (48x38 dp, radius 19 dp, #CC121018, 1.5 dp #99FF7EB6)
         FrameLayout bar = new FrameLayout(ime);
         bar.setTag(TAG_TOOLBAR_SEL_AI);
         bar.setClickable(true);
@@ -928,7 +933,7 @@ public final class ReikoAiFloatingOverlay {
         } catch (Throwable ignored) {}
     }
 
-    /** 29.67: 204 dp Floating Style Sheet: 2×2 (Исправить, Связный, Короче, Деловой) + Выделить всё / Копировать / Вставить. */
+    /** 29.68: 204 dp Floating Style Sheet: 2×2 (Исправить, Связный, Короче, Деловой) + Выделить всё / Копировать / Вставить. */
     private static void showMicroDockStyleSheet(
             final InputMethodService ime,
             final ViewGroup decor,
@@ -1341,20 +1346,24 @@ public final class ReikoAiFloatingOverlay {
                 redoOriginalText = null;
                 redoReplacedText = null;
                 redoAvailable = false;
+                removeStatusPillOnly();
                 removeFloatingClusterOnly();
                 removeToolbarSelOnly();
                 ensureVerticalRailAttached(ime, RAIL_AI_REVIEW);
+                MAIN.postDelayed(HIDE_UNDO_RUNNABLE, 12000L);
             } else if (GboardVoiceSelectorSettings.AI_SEL_UI_BIRD.equals(postAiUi)) {
                 removeVerticalRailOnly();
                 removeToolbarSelOnly();
                 ensureClusterAttached(ime, true, true);
+                String badge = (usedLlm ? "✓ LLM · " : "✓ ") + ReikoTextCorrector.getShortModeLabel(mode);
+                showStatusPill(ime, badge, true, 2000L);
             } else {
                 removeVerticalRailOnly();
                 removeFloatingClusterOnly();
                 ensureToolbarSelectionOverlayAttached(ime, true);
+                String badge = (usedLlm ? "✓ LLM · " : "✓ ") + ReikoTextCorrector.getShortModeLabel(mode);
+                showStatusPill(ime, badge, true, 2000L);
             }
-            String badge = (usedLlm ? "✓ LLM · " : "✓ ") + ReikoTextCorrector.getShortModeLabel(mode);
-            showStatusPill(ime, badge, true, 2000L);
         } catch (Throwable ignored) {}
     }
 
@@ -1885,7 +1894,7 @@ public final class ReikoAiFloatingOverlay {
                             new float[] { 0f, 0.72f, 1f },
                             Shader.TileMode.CLAMP));
                     int alphaCore = armed ? 245 : 226;
-                    // 29.67: Dark OLED Glass core (#CC121018) with dusty-rose / amber ring instead of legacy Gemini gradient.
+                    // 29.68: Dark OLED Glass core (#CC121018) with dusty-rose / amber ring instead of legacy Gemini gradient.
                     corePaint.setShader(null);
                     corePaint.setColor(armed ? 0xE6221622 : 0xCC121018);
                 }
@@ -2149,8 +2158,39 @@ public final class ReikoAiFloatingOverlay {
     }
 
     // =========================================================================
-    // 29.67: Compact 48dp right-edge vertical floating OLED glass rail
+    // 29.68: Compact 48dp right-edge vertical floating OLED glass rail
     // =========================================================================
+
+    public static void showExternalUndoInRail(final InputMethodService ime, final boolean canRedo, final long ttlMs) {
+        MAIN.post(new Runnable() {
+            @Override
+            public void run() {
+                if (ime == null) return;
+                externalRailUndoActive = true;
+                externalRailRedoAvailable = canRedo;
+                removeStatusPillOnly();
+                removeFloatingClusterOnly();
+                removeToolbarSelOnly();
+                ensureVerticalRailAttached(ime, RAIL_UNDO);
+                MAIN.removeCallbacks(HIDE_UNDO_RUNNABLE);
+                MAIN.postDelayed(HIDE_UNDO_RUNNABLE, Math.max(1500L, ttlMs));
+            }
+        });
+    }
+
+    public static void hideExternalUndoInRail() {
+        MAIN.post(new Runnable() {
+            @Override
+            public void run() {
+                if (verticalRailState == RAIL_UNDO && externalRailUndoActive) {
+                    externalRailUndoActive = false;
+                    externalRailRedoAvailable = false;
+                    removeVerticalRailOnly();
+                }
+            }
+        });
+    }
+
     private static void removeVerticalRailOnly() {
         verticalRailState = RAIL_IDLE;
         try {
@@ -2163,6 +2203,7 @@ public final class ReikoAiFloatingOverlay {
         verticalRailBg = null;
         verticalRailLockIcon = null;
         OverlaySlotCoordinator.releaseSlot(OverlaySlotCoordinator.SLOT_AI_SELECTION);
+        OverlaySlotCoordinator.releaseSlot(OverlaySlotCoordinator.SLOT_ACTION_UNDO);
     }
 
     private static boolean performContextAction(InputMethodService ime, int ctxActionId) {
@@ -2198,7 +2239,13 @@ public final class ReikoAiFloatingOverlay {
                 removeVerticalRailOnly();
                 return;
             }
-            OverlaySlotCoordinator.acquireSlot(OverlaySlotCoordinator.SLOT_AI_SELECTION);
+            int targetSlot = (state == RAIL_UNDO || state == RAIL_AI_REVIEW)
+                    ? OverlaySlotCoordinator.SLOT_ACTION_UNDO
+                    : OverlaySlotCoordinator.SLOT_AI_SELECTION;
+            if (OverlaySlotCoordinator.acquireSlot(targetSlot) < 0 && state == RAIL_SELECTION) {
+                removeVerticalRailOnly();
+                return;
+            }
         }
         if (state == RAIL_IDLE) {
             removeVerticalRailOnly();
@@ -2249,6 +2296,9 @@ public final class ReikoAiFloatingOverlay {
                     undoReplacedText = "";
                     undoAvailable = true;
                     redoAvailable = false;
+                    externalRailUndoActive = false;
+                    externalRailRedoAvailable = false;
+                    removeStatusPillOnly();
                     MAIN.removeCallbacks(HIDE_UNDO_RUNNABLE);
                     MAIN.postDelayed(HIDE_UNDO_RUNNABLE, UNDO_TTL_MS);
                     ensureVerticalRailAttached(ime, RAIL_UNDO);
@@ -2256,7 +2306,7 @@ public final class ReikoAiFloatingOverlay {
             });
             addRailBtn(root, ime, d, 2, 0xFF64B5F6, "Копир.", true, v -> {
                 performContextAction(ime, android.R.id.copy);
-                showStatusPill(ime, "Скопировано", true, 1200L);
+                ReikoVoicePillOverlay.haptic(ime, ReikoVoicePillOverlay.HAPTIC_DONE);
             });
             addRailBtn(root, ime, d, 3, 0xFF64B5F6, "Всё", true, v -> {
                 performContextAction(ime, android.R.id.selectAll);
@@ -2271,7 +2321,7 @@ public final class ReikoAiFloatingOverlay {
             addRailBtn(root, ime, d, 6, 0xFFFFBE5C, "Вернуть", true, v -> {
                 performRailUndo(ime);
             });
-            addRailBtn(root, ime, d, 7, 0xFFFFBE5C, "Повтор", redoAvailable, v -> {
+            addRailBtn(root, ime, d, 7, 0xFFFFBE5C, "Повтор", (externalRailUndoActive ? externalRailRedoAvailable : redoAvailable), v -> {
                 performRailRedo(ime);
             });
             addRailBtn(root, ime, d, 4, 0xFF64B5F6, "Встав.", true, v -> {
@@ -2288,7 +2338,8 @@ public final class ReikoAiFloatingOverlay {
                 redoAvailable = false;
                 MAIN.removeCallbacks(HIDE_UNDO_RUNNABLE);
                 MAIN.postDelayed(HIDE_UNDO_RUNNABLE, UNDO_TTL_MS);
-                showStatusPill(ime, "✓ Принято", true, 1400L);
+                ReikoVoicePillOverlay.haptic(ime, ReikoVoicePillOverlay.HAPTIC_DONE);
+                removeStatusPillOnly();
                 removeVerticalRailOnly();
             });
             addRailBtn(root, ime, d, 9, 0xFFFF6B7A, "Отмена", true, v -> {
@@ -2305,10 +2356,11 @@ public final class ReikoAiFloatingOverlay {
                 View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
         final int railH = root.getMeasuredHeight();
         final int fixedX = Math.max(Math.round(4f * d), screenW - railW - Math.round(6f * d));
-        int[] micAnchor = resolveMicAnchorInDecor(ime, decor, -1f, -1f);
-        int maxTop = Math.max(Math.round(56f * d), micAnchor[1] - Math.round(28f * d) - railH);
+        int[] micScreen = resolveMicAnchorOnScreen(ime, decor, -1f, -1f);
+        final int minTop = Math.round(56f * d);
+        final int maxTop = Math.max(minTop, micScreen[2] - Math.round(6f * d) - railH);
         int rawTop = Math.round(screenH * GboardVoiceSelectorSettings.getAiRailPosYPct(ime));
-        final int topY = Math.max(Math.round(56f * d), Math.min(maxTop, rawTop));
+        final int topY = Math.max(minTop, Math.min(maxTop, rawTop));
 
         final PopupWindow pw = new PopupWindow(root, railW, railH, false);
         configurePanelPopup(pw, true, false);
@@ -2335,14 +2387,15 @@ public final class ReikoAiFloatingOverlay {
                 } else if (act == MotionEvent.ACTION_MOVE) {
                     float dy = ev.getRawY() - downRawY;
                     if (!GboardVoiceSelectorSettings.isAiRailLocked(ime) && Math.abs(dy) > 5f * d) {
+                        if (!moved) ReikoVoicePillOverlay.haptic(ime, ReikoVoicePillOverlay.HAPTIC_STOP);
                         moved = true;
-                        int ny = Math.max(Math.round(56f * d), Math.min(maxTop, Math.round(startY + dy)));
+                        int ny = Math.max(minTop, Math.min(maxTop, Math.round(startY + dy)));
                         try { pw.update(fixedX, ny, -1, -1); } catch (Throwable ignored) {}
                     }
                     return true;
                 } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
                     if (moved) {
-                        int ny = Math.max(Math.round(56f * d), Math.min(maxTop, Math.round(startY + (ev.getRawY() - downRawY))));
+                        int ny = Math.max(minTop, Math.min(maxTop, Math.round(startY + (ev.getRawY() - downRawY))));
                         GboardVoiceSelectorSettings.setAiRailPosYPct(ime, ny / (float) Math.max(1, screenH));
                     } else {
                         boolean newLock = !GboardVoiceSelectorSettings.isAiRailLocked(ime);
@@ -2401,11 +2454,21 @@ public final class ReikoAiFloatingOverlay {
         tlp.topMargin = Math.round(2f * d);
         slot.addView(tv, tlp);
 
-        if (enabled && l != null) slot.setOnClickListener(l);
+        if (enabled && l != null) {
+            slot.setOnClickListener(v -> {
+                try { ReikoVoicePillOverlay.haptic(ctx, ReikoVoicePillOverlay.HAPTIC_STOP); } catch (Throwable ignored) {}
+                try { v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); } catch (Throwable ignored) {}
+                l.onClick(v);
+            });
+        }
         root.addView(slot, slp);
     }
 
     private static void performRailUndo(InputMethodService ime) {
+        if (externalRailUndoActive) {
+            ReikoBackspace2dController.performUndoFromRail(ime);
+            return;
+        }
         if (undoOriginalText != null && undoReplacedText != null) {
             InputConnection ic = ime.getCurrentInputConnection();
             if (ic != null) {
@@ -2421,6 +2484,8 @@ public final class ReikoAiFloatingOverlay {
                     redoOriginalText = undoOriginalText;
                     redoReplacedText = undoReplacedText;
                     redoAvailable = true;
+                    MAIN.removeCallbacks(HIDE_UNDO_RUNNABLE);
+                    MAIN.postDelayed(HIDE_UNDO_RUNNABLE, UNDO_TTL_MS);
                     ensureVerticalRailAttached(ime, RAIL_UNDO);
                     return;
                 }
@@ -2430,6 +2495,10 @@ public final class ReikoAiFloatingOverlay {
     }
 
     private static void performRailRedo(InputMethodService ime) {
+        if (externalRailUndoActive) {
+            ReikoBackspace2dController.performRedoFromRail(ime);
+            return;
+        }
         if (redoAvailable && redoOriginalText != null && redoReplacedText != null) {
             InputConnection ic = ime.getCurrentInputConnection();
             if (ic != null) {
@@ -2443,6 +2512,8 @@ public final class ReikoAiFloatingOverlay {
                         ic.endBatchEdit();
                     }
                     redoAvailable = false;
+                    MAIN.removeCallbacks(HIDE_UNDO_RUNNABLE);
+                    MAIN.postDelayed(HIDE_UNDO_RUNNABLE, UNDO_TTL_MS);
                     ensureVerticalRailAttached(ime, RAIL_UNDO);
                     return;
                 }
