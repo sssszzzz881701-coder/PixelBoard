@@ -431,7 +431,7 @@ public final class GboardVoiceSelectorSettings {
         if (context == null) return false;
         SharedPreferences p = prefs(context);
         if (p == null) return false;
-        // 29.66: One-time migration to turn off legacy live preview cloud overlap (36664.mp4).
+        // 29.67: One-time migration to turn off legacy live preview cloud overlap (36664.mp4).
         if (!p.getBoolean(PREF_MIGRATED_2964_LIVE_CLOUD_OFF, false)) {
             p.edit()
                     .putBoolean(PREF_LIVE_PARTIAL_TEXT, false)
@@ -1313,8 +1313,12 @@ public final class GboardVoiceSelectorSettings {
     public static final String HOLD_BEHAVIOR_DICTATE = "dictate_only";
     // === 29.18: Selection AI UI mode (toolbar overlay vs draggable bird-style button) ===
     public static final String PREF_AI_SELECTION_UI_MODE = "reiko_ai_selection_ui_mode";
+    public static final String AI_SEL_UI_VERTICAL_RAIL = "vertical_rail";
     public static final String AI_SEL_UI_TOOLBAR = "toolbar";
     public static final String AI_SEL_UI_BIRD = "bird";
+    public static final String PREF_AI_RAIL_MIGRATED_2967 = "reiko_ai_rail_migrated_2967";
+    public static final String PREF_AI_RAIL_LOCKED = "reiko_ai_rail_locked";
+    public static final String PREF_AI_RAIL_POS_Y_PCT = "reiko_ai_rail_pos_y_pct";
     public static final String PREF_AI_BIRD_LOCKED = "reiko_ai_bird_locked";
     public static final String PREF_AI_BIRD_POS_X_PCT = "reiko_ai_bird_pos_x_pct";
     public static final String PREF_AI_BIRD_POS_Y_PCT = "reiko_ai_bird_pos_y_pct";
@@ -1477,18 +1481,65 @@ public final class GboardVoiceSelectorSettings {
 
     public static String getAiSelectionUiMode(Context ctx) {
         SharedPreferences p = prefs(ctx);
-        String v = p == null ? AI_SEL_UI_TOOLBAR : p.getString(PREF_AI_SELECTION_UI_MODE, AI_SEL_UI_TOOLBAR);
-        return AI_SEL_UI_BIRD.equals(v) ? AI_SEL_UI_BIRD : AI_SEL_UI_TOOLBAR;
+        if (p != null && !p.getBoolean(PREF_AI_RAIL_MIGRATED_2967, false)) {
+            p.edit()
+                    .putBoolean(PREF_AI_RAIL_MIGRATED_2967, true)
+                    .putString(PREF_AI_SELECTION_UI_MODE, AI_SEL_UI_VERTICAL_RAIL)
+                    .apply();
+            return AI_SEL_UI_VERTICAL_RAIL;
+        }
+        String v = p == null ? AI_SEL_UI_VERTICAL_RAIL : p.getString(PREF_AI_SELECTION_UI_MODE, AI_SEL_UI_VERTICAL_RAIL);
+        if (AI_SEL_UI_BIRD.equals(v)) return AI_SEL_UI_BIRD;
+        if (AI_SEL_UI_TOOLBAR.equals(v)) return AI_SEL_UI_TOOLBAR;
+        return AI_SEL_UI_VERTICAL_RAIL;
     }
 
     public static void setAiSelectionUiMode(Context ctx, String mode) {
         SharedPreferences p = prefs(ctx);
-        String safe = AI_SEL_UI_BIRD.equals(mode) ? AI_SEL_UI_BIRD : AI_SEL_UI_TOOLBAR;
-        if (p != null) p.edit().putString(PREF_AI_SELECTION_UI_MODE, safe).apply();
+        String safe;
+        if (AI_SEL_UI_BIRD.equals(mode)) safe = AI_SEL_UI_BIRD;
+        else if (AI_SEL_UI_TOOLBAR.equals(mode)) safe = AI_SEL_UI_TOOLBAR;
+        else safe = AI_SEL_UI_VERTICAL_RAIL;
+        if (p != null) p.edit()
+                .putBoolean(PREF_AI_RAIL_MIGRATED_2967, true)
+                .putString(PREF_AI_SELECTION_UI_MODE, safe)
+                .apply();
     }
 
     public static String describeAiSelectionUiMode(String mode) {
-        return AI_SEL_UI_BIRD.equals(mode) ? "Кнопка «как птичка»" : "Оверлей на тулбаре";
+        if (AI_SEL_UI_BIRD.equals(mode)) return "Кнопка «как птичка»";
+        if (AI_SEL_UI_TOOLBAR.equals(mode)) return "Оверлей на тулбаре";
+        return "Вертикальная капсула справа";
+    }
+
+    public static boolean isAiRailLocked(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        return p != null && p.getBoolean(PREF_AI_RAIL_LOCKED, false);
+    }
+
+    public static void setAiRailLocked(Context ctx, boolean locked) {
+        SharedPreferences p = prefs(ctx);
+        if (p != null) p.edit().putBoolean(PREF_AI_RAIL_LOCKED, locked).apply();
+    }
+
+    public static float getAiRailPosYPct(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        float v = p == null ? 0.44f : p.getFloat(PREF_AI_RAIL_POS_Y_PCT, 0.44f);
+        return Math.max(0.16f, Math.min(0.72f, v));
+    }
+
+    public static void setAiRailPosYPct(Context ctx, float yPct) {
+        SharedPreferences p = prefs(ctx);
+        float clamped = Math.max(0.16f, Math.min(0.72f, yPct));
+        if (p != null) p.edit().putFloat(PREF_AI_RAIL_POS_Y_PCT, clamped).apply();
+    }
+
+    public static void resetAiRailPosition(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        if (p != null) p.edit()
+                .putFloat(PREF_AI_RAIL_POS_Y_PCT, 0.44f)
+                .putBoolean(PREF_AI_RAIL_LOCKED, false)
+                .apply();
     }
 
     public static boolean isAiBirdLocked(Context ctx) {

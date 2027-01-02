@@ -60,6 +60,22 @@ public final class ReikoAiFloatingOverlay {
     private static FrameLayout aiBtn;
     private static PopupWindow aiMenuPopup;
     private static PopupWindow activeStyleSheetPopup;
+    // 29.67: Compact 48dp right-edge vertical floating OLED glass rail
+    private static PopupWindow verticalRailPopup;
+    private static LinearLayout verticalRailRoot;
+    private static GradientDrawable verticalRailBg;
+    private static View verticalRailLockIcon;
+    private static int verticalRailState = 0; // 0=IDLE, 1=SELECTION, 2=UNDO, 3=AI_REVIEW
+    private static String reviewOriginalText = null;
+    private static String reviewProposedText = null;
+    private static boolean reviewNeedDeleteBefore = false;
+    private static String redoOriginalText = null;
+    private static String redoReplacedText = null;
+    private static boolean redoAvailable = false;
+    private static final int RAIL_IDLE = 0;
+    private static final int RAIL_SELECTION = 1;
+    private static final int RAIL_UNDO = 2;
+    private static final int RAIL_AI_REVIEW = 3;
     private static PopupWindow statusPillPopup;
     private static ValueAnimator aiProcessingAnim;
     // 29.33: Prevent rapid-fire queued LLM calls & stale duplicate inserts
@@ -143,10 +159,16 @@ public final class ReikoAiFloatingOverlay {
                 if (ReikoVoiceRouter.isGovorunListening()) return;
                 currentSelectedText = selectedText;
                 String uiMode = GboardVoiceSelectorSettings.getAiSelectionUiMode(ime);
-                if (GboardVoiceSelectorSettings.AI_SEL_UI_BIRD.equals(uiMode)) {
+                if (GboardVoiceSelectorSettings.AI_SEL_UI_VERTICAL_RAIL.equals(uiMode)) {
+                    removeFloatingClusterOnly();
+                    removeToolbarSelOnly();
+                    ensureVerticalRailAttached(ime, (verticalRailState == RAIL_AI_REVIEW) ? RAIL_AI_REVIEW : RAIL_SELECTION);
+                } else if (GboardVoiceSelectorSettings.AI_SEL_UI_BIRD.equals(uiMode)) {
+                    removeVerticalRailOnly();
                     removeToolbarSelOnly();
                     ensureClusterAttached(ime, true, undoAvailable);
                 } else {
+                    removeVerticalRailOnly();
                     removeFloatingClusterOnly();
                     ensureToolbarSelectionOverlayAttached(ime, undoAvailable);
                 }
@@ -636,7 +658,7 @@ public final class ReikoAiFloatingOverlay {
         if (decor == null || !decor.isAttachedToWindow() || decor.getWindowToken() == null) return;
         final float d = ime.getResources().getDisplayMetrics().density;
 
-        // 29.66: Guard floating bird cluster with OverlaySlotCoordinator (password/PIN/OTP + undo mutual exclusion).
+        // 29.67: Guard floating bird cluster with OverlaySlotCoordinator (password/PIN/OTP + undo mutual exclusion).
         if (OverlaySlotCoordinator.isEnabled(ime)) {
             if (OverlaySlotCoordinator.isSensitiveField()) {
                 removeClusterAndMenu();
@@ -821,7 +843,7 @@ public final class ReikoAiFloatingOverlay {
             final InputMethodService ime, final boolean showUndo) {
         final ViewGroup decor = getDecorView(ime);
         if (decor == null || !decor.isAttachedToWindow()) return;
-        // 29.66: Strict SENSITIVE_BLOCK & mutual exclusion with ACTION_UNDO
+        // 29.67: Strict SENSITIVE_BLOCK & mutual exclusion with ACTION_UNDO
         if (OverlaySlotCoordinator.isEnabled(ime)) {
             if (OverlaySlotCoordinator.isSensitiveField()) {
                 removeToolbarSelOnly();
@@ -852,7 +874,7 @@ public final class ReikoAiFloatingOverlay {
         if (leftPx > maxLeft) leftPx = maxLeft;
         int topPx = Math.max(0, micAnchor[1] - chipH / 2);
 
-        // 29.66: OLED Glass Pill (48x38 dp, radius 19 dp, #CC121018, 1.5 dp #99FF7EB6)
+        // 29.67: OLED Glass Pill (48x38 dp, radius 19 dp, #CC121018, 1.5 dp #99FF7EB6)
         FrameLayout bar = new FrameLayout(ime);
         bar.setTag(TAG_TOOLBAR_SEL_AI);
         bar.setClickable(true);
@@ -905,7 +927,7 @@ public final class ReikoAiFloatingOverlay {
         } catch (Throwable ignored) {}
     }
 
-    /** 29.66: 204 dp Floating Style Sheet: 2×2 (Исправить, Связный, Короче, Деловой) + Выделить всё / Копировать / Вставить. */
+    /** 29.67: 204 dp Floating Style Sheet: 2×2 (Исправить, Связный, Короче, Деловой) + Выделить всё / Копировать / Вставить. */
     private static void showMicroDockStyleSheet(
             final InputMethodService ime,
             final ViewGroup decor,
@@ -1309,10 +1331,24 @@ public final class ReikoAiFloatingOverlay {
             currentSelectedText = improved;
             MAIN.removeCallbacks(HIDE_UNDO_RUNNABLE);
             MAIN.postDelayed(HIDE_UNDO_RUNNABLE, UNDO_TTL_MS);
-            if (GboardVoiceSelectorSettings.AI_SEL_UI_BIRD.equals(GboardVoiceSelectorSettings.getAiSelectionUiMode(ime))) {
+            String postAiUi = GboardVoiceSelectorSettings.getAiSelectionUiMode(ime);
+            if (GboardVoiceSelectorSettings.AI_SEL_UI_VERTICAL_RAIL.equals(postAiUi)) {
+                MAIN.removeCallbacks(HIDE_UNDO_RUNNABLE);
+                reviewOriginalText = src;
+                reviewProposedText = improved;
+                reviewNeedDeleteBefore = needDeleteBefore;
+                redoOriginalText = null;
+                redoReplacedText = null;
+                redoAvailable = false;
+                removeFloatingClusterOnly();
+                removeToolbarSelOnly();
+                ensureVerticalRailAttached(ime, RAIL_AI_REVIEW);
+            } else if (GboardVoiceSelectorSettings.AI_SEL_UI_BIRD.equals(postAiUi)) {
+                removeVerticalRailOnly();
                 removeToolbarSelOnly();
                 ensureClusterAttached(ime, true, true);
             } else {
+                removeVerticalRailOnly();
                 removeFloatingClusterOnly();
                 ensureToolbarSelectionOverlayAttached(ime, true);
             }
@@ -1686,6 +1722,7 @@ public final class ReikoAiFloatingOverlay {
                 activeStyleSheetPopup = null;
             }
         } catch (Throwable ignored) {}
+        removeVerticalRailOnly();
         removeFloatingClusterOnly();
         removeToolbarSelOnly();
     }
@@ -1847,7 +1884,7 @@ public final class ReikoAiFloatingOverlay {
                             new float[] { 0f, 0.72f, 1f },
                             Shader.TileMode.CLAMP));
                     int alphaCore = armed ? 245 : 226;
-                    // 29.66: Dark OLED Glass core (#CC121018) with dusty-rose / amber ring instead of legacy Gemini gradient.
+                    // 29.67: Dark OLED Glass core (#CC121018) with dusty-rose / amber ring instead of legacy Gemini gradient.
                     corePaint.setShader(null);
                     corePaint.setColor(armed ? 0xE6221622 : 0xCC121018);
                 }
@@ -2106,6 +2143,430 @@ public final class ReikoAiFloatingOverlay {
                     }
                     canvas.drawCircle(cx, cy, r, ringPaint);
                 }
+            }
+        }
+    }
+
+    // =========================================================================
+    // 29.67: Compact 48dp right-edge vertical floating OLED glass rail
+    // =========================================================================
+    private static void removeVerticalRailOnly() {
+        verticalRailState = RAIL_IDLE;
+        try {
+            if (verticalRailPopup != null) {
+                verticalRailPopup.dismiss();
+                verticalRailPopup = null;
+            }
+        } catch (Throwable ignored) {}
+        verticalRailRoot = null;
+        verticalRailBg = null;
+        verticalRailLockIcon = null;
+        OverlaySlotCoordinator.releaseSlot(OverlaySlotCoordinator.SLOT_AI_SELECTION);
+    }
+
+    private static boolean performContextAction(InputMethodService ime, int ctxActionId) {
+        try {
+            InputConnection ic = ime != null ? ime.getCurrentInputConnection() : null;
+            if (ic == null) ic = GboardTrackpadRuntime.getCurrentInputConnection();
+            if (ic != null) return ic.performContextMenuAction(ctxActionId);
+        } catch (Throwable ignored) {}
+        return false;
+    }
+
+    private static void updateVerticalRailChrome(Context ctx, float d) {
+        if (verticalRailBg == null) return;
+        boolean locked = GboardVoiceSelectorSettings.isAiRailLocked(ctx);
+        verticalRailBg.setCornerRadius(22f * d);
+        verticalRailBg.setColor(0xD8121018);
+        verticalRailBg.setStroke(Math.max(1, Math.round((locked ? 1.5f : 1f) * d)),
+                locked ? 0xDDFFBE5C : 0x33FFFFFF);
+        if (verticalRailLockIcon != null) {
+            verticalRailLockIcon.setVisibility(locked ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    private static void ensureVerticalRailAttached(final InputMethodService ime, final int state) {
+        final ViewGroup decor = getDecorView(ime);
+        if (decor == null || !decor.isAttachedToWindow() || decor.getWindowToken() == null) return;
+        if (OverlaySlotCoordinator.isEnabled(ime)) {
+            if (OverlaySlotCoordinator.isSensitiveField()) {
+                removeVerticalRailOnly();
+                return;
+            }
+            if (OverlaySlotCoordinator.getActiveSlot() >= OverlaySlotCoordinator.SLOT_ACTION_UNDO && state == RAIL_SELECTION) {
+                removeVerticalRailOnly();
+                return;
+            }
+            OverlaySlotCoordinator.acquireSlot(OverlaySlotCoordinator.SLOT_AI_SELECTION);
+        }
+        if (state == RAIL_IDLE) {
+            removeVerticalRailOnly();
+            return;
+        }
+        final float d = ime.getResources().getDisplayMetrics().density;
+        final int screenW = Math.max(decor.getWidth(), ime.getResources().getDisplayMetrics().widthPixels);
+        final int screenH = Math.max(decor.getHeight(), ime.getResources().getDisplayMetrics().heightPixels);
+        final int railW = Math.round(48f * d);
+
+        LinearLayout root = new LinearLayout(ime);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setGravity(Gravity.CENTER_HORIZONTAL);
+        root.setPadding(Math.round(4f * d), Math.round(6f * d), Math.round(4f * d), Math.round(8f * d));
+        GradientDrawable bg = new GradientDrawable();
+        root.setBackground(bg);
+        verticalRailBg = bg;
+        verticalRailRoot = root;
+        verticalRailState = state;
+
+        // Top grip bar (drag Y + tap/long-press lock)
+        LinearLayout grip = new LinearLayout(ime);
+        grip.setOrientation(LinearLayout.HORIZONTAL);
+        grip.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams gripLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.round(18f * d));
+        gripLp.bottomMargin = Math.round(4f * d);
+        View handle = new View(ime);
+        GradientDrawable hBg = new GradientDrawable();
+        hBg.setCornerRadius(2f * d);
+        hBg.setColor(0x66FFFFFF);
+        handle.setBackground(hBg);
+        grip.addView(handle, new LinearLayout.LayoutParams(Math.round(18f * d), Math.round(3f * d)));
+
+        View lockIcon = new RailVectorIconView(ime, 11, 0xFFFFBE5C);
+        LinearLayout.LayoutParams lkLp = new LinearLayout.LayoutParams(Math.round(10f * d), Math.round(10f * d));
+        lkLp.leftMargin = Math.round(2f * d);
+        verticalRailLockIcon = lockIcon;
+        grip.addView(lockIcon, lkLp);
+        root.addView(grip, gripLp);
+        updateVerticalRailChrome(ime, d);
+
+        if (state == RAIL_SELECTION) {
+            addRailBtn(root, ime, d, 1, 0xFF64B5F6, "Вырез.", true, v -> {
+                String cutSrc = currentSelectedText;
+                if (performContextAction(ime, android.R.id.cut)) {
+                    undoOriginalText = cutSrc;
+                    undoReplacedText = "";
+                    undoAvailable = true;
+                    redoAvailable = false;
+                    MAIN.removeCallbacks(HIDE_UNDO_RUNNABLE);
+                    MAIN.postDelayed(HIDE_UNDO_RUNNABLE, UNDO_TTL_MS);
+                    ensureVerticalRailAttached(ime, RAIL_UNDO);
+                }
+            });
+            addRailBtn(root, ime, d, 2, 0xFF64B5F6, "Копир.", true, v -> {
+                performContextAction(ime, android.R.id.copy);
+                showStatusPill(ime, "Скопировано", true, 1200L);
+            });
+            addRailBtn(root, ime, d, 3, 0xFF64B5F6, "Всё", true, v -> {
+                performContextAction(ime, android.R.id.selectAll);
+            });
+            addRailBtn(root, ime, d, 5, 0xFFFF7EB6, "Правка", true, v -> {
+                String src = currentSelectedText;
+                if (src != null && !src.trim().isEmpty()) {
+                    applyCorrectionToSelection(ime, ReikoTextCorrector.MODE_FIX);
+                }
+            });
+        } else if (state == RAIL_UNDO) {
+            addRailBtn(root, ime, d, 6, 0xFFFFBE5C, "Вернуть", true, v -> {
+                performRailUndo(ime);
+            });
+            addRailBtn(root, ime, d, 7, 0xFFFFBE5C, "Повтор", redoAvailable, v -> {
+                performRailRedo(ime);
+            });
+            addRailBtn(root, ime, d, 4, 0xFF64B5F6, "Встав.", true, v -> {
+                performContextAction(ime, android.R.id.paste);
+                removeVerticalRailOnly();
+            });
+        } else if (state == RAIL_AI_REVIEW) {
+            addRailBtn(root, ime, d, 8, 0xFF5BE49B, "Принять", true, v -> {
+                undoOriginalText = reviewOriginalText;
+                undoReplacedText = reviewProposedText;
+                reviewOriginalText = null;
+                reviewProposedText = null;
+                undoAvailable = true;
+                redoAvailable = false;
+                MAIN.removeCallbacks(HIDE_UNDO_RUNNABLE);
+                MAIN.postDelayed(HIDE_UNDO_RUNNABLE, UNDO_TTL_MS);
+                showStatusPill(ime, "✓ Принято", true, 1400L);
+                removeVerticalRailOnly();
+            });
+            addRailBtn(root, ime, d, 9, 0xFFFF6B7A, "Отмена", true, v -> {
+                llmRequestSeq++;
+                performRailRevert(ime, true);
+            });
+            addRailBtn(root, ime, d, 10, 0xFFFF6B7A, "Откат", true, v -> {
+                performRailRevert(ime, false);
+            });
+        }
+
+        root.measure(
+                View.MeasureSpec.makeMeasureSpec(railW, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        final int railH = root.getMeasuredHeight();
+        final int fixedX = Math.max(Math.round(4f * d), screenW - railW - Math.round(6f * d));
+        int[] micAnchor = resolveMicAnchorInDecor(ime, decor, -1f, -1f);
+        int maxTop = Math.max(Math.round(56f * d), micAnchor[1] - Math.round(28f * d) - railH);
+        int rawTop = Math.round(screenH * GboardVoiceSelectorSettings.getAiRailPosYPct(ime));
+        final int topY = Math.max(Math.round(56f * d), Math.min(maxTop, rawTop));
+
+        final PopupWindow pw = new PopupWindow(root, railW, railH, false);
+        configurePanelPopup(pw, true, false);
+        try { pw.setElevation(8f * d); } catch (Throwable ignored) {}
+
+        // Drag Y + tap/long-press lock on grip
+        grip.setOnTouchListener(new View.OnTouchListener() {
+            float downRawY = 0f;
+            int startY = topY;
+            boolean moved = false;
+            @Override
+            public boolean onTouch(View v, MotionEvent ev) {
+                int act = ev.getActionMasked();
+                if (act == MotionEvent.ACTION_DOWN) {
+                    downRawY = ev.getRawY();
+                    startY = topY;
+                    try {
+                        int[] loc = new int[2];
+                        root.getLocationOnScreen(loc);
+                        startY = loc[1];
+                    } catch (Throwable ignored) {}
+                    moved = false;
+                    return true;
+                } else if (act == MotionEvent.ACTION_MOVE) {
+                    float dy = ev.getRawY() - downRawY;
+                    if (!GboardVoiceSelectorSettings.isAiRailLocked(ime) && Math.abs(dy) > 5f * d) {
+                        moved = true;
+                        int ny = Math.max(Math.round(56f * d), Math.min(maxTop, Math.round(startY + dy)));
+                        try { pw.update(fixedX, ny, -1, -1); } catch (Throwable ignored) {}
+                    }
+                    return true;
+                } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                    if (moved) {
+                        int ny = Math.max(Math.round(56f * d), Math.min(maxTop, Math.round(startY + (ev.getRawY() - downRawY))));
+                        GboardVoiceSelectorSettings.setAiRailPosYPct(ime, ny / (float) Math.max(1, screenH));
+                    } else {
+                        boolean newLock = !GboardVoiceSelectorSettings.isAiRailLocked(ime);
+                        GboardVoiceSelectorSettings.setAiRailLocked(ime, newLock);
+                        updateVerticalRailChrome(ime, d);
+                        ReikoVoicePillOverlay.haptic(ime, ReikoVoicePillOverlay.HAPTIC_START);
+                        Toast.makeText(ime, newLock ? "Капсула зафиксирована" : "Капсула подвижная", Toast.LENGTH_SHORT).show();
+                    }
+                    return true;
+                }
+                return false;
+            }
+        });
+
+        try {
+            if (verticalRailPopup != null) verticalRailPopup.dismiss();
+        } catch (Throwable ignored) {}
+        verticalRailPopup = pw;
+        try {
+            pw.showAtLocation(decor, Gravity.TOP | Gravity.START, fixedX, topY);
+        } catch (Throwable ignored) {}
+    }
+
+    private static void addRailBtn(LinearLayout root, Context ctx, float d,
+            int iconType, int ringColor, String label, boolean enabled, View.OnClickListener l) {
+        LinearLayout slot = new LinearLayout(ctx);
+        slot.setOrientation(LinearLayout.VERTICAL);
+        slot.setGravity(Gravity.CENTER_HORIZONTAL);
+        slot.setAlpha(enabled ? 1f : 0.35f);
+        slot.setEnabled(enabled);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                Math.round(40f * d), ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.bottomMargin = Math.round(5f * d);
+
+        FrameLayout circle = new FrameLayout(ctx);
+        GradientDrawable cBg = new GradientDrawable();
+        cBg.setShape(GradientDrawable.OVAL);
+        cBg.setColor((ringColor & 0x00FFFFFF) | 0x22000000);
+        cBg.setStroke(Math.max(1, Math.round(1.5f * d)), ringColor);
+        circle.setBackground(cBg);
+        int cSz = Math.round(32f * d);
+        View icon = new RailVectorIconView(ctx, iconType, ringColor);
+        FrameLayout.LayoutParams icLp = new FrameLayout.LayoutParams(Math.round(18f * d), Math.round(18f * d), Gravity.CENTER);
+        circle.addView(icon, icLp);
+        slot.addView(circle, new LinearLayout.LayoutParams(cSz, cSz));
+
+        TextView tv = new TextView(ctx);
+        tv.setText(label);
+        tv.setTextColor(0xFFE5E7EB);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.5f);
+        tv.setSingleLine(true);
+        tv.setIncludeFontPadding(false);
+        tv.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlp.topMargin = Math.round(2f * d);
+        slot.addView(tv, tlp);
+
+        if (enabled && l != null) slot.setOnClickListener(l);
+        root.addView(slot, slp);
+    }
+
+    private static void performRailUndo(InputMethodService ime) {
+        if (undoOriginalText != null && undoReplacedText != null) {
+            InputConnection ic = ime.getCurrentInputConnection();
+            if (ic != null) {
+                CharSequence before = ic.getTextBeforeCursor(Math.max(1, undoReplacedText.length() + 4), 0);
+                if (undoReplacedText.isEmpty() || (before != null && before.toString().endsWith(undoReplacedText))) {
+                    ic.beginBatchEdit();
+                    try {
+                        if (!undoReplacedText.isEmpty()) ic.deleteSurroundingText(undoReplacedText.length(), 0);
+                        ic.commitText(undoOriginalText, 1);
+                    } finally {
+                        ic.endBatchEdit();
+                    }
+                    redoOriginalText = undoOriginalText;
+                    redoReplacedText = undoReplacedText;
+                    redoAvailable = true;
+                    ensureVerticalRailAttached(ime, RAIL_UNDO);
+                    return;
+                }
+            }
+        }
+        performContextAction(ime, android.R.id.undo);
+    }
+
+    private static void performRailRedo(InputMethodService ime) {
+        if (redoAvailable && redoOriginalText != null && redoReplacedText != null) {
+            InputConnection ic = ime.getCurrentInputConnection();
+            if (ic != null) {
+                CharSequence before = ic.getTextBeforeCursor(Math.max(1, redoOriginalText.length() + 4), 0);
+                if (before != null && before.toString().endsWith(redoOriginalText)) {
+                    ic.beginBatchEdit();
+                    try {
+                        ic.deleteSurroundingText(redoOriginalText.length(), 0);
+                        if (!redoReplacedText.isEmpty()) ic.commitText(redoReplacedText, 1);
+                    } finally {
+                        ic.endBatchEdit();
+                    }
+                    redoAvailable = false;
+                    ensureVerticalRailAttached(ime, RAIL_UNDO);
+                    return;
+                }
+            }
+        }
+        performContextAction(ime, android.R.id.redo);
+    }
+
+    private static void performRailRevert(InputMethodService ime, boolean backToSelection) {
+        String orig = reviewOriginalText;
+        String prop = reviewProposedText;
+        reviewOriginalText = null;
+        reviewProposedText = null;
+        if (orig != null && prop != null) {
+            InputConnection ic = ime.getCurrentInputConnection();
+            if (ic != null) {
+                CharSequence sel = ic.getSelectedText(0);
+                CharSequence before = ic.getTextBeforeCursor(Math.max(1, prop.length() + 4), 0);
+                ic.beginBatchEdit();
+                try {
+                    if (sel != null && sel.toString().equals(prop)) {
+                        ic.commitText(orig, 1);
+                    } else if (before != null && before.toString().endsWith(prop)) {
+                        ic.deleteSurroundingText(prop.length(), 0);
+                        ic.commitText(orig, 1);
+                    }
+                } finally {
+                    ic.endBatchEdit();
+                }
+                redoOriginalText = orig;
+                redoReplacedText = prop;
+                redoAvailable = true;
+                currentSelectedText = orig;
+            }
+        }
+        if (backToSelection) {
+            ensureVerticalRailAttached(ime, RAIL_SELECTION);
+        } else {
+            ensureVerticalRailAttached(ime, RAIL_UNDO);
+        }
+    }
+
+    // Canvas/Path vector icons (zero emoji dependency): 1=cut,2=copy,3=all,4=paste,5=ai,6=undo,7=redo,8=accept,9=cancel,10=revert,11=lock
+    private static final class RailVectorIconView extends View {
+        private final int type;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path path = new Path();
+        RailVectorIconView(Context ctx, int type, int color) {
+            super(ctx);
+            this.type = type;
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+            paint.setColor(color);
+        }
+        @Override
+        protected void onDraw(Canvas canvas) {
+            float w = getWidth(), h = getHeight();
+            float s = Math.min(w, h) / 24f;
+            paint.setStrokeWidth(Math.max(1.4f, 1.9f * s));
+            path.reset();
+            switch (type) {
+                case 1: // Cut (scissors)
+                    canvas.drawCircle(7f * s, 17f * s, 2.5f * s, paint);
+                    canvas.drawCircle(17f * s, 17f * s, 2.5f * s, paint);
+                    canvas.drawLine(8.8f * s, 15.2f * s, 16.5f * s, 6f * s, paint);
+                    canvas.drawLine(15.2f * s, 15.2f * s, 7.5f * s, 6f * s, paint);
+                    break;
+                case 2: // Copy
+                    canvas.drawRoundRect(9f * s, 9f * s, 19f * s, 20f * s, 2f * s, 2f * s, paint);
+                    path.moveTo(15f * s, 9f * s); path.lineTo(15f * s, 6f * s);
+                    path.lineTo(5f * s, 6f * s); path.lineTo(5f * s, 16f * s);
+                    path.lineTo(9f * s, 16f * s);
+                    canvas.drawPath(path, paint);
+                    break;
+                case 3: // Select All
+                    canvas.drawRoundRect(5f * s, 5f * s, 19f * s, 19f * s, 2f * s, 2f * s, paint);
+                    canvas.drawLine(8.5f * s, 9.5f * s, 15.5f * s, 9.5f * s, paint);
+                    canvas.drawLine(8.5f * s, 12.5f * s, 15.5f * s, 12.5f * s, paint);
+                    canvas.drawLine(8.5f * s, 15.5f * s, 13f * s, 15.5f * s, paint);
+                    break;
+                case 4: // Paste
+                    canvas.drawRoundRect(6f * s, 6.5f * s, 18f * s, 20f * s, 2f * s, 2f * s, paint);
+                    canvas.drawRoundRect(9f * s, 3.5f * s, 15f * s, 7.5f * s, 1.2f * s, 1.2f * s, paint);
+                    break;
+                case 5: // AI Sparkle
+                    path.moveTo(12f * s, 4f * s); path.quadTo(12f * s, 12f * s, 20f * s, 12f * s);
+                    path.quadTo(12f * s, 12f * s, 12f * s, 20f * s);
+                    path.quadTo(12f * s, 12f * s, 4f * s, 12f * s);
+                    path.quadTo(12f * s, 12f * s, 12f * s, 4f * s);
+                    canvas.drawPath(path, paint);
+                    break;
+                case 6: // Undo
+                    path.moveTo(8f * s, 9f * s); path.lineTo(4f * s, 12.5f * s); path.lineTo(8f * s, 16f * s);
+                    path.moveTo(4f * s, 12.5f * s); path.lineTo(15f * s, 12.5f * s);
+                    path.cubicTo(19f * s, 12.5f * s, 19f * s, 18f * s, 15f * s, 18f * s);
+                    canvas.drawPath(path, paint);
+                    break;
+                case 7: // Redo
+                    path.moveTo(16f * s, 9f * s); path.lineTo(20f * s, 12.5f * s); path.lineTo(16f * s, 16f * s);
+                    path.moveTo(20f * s, 12.5f * s); path.lineTo(9f * s, 12.5f * s);
+                    path.cubicTo(5f * s, 12.5f * s, 5f * s, 18f * s, 9f * s, 18f * s);
+                    canvas.drawPath(path, paint);
+                    break;
+                case 8: // Accept (check)
+                    path.moveTo(5f * s, 12.5f * s); path.lineTo(10f * s, 17.5f * s); path.lineTo(19f * s, 7f * s);
+                    canvas.drawPath(path, paint);
+                    break;
+                case 9: // Cancel (X)
+                    canvas.drawLine(7f * s, 7f * s, 17f * s, 17f * s, paint);
+                    canvas.drawLine(17f * s, 7f * s, 7f * s, 17f * s, paint);
+                    break;
+                case 10: // Revert
+                    path.moveTo(6f * s, 8f * s); path.lineTo(6f * s, 13f * s); path.lineTo(11f * s, 13f * s);
+                    path.moveTo(6f * s, 13f * s);
+                    path.cubicTo(9f * s, 5f * s, 19f * s, 6f * s, 19f * s, 14f * s);
+                    path.cubicTo(19f * s, 18f * s, 15f * s, 20f * s, 11f * s, 19f * s);
+                    canvas.drawPath(path, paint);
+                    break;
+                case 11: // Mini lock
+                    canvas.drawRoundRect(6f * s, 11f * s, 18f * s, 20f * s, 2f * s, 2f * s, paint);
+                    path.moveTo(8.5f * s, 11f * s);
+                    path.cubicTo(8.5f * s, 5f * s, 15.5f * s, 5f * s, 15.5f * s, 11f * s);
+                    canvas.drawPath(path, paint);
+                    break;
             }
         }
     }

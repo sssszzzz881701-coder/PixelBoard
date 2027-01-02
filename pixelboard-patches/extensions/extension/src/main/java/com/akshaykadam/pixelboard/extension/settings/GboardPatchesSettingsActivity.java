@@ -1723,7 +1723,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                 ViewGroup.LayoutParams.MATCH_PARENT));
         root.addView(shell);
 
-        // 29.66: Edge-to-edge ScrollView inside FrameLayout root so content glides under translucent glass top & bottom capsules (zero solid chins).
+        // 29.67: Edge-to-edge ScrollView inside FrameLayout root so content glides under translucent glass top & bottom capsules (zero solid chins).
         tabRibbonHost = new FrameLayout(this);
         tabRibbonHost.setBackgroundColor(0x00000000);
         tabRibbonHost.setVisibility(View.GONE);
@@ -1748,7 +1748,7 @@ public final class GboardPatchesSettingsActivity extends Activity
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1) {
             contentColumn.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
         }
-        contentColumn.setPadding(0, dp(TOOLBAR_HEIGHT_DP + 14), 0, dp(112));
+        contentColumn.setPadding(0, dp(TOOLBAR_HEIGHT_DP + 14), 0, dp(128));
         contentColumn.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -1757,7 +1757,7 @@ public final class GboardPatchesSettingsActivity extends Activity
         contentColumn.addView(buildPanelCard());
 
         footerVersionView = new TextView(this);
-        footerVersionView.setText("Рэйко · 270102-0750-29.66-GPU");
+        footerVersionView.setText("Рэйко · 270102-0805-29.67-GPU");
         footerVersionView.setSingleLine(true);
         footerVersionView.setEllipsize(TextUtils.TruncateAt.END);
         footerVersionView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
@@ -1801,11 +1801,11 @@ public final class GboardPatchesSettingsActivity extends Activity
         View bottomScrim = new View(this);
         GradientDrawable bottomFade = new GradientDrawable(
                 GradientDrawable.Orientation.BOTTOM_TOP,
-                new int[] { 0xE6141116, 0x80141116, 0x00141116 });
+                new int[] { 0xFA141116, 0xD8141116, 0x00141116 });
         bottomScrim.setBackground(bottomFade);
         root.addView(bottomScrim, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(96),
+                dp(128),
                 Gravity.BOTTOM));
         keyboardPreviewController = new GboardKeyboardPreviewController(
                 this,
@@ -1838,7 +1838,7 @@ public final class GboardPatchesSettingsActivity extends Activity
             }
         } catch (Throwable ignored) {
         }
-        return "270102-0750-29.66-GPU";
+        return "270102-0805-29.67-GPU";
     }
 
     private View buildToolbar() {
@@ -2634,7 +2634,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                     }
                 }
                 if (contentColumn != null) {
-                    contentColumn.setPadding(0, dp(TOOLBAR_HEIGHT_DP + 14) + resolveTopInset(insets), 0, dp(112) + bottomInset);
+                    contentColumn.setPadding(0, dp(TOOLBAR_HEIGHT_DP + 14) + resolveTopInset(insets), 0, dp(128) + bottomInset);
                 }
                 if (footerVersionView != null) {
                     footerVersionView.setPadding(0, dp(18), 0, dp(24));
@@ -2955,7 +2955,7 @@ public final class GboardPatchesSettingsActivity extends Activity
         row.setGravity(android.view.Gravity.CENTER_VERTICAL);
 
         final String curTab = GboardVoiceSelectorSettings.getSettingsTab(this);
-        // 29.66: Dark OLED Glass floating morphing tab capsule (compact icon ↔ icon + label).
+        // 29.67: Dark OLED Glass floating morphing tab capsule (compact icon ↔ icon + label).
         final String[][] tabs = new String[][] {
                 { "general", "⚙️", "Общие" },
                 { "voice", "🎤", "Голос" },
@@ -4327,15 +4327,22 @@ public final class GboardPatchesSettingsActivity extends Activity
                                         renderCurrentScreenSafely();
                                     })));
                     String curUi = GboardVoiceSelectorSettings.getAiSelectionUiMode(ctx);
-                    boolean isBird = GboardVoiceSelectorSettings.AI_SEL_UI_BIRD.equals(curUi);
                     autoRows.add(new GboardPatchesSettingsContract.ActionRow(
-                            "Кнопка И✨ при выделении текста: " + (isBird ? "Плавающая «птичка»" : "Панель на тулбаре"),
-                            "Появляется, когда выделяешь текст в поле ввода (уважает режим «Без точек»).",
+                            "Кнопка при выделении текста: " + GboardVoiceSelectorSettings.describeAiSelectionUiMode(curUi),
+                            "Скрыта в покое · появляется при выделении текста.",
                             true,
                             () -> showChoiceDialog(
-                                    "Вид кнопки И✨ при выделении",
-                                    new String[] { "Панель на тулбаре клавиатуры", "Плавающая «птичка» над клавиатурой" },
-                                    new String[] { GboardVoiceSelectorSettings.AI_SEL_UI_TOOLBAR, GboardVoiceSelectorSettings.AI_SEL_UI_BIRD },
+                                    "Вид панели при выделении",
+                                    new String[] {
+                                            "Вертикальная капсула справа 48 dp (по умолч.)",
+                                            "Плавающая «птичка» над клавиатурой",
+                                            "Панель на тулбаре клавиатуры"
+                                    },
+                                    new String[] {
+                                            GboardVoiceSelectorSettings.AI_SEL_UI_VERTICAL_RAIL,
+                                            GboardVoiceSelectorSettings.AI_SEL_UI_BIRD,
+                                            GboardVoiceSelectorSettings.AI_SEL_UI_TOOLBAR
+                                    },
                                     curUi, null, null,
                                     sel -> {
                                         GboardVoiceSelectorSettings.setAiSelectionUiMode(ctx, sel);
@@ -6178,10 +6185,10 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> aboutRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Версия сборки: (270102-0750-29.66-GPU) Рэйко",
+                "Версия сборки: (270102-0805-29.67-GPU) Рэйко",
                 "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
                 true,
-                () -> Toast.makeText(context, "Рэйко 270102-0750-29.66-GPU • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+                () -> Toast.makeText(context, "Рэйко 270102-0805-29.67-GPU • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
 
         // 0925-20: Clean thematic grouping + live 3-variant menu switcher (Табы / Хаб 2×2 / Аккордеон)
         String curLayout = GboardVoiceSelectorSettings.getSettingsLayout(context);
@@ -6731,33 +6738,42 @@ public final class GboardPatchesSettingsActivity extends Activity
                 boolean gigaOk = ReikoGigaAmManager.isModelReady(context);
                 List<GboardPatchesSettingsContract.Row> voiceMenuRows = new ArrayList<GboardPatchesSettingsContract.Row>();
                 String curBirdMode = GboardVoiceSelectorSettings.getAiSelectionUiMode(context);
+                boolean isRailNow = GboardVoiceSelectorSettings.AI_SEL_UI_VERTICAL_RAIL.equals(curBirdMode);
                 boolean isBirdNow = GboardVoiceSelectorSettings.AI_SEL_UI_BIRD.equals(curBirdMode);
-                boolean birdLockedNow = GboardVoiceSelectorSettings.isAiBirdLocked(context);
+                boolean railLockedNow = GboardVoiceSelectorSettings.isAiRailLocked(context);
+                String curModeTitle = isRailNow ? "Капсула 48 dp" : (isBirdNow ? "Птичка И✦" : "Тулбар И✨");
                 voiceMenuRows.add(new GboardPatchesSettingsContract.ActionRow(
-                        "Плавающая панель и «птичка»: " + (isBirdNow ? "Птичка И✦" : "Тулбар И✨"),
-                        (isBirdNow ? (birdLockedNow ? "Зафиксирована 🔒" : "Подвижная 🔓") : "Кнопка на тулбаре")
+                        "Плавающая панель: " + curModeTitle,
+                        (isRailNow ? (railLockedNow ? "Справа · зафиксирована" : "Справа · подвижная")
+                                : (isBirdNow ? "Старая плавающая кнопка" : "Чип на тулбаре"))
                                 + " · скрыта в покое",
                         true,
                         () -> showChoiceDialog(
-                                "Плавающая панель и «птичка» И✨",
+                                "Режим плавающей панели",
                                 new String[] {
-                                        "Панель на тулбаре (по умолч.)",
-                                        "Плавающая «птичка» (перетаскиваемая)",
-                                        birdLockedNow ? "🔓 Разблокировать позицию «птички»" : "🔒 Зафиксировать позицию «птички»",
-                                        "↺ Сбросить позицию «птички»"
+                                        "Вертикальная капсула справа 48 dp (по умолч.)",
+                                        "Старая плавающая «птичка» И✦",
+                                        "Чип И✨ на тулбаре (legacy)",
+                                        railLockedNow ? "Разблокировать позицию капсулы" : "Зафиксировать позицию капсулы",
+                                        "Сбросить позицию капсулы"
                                 },
-                                new String[] { "toolbar", "bird", "toggle_lock", "reset_pos" },
+                                new String[] { "vertical_rail", "bird", "toolbar", "toggle_lock", "reset_pos" },
                                 curBirdMode, null, null,
                                 sel -> {
-                                    if ("toolbar".equals(sel) || "bird".equals(sel)) {
+                                    if ("vertical_rail".equals(sel) || "bird".equals(sel) || "toolbar".equals(sel)) {
                                         GboardVoiceSelectorSettings.setAiSelectionUiMode(context, sel);
                                     } else if ("toggle_lock".equals(sel)) {
-                                        GboardVoiceSelectorSettings.setAiBirdLocked(context, !birdLockedNow);
+                                        GboardVoiceSelectorSettings.setAiRailLocked(context, !railLockedNow);
                                     } else if ("reset_pos".equals(sel)) {
-                                        GboardVoiceSelectorSettings.resetAiBirdPosition(context);
+                                        GboardVoiceSelectorSettings.resetAiRailPosition(context);
                                     }
                                     renderCurrentScreenSafely();
                                 })));
+                voiceMenuRows.add(new GboardPatchesSettingsContract.ActionRow(
+                        "Тестовое поле капсулы",
+                        "Выдели текст и проверь компактную капсулу 48 dp прямо здесь",
+                        true,
+                        () -> showCapsuleTestDialog(context)));
                 voiceMenuRows.add(new GboardPatchesSettingsContract.NavigationRow(
                         "Движки диктовки: " + (isGovTab ? "Говорун" : (isTiny ? tinyTabName : "GigaAM-v4")),
                         isGovTab
@@ -9038,5 +9054,139 @@ public final class GboardPatchesSettingsActivity extends Activity
             return fallback;
         }
     }
-}
 
+    // 29.67: Built-in interactive sandbox to preview & test the compact 48dp vertical rail inside Settings.
+    private void showCapsuleTestDialog(final Context ctx) {
+        try {
+            LinearLayout container = new LinearLayout(ctx);
+            container.setOrientation(LinearLayout.VERTICAL);
+            container.setPadding(dp(14), dp(12), dp(14), dp(12));
+            container.setBackgroundColor(0xFF121018);
+
+            LinearLayout stateRow = new LinearLayout(ctx);
+            stateRow.setOrientation(LinearLayout.HORIZONTAL);
+            stateRow.setGravity(Gravity.CENTER);
+            final String[] states = new String[] { "Покой", "Выдел.", "Отмена", "ИИ-правка" };
+            final int[] activeIdx = new int[] { 1 };
+            final TextView[] chips = new TextView[states.length];
+
+            FrameLayout stage = new FrameLayout(ctx);
+            GradientDrawable stageBg = new GradientDrawable();
+            stageBg.setCornerRadius(dp(16));
+            stageBg.setColor(0xFF1B1822);
+            stageBg.setStroke(Math.max(1, dp(1)), 0x26FFFFFF);
+            stage.setBackground(stageBg);
+            stage.setPadding(dp(12), dp(12), dp(12), dp(12));
+
+            EditText testEt = new EditText(ctx);
+            testEt.setText("Люблю грозу в начале мая, когда весенний первый гром, как бы резвяся и играя, грохочет в небе голубом.");
+            testEt.setTextColor(0xFFF3E8FF);
+            testEt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+            testEt.setBackgroundColor(0x00000000);
+            testEt.setGravity(Gravity.TOP | Gravity.START);
+            testEt.setPadding(0, 0, dp(56), 0);
+            testEt.setSelection(25, 48);
+            stage.addView(testEt, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(220)));
+
+            final LinearLayout rail = new LinearLayout(ctx);
+            rail.setOrientation(LinearLayout.VERTICAL);
+            rail.setGravity(Gravity.CENTER_HORIZONTAL);
+            rail.setPadding(dp(4), dp(6), dp(4), dp(6));
+            final GradientDrawable rBg = new GradientDrawable();
+            rBg.setCornerRadius(dp(22));
+            rBg.setColor(0xD8121018);
+            rBg.setStroke(Math.max(1, dp(1)), GboardVoiceSelectorSettings.isAiRailLocked(ctx) ? 0xDDFFBE5C : 0x33FFFFFF);
+            rail.setBackground(rBg);
+
+            final Runnable renderRail = () -> {
+                rail.removeAllViews();
+                for (int i = 0; i < chips.length; i++) {
+                    if (chips[i] == null) continue;
+                    boolean on = (i == activeIdx[0]);
+                    GradientDrawable cbg = new GradientDrawable();
+                    cbg.setCornerRadius(dp(12));
+                    cbg.setColor(on ? 0x33FF7EB6 : 0x1AFFFFFF);
+                    cbg.setStroke(Math.max(1, dp(1)), on ? 0xAAFF7EB6 : 0x22FFFFFF);
+                    chips[i].setBackground(cbg);
+                    chips[i].setTextColor(on ? 0xFFFFFFFF : 0xFFBBB4C4);
+                }
+                if (activeIdx[0] == 0) {
+                    rail.setVisibility(View.GONE);
+                    return;
+                }
+                rail.setVisibility(View.VISIBLE);
+                String[] labels;
+                int[] colors;
+                if (activeIdx[0] == 1) {
+                    labels = new String[] { "Вырез.", "Копир.", "Всё", "Правка" };
+                    colors = new int[] { 0xFF64B5F6, 0xFF64B5F6, 0xFF64B5F6, 0xFFFF7EB6 };
+                } else if (activeIdx[0] == 2) {
+                    labels = new String[] { "Вернуть", "Повтор", "Встав." };
+                    colors = new int[] { 0xFFFFBE5C, 0xFFFFBE5C, 0xFF64B5F6 };
+                } else {
+                    labels = new String[] { "Принять", "Отмена", "Откат" };
+                    colors = new int[] { 0xFF5BE49B, 0xFFFF6B7A, 0xFFFF6B7A };
+                }
+                for (int i = 0; i < labels.length; i++) {
+                    TextView dot = new TextView(ctx);
+                    dot.setText(labels[i]);
+                    dot.setTextSize(TypedValue.COMPLEX_UNIT_SP, 8f);
+                    dot.setTextColor(0xFFE5E7EB);
+                    dot.setGravity(Gravity.CENTER);
+                    dot.setSingleLine(true);
+                    GradientDrawable dbg = new GradientDrawable();
+                    dbg.setShape(GradientDrawable.OVAL);
+                    dbg.setColor((colors[i] & 0x00FFFFFF) | 0x22000000);
+                    dbg.setStroke(Math.max(1, dp(1)), colors[i]);
+                    dot.setBackground(dbg);
+                    LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(34), dp(34));
+                    dlp.bottomMargin = dp(4);
+                    rail.addView(dot, dlp);
+                }
+            };
+
+            for (int i = 0; i < states.length; i++) {
+                final int idx = i;
+                TextView ch = new TextView(ctx);
+                ch.setText(states[i]);
+                ch.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+                ch.setGravity(Gravity.CENTER);
+                ch.setPadding(dp(8), dp(6), dp(8), dp(6));
+                ch.setOnClickListener(v -> {
+                    activeIdx[0] = idx;
+                    renderRail.run();
+                });
+                chips[i] = ch;
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                clp.rightMargin = (i < states.length - 1) ? dp(4) : 0;
+                stateRow.addView(ch, clp);
+            }
+
+            FrameLayout.LayoutParams rlp = new FrameLayout.LayoutParams(
+                    dp(48), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.END | Gravity.CENTER_VERTICAL);
+            stage.addView(rail, rlp);
+            renderRail.run();
+
+            LinearLayout.LayoutParams srLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            srLp.bottomMargin = dp(10);
+            container.addView(stateRow, srLp);
+            container.addView(stage, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(244)));
+
+            AlertDialog dlg = new AlertDialog.Builder(ctx)
+                    .setTitle("Тестовое поле · Капсула 48 dp")
+                    .setView(container)
+                    .setPositiveButton("Закрыть", null)
+                    .create();
+            if (dlg.getWindow() != null) {
+                dlg.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+            }
+            dlg.show();
+            tintDialogButtons(dlg);
+        } catch (Throwable t) {
+            Toast.makeText(ctx, "Ошибка превью: " + t.getMessage(), Toast.LENGTH_SHORT).show();
+        }
+    }
+}

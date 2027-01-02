@@ -12,7 +12,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * 29.66: Zero-overhead, lock-free slot coordinator for ReiPixelBoard's floating overlays.
+ * 29.67: Zero-overhead, lock-free slot coordinator for ReiPixelBoard's floating overlays.
  *
  * Priority hierarchy:
  *   VOICE_DICTATION (6) > VOICE_GESTURE (5) > TRACKPAD (4) > BS2D_GESTURE (3)

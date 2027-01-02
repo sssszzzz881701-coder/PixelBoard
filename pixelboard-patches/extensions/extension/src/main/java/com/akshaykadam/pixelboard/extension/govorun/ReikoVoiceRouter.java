@@ -599,7 +599,7 @@ public final class ReikoVoiceRouter {
             activeConnection = null;
             safeUnbind(appCtx, prevConn);
         }
-        // 29.66 P0 fix: Reset sticky CANCELLED/STOP_REQUESTED flags before normal external Govorun start.
+        // 29.67 P0 fix: Reset sticky CANCELLED/STOP_REQUESTED flags before normal external Govorun start.
         CANCELLED.set(false);
         STOP_REQUESTED.set(false);
         activeAppContext = appCtx;
@@ -2038,7 +2038,7 @@ public final class ReikoVoiceRouter {
                 ? GboardVoiceSelectorSettings.GOVORUN_PREVIEW_HYBRID
                 : GboardVoiceSelectorSettings.getGovorunPreviewMode(appCtx);
         final boolean isDirectGov = GboardVoiceSelectorSettings.GOVORUN_PREVIEW_DIRECT.equals(govMode);
-        // 29.66 P0 fix: Strictly respect PREF_LIVE_PARTIAL_TEXT so disabled live preview never runs TinyASR.
+        // 29.67 P0 fix: Strictly respect PREF_LIVE_PARTIAL_TEXT so disabled live preview never runs TinyASR.
         final boolean wantTinyPreview = GboardVoiceSelectorSettings.GOVORUN_PREVIEW_HYBRID.equals(govMode)
                 && GboardVoiceSelectorSettings.isLivePartialTextEnabled(appCtx)
                 && ReikoTinyAsrEngine.isNativeAvailable()
@@ -2199,7 +2199,7 @@ public final class ReikoVoiceRouter {
                                         String lt = liveTail != null ? liveTail.trim() : "";
                                         String combined = (s.isEmpty() ? lt : (lt.isEmpty() ? s : (s + " " + lt))).trim();
                                         if (!combined.isEmpty()) {
-                                            // 29.66: Clean punctuation-free rolling preview words (no ? ! , . noise).
+                                            // 29.67: Clean punctuation-free rolling preview words (no ? ! , . noise).
                                             String clean = combined.replaceAll("[?!,.;:…—–\\-]", " ").replaceAll("\\s+", " ").trim();
                                             if (!clean.isEmpty()) {
                                                 ReikoVoicePillOverlay.updatePartialText(clean);
@@ -2556,7 +2556,7 @@ public final class ReikoVoiceRouter {
         HOLD_SMART_MODE.set(true);
         TAP_TOGGLE_MODE.set(false);
         final Context appCtx = context.getApplicationContext();
-        // 29.66: Clean up previous watchdog/session/connection before hold Govorun start (prevents code=2 ERROR_BUSY).
+        // 29.67: Clean up previous watchdog/session/connection before hold Govorun start (prevents code=2 ERROR_BUSY).
         Runnable prevWd = activeOneShotWatchdog;
         if (prevWd != null) {
             MAIN.removeCallbacks(prevWd);

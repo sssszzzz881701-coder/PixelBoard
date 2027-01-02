@@ -581,7 +581,7 @@ public final class ReikoTextCorrector {
         if (!m.find()) return input;
         String fullTail = m.group(2).trim();
         if (fullTail.length() < 8 || fullTail.length() > 260) return input;
-        // 29.66: Stop at first sentence terminator so prose after the list never becomes bogus bullets.
+        // 29.67: Stop at first sentence terminator so prose after the list never becomes bogus bullets.
         int endSentence = -1;
         for (int i = 0; i < fullTail.length(); i++) {
             char c = fullTail.charAt(i);
