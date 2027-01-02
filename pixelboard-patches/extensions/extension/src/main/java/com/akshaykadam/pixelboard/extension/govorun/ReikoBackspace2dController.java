@@ -964,6 +964,32 @@ public final class ReikoBackspace2dController {
         }
     }
 
+    private static View findKeyboardHeaderView(View root) {
+        if (root == null || !root.isShown() || root.getHeight() <= 0) return null;
+        int id = root.getId();
+        if (id != View.NO_ID) {
+            try {
+                String name = root.getResources().getResourceEntryName(id);
+                if (name != null) {
+                    String low = name.toLowerCase();
+                    if (low.equals("keyboard_header") || low.equals("header_area")
+                            || low.equals("key_pos_header_voice_input")
+                            || low.equals("key_pos_header_power_key")) {
+                        return root;
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }
+        if (root instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) root;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                View found = findKeyboardHeaderView(vg.getChildAt(i));
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
     private static void dismissPopupWindowOnly() {
         if (undoPopup != null) {
             try {
