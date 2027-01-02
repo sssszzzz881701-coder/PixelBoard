@@ -1724,7 +1724,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                 ViewGroup.LayoutParams.MATCH_PARENT));
         root.addView(shell);
 
-        // 29.68: Edge-to-edge ScrollView inside FrameLayout root so content glides under translucent glass top & bottom capsules (zero solid chins).
+        // 29.69: Edge-to-edge ScrollView inside FrameLayout root so content glides under translucent glass top & bottom capsules (zero solid chins).
         tabRibbonHost = new FrameLayout(this);
         tabRibbonHost.setBackgroundColor(0x00000000);
         tabRibbonHost.setVisibility(View.GONE);
@@ -1758,7 +1758,7 @@ public final class GboardPatchesSettingsActivity extends Activity
         contentColumn.addView(buildPanelCard());
 
         footerVersionView = new TextView(this);
-        footerVersionView.setText("Рэйко · 270102-0905-29.68-GPU");
+        footerVersionView.setText("Рэйко · 270102-0945-29.69-GPU");
         footerVersionView.setSingleLine(true);
         footerVersionView.setEllipsize(TextUtils.TruncateAt.END);
         footerVersionView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
@@ -1839,7 +1839,7 @@ public final class GboardPatchesSettingsActivity extends Activity
             }
         } catch (Throwable ignored) {
         }
-        return "270102-0905-29.68-GPU";
+        return "270102-0945-29.69-GPU";
     }
 
     private View buildToolbar() {
@@ -2956,7 +2956,7 @@ public final class GboardPatchesSettingsActivity extends Activity
         row.setGravity(android.view.Gravity.CENTER_VERTICAL);
 
         final String curTab = GboardVoiceSelectorSettings.getSettingsTab(this);
-        // 29.68: Dark OLED Glass floating morphing tab capsule (compact icon ↔ icon + label).
+        // 29.69: Dark OLED Glass floating morphing tab capsule (compact icon ↔ icon + label).
         final String[][] tabs = new String[][] {
                 { "general", "⚙️", "Общие" },
                 { "voice", "🎤", "Голос" },
@@ -6186,10 +6186,10 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> aboutRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Версия сборки: (270102-0905-29.68-GPU) Рэйко",
+                "Версия сборки: (270102-0945-29.69-GPU) Рэйко",
                 "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
                 true,
-                () -> Toast.makeText(context, "Рэйко 270102-0905-29.68-GPU • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+                () -> Toast.makeText(context, "Рэйко 270102-0945-29.69-GPU • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
 
         // 0925-20: Clean thematic grouping + live 3-variant menu switcher (Табы / Хаб 2×2 / Аккордеон)
         String curLayout = GboardVoiceSelectorSettings.getSettingsLayout(context);
@@ -9062,7 +9062,7 @@ public final class GboardPatchesSettingsActivity extends Activity
         }
     }
 
-    // 29.68: Built-in interactive sandbox to preview & test the compact 48dp vertical rail inside Settings.
+    // 29.69: Built-in interactive sandbox to preview & test the compact 48dp vertical rail inside Settings.
     private void showCapsuleTestDialog(final Context ctx) {
         try {
             LinearLayout container = new LinearLayout(ctx);

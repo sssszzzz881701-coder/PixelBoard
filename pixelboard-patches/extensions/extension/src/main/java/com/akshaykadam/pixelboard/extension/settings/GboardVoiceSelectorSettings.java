@@ -431,7 +431,7 @@ public final class GboardVoiceSelectorSettings {
         if (context == null) return false;
         SharedPreferences p = prefs(context);
         if (p == null) return false;
-        // 29.68: One-time migration to turn off legacy live preview cloud overlap (36664.mp4).
+        // 29.69: One-time migration to turn off legacy live preview cloud overlap (36664.mp4).
         if (!p.getBoolean(PREF_MIGRATED_2964_LIVE_CLOUD_OFF, false)) {
             p.edit()
                     .putBoolean(PREF_LIVE_PARTIAL_TEXT, false)
@@ -1319,6 +1319,8 @@ public final class GboardVoiceSelectorSettings {
     public static final String PREF_AI_RAIL_MIGRATED_2967 = "reiko_ai_rail_migrated_2967";
     public static final String PREF_AI_RAIL_LOCKED = "reiko_ai_rail_locked";
     public static final String PREF_AI_RAIL_POS_Y_PCT = "reiko_ai_rail_pos_y_pct";
+    public static final String PREF_AI_RAIL_POS_X_PCT = "reiko_ai_rail_pos_x_pct";
+    private static final String PREF_AI_RAIL_UNLOCKED_2969 = "reiko_ai_rail_unlocked_2969";
     public static final String PREF_AI_BIRD_LOCKED = "reiko_ai_bird_locked";
     public static final String PREF_AI_BIRD_POS_X_PCT = "reiko_ai_bird_pos_x_pct";
     public static final String PREF_AI_BIRD_POS_Y_PCT = "reiko_ai_bird_pos_y_pct";
@@ -1514,7 +1516,24 @@ public final class GboardVoiceSelectorSettings {
 
     public static boolean isAiRailLocked(Context ctx) {
         SharedPreferences p = prefs(ctx);
-        return p != null && p.getBoolean(PREF_AI_RAIL_LOCKED, false);
+        if (p == null) return false;
+        if (!p.getBoolean(PREF_AI_RAIL_UNLOCKED_2969, false)) {
+            p.edit().putBoolean(PREF_AI_RAIL_LOCKED, false).putBoolean(PREF_AI_RAIL_UNLOCKED_2969, true).apply();
+            return false;
+        }
+        return p.getBoolean(PREF_AI_RAIL_LOCKED, false);
+    }
+
+    public static float getAiRailPosXPct(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        float v = p == null ? -1f : p.getFloat(PREF_AI_RAIL_POS_X_PCT, -1f);
+        if (v < 0f) return -1f;
+        return Math.max(0.02f, Math.min(0.95f, v));
+    }
+
+    public static void setAiRailPosXPct(Context ctx, float xPct) {
+        SharedPreferences p = prefs(ctx);
+        if (p != null) p.edit().putFloat(PREF_AI_RAIL_POS_X_PCT, Math.max(0.02f, Math.min(0.95f, xPct))).apply();
     }
 
     public static void setAiRailLocked(Context ctx, boolean locked) {
@@ -1538,6 +1557,7 @@ public final class GboardVoiceSelectorSettings {
         SharedPreferences p = prefs(ctx);
         if (p != null) p.edit()
                 .putFloat(PREF_AI_RAIL_POS_Y_PCT, 0.44f)
+                .putFloat(PREF_AI_RAIL_POS_X_PCT, -1f)
                 .putBoolean(PREF_AI_RAIL_LOCKED, false)
                 .apply();
     }

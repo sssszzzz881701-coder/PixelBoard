@@ -47,7 +47,7 @@ public final class ReikoAiFloatingOverlay {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final String TAG_SWIPE_LEFT = "reiko_swipe_left_cancel_0925_24";
     private static final String TAG_TOOLBAR_SEL_AI = "reiko_toolbar_sel_ai_2918";
-    private static final long UNDO_TTL_MS = 7000L;
+    private static final long UNDO_TTL_MS = 20000L;
 
     private static ViewGroup currentHost;
 
@@ -62,13 +62,14 @@ public final class ReikoAiFloatingOverlay {
     private static FrameLayout aiBtn;
     private static PopupWindow aiMenuPopup;
     private static PopupWindow activeStyleSheetPopup;
-    // 29.68: Compact 48dp right-edge vertical floating OLED glass rail
+    // 29.69: Compact 48dp right-edge vertical floating OLED glass rail
     private static PopupWindow verticalRailPopup;
     private static LinearLayout verticalRailRoot;
     private static GradientDrawable verticalRailBg;
     private static View verticalRailLockIcon;
     private static boolean externalRailUndoActive = false;
     private static boolean externalRailRedoAvailable = false;
+    private static boolean verticalRailExpanded = false;
     private static int verticalRailState = 0; // 0=IDLE, 1=SELECTION, 2=UNDO, 3=AI_REVIEW
     private static String reviewOriginalText = null;
     private static String reviewProposedText = null;
@@ -664,7 +665,7 @@ public final class ReikoAiFloatingOverlay {
         if (decor == null || !decor.isAttachedToWindow() || decor.getWindowToken() == null) return;
         final float d = ime.getResources().getDisplayMetrics().density;
 
-        // 29.68: Guard floating bird cluster with OverlaySlotCoordinator (password/PIN/OTP + undo mutual exclusion).
+        // 29.69: Guard floating bird cluster with OverlaySlotCoordinator (password/PIN/OTP + undo mutual exclusion).
         if (OverlaySlotCoordinator.isEnabled(ime)) {
             if (OverlaySlotCoordinator.isSensitiveField()) {
                 removeClusterAndMenu();
@@ -849,7 +850,7 @@ public final class ReikoAiFloatingOverlay {
             final InputMethodService ime, final boolean showUndo) {
         final ViewGroup decor = getDecorView(ime);
         if (decor == null || !decor.isAttachedToWindow()) return;
-        // 29.68: Strict SENSITIVE_BLOCK & mutual exclusion with ACTION_UNDO
+        // 29.69: Strict SENSITIVE_BLOCK & mutual exclusion with ACTION_UNDO
         if (OverlaySlotCoordinator.isEnabled(ime)) {
             if (OverlaySlotCoordinator.isSensitiveField()) {
                 removeToolbarSelOnly();
@@ -880,7 +881,7 @@ public final class ReikoAiFloatingOverlay {
         if (leftPx > maxLeft) leftPx = maxLeft;
         int topPx = Math.max(0, micAnchor[1] - chipH / 2);
 
-        // 29.68: OLED Glass Pill (48x38 dp, radius 19 dp, #CC121018, 1.5 dp #99FF7EB6)
+        // 29.69: OLED Glass Pill (48x38 dp, radius 19 dp, #CC121018, 1.5 dp #99FF7EB6)
         FrameLayout bar = new FrameLayout(ime);
         bar.setTag(TAG_TOOLBAR_SEL_AI);
         bar.setClickable(true);
@@ -933,7 +934,7 @@ public final class ReikoAiFloatingOverlay {
         } catch (Throwable ignored) {}
     }
 
-    /** 29.68: 204 dp Floating Style Sheet: 2×2 (Исправить, Связный, Короче, Деловой) + Выделить всё / Копировать / Вставить. */
+    /** 29.69: 204 dp Floating Style Sheet: 2×2 (Исправить, Связный, Короче, Деловой) + Выделить всё / Копировать / Вставить. */
     private static void showMicroDockStyleSheet(
             final InputMethodService ime,
             final ViewGroup decor,
@@ -1894,7 +1895,7 @@ public final class ReikoAiFloatingOverlay {
                             new float[] { 0f, 0.72f, 1f },
                             Shader.TileMode.CLAMP));
                     int alphaCore = armed ? 245 : 226;
-                    // 29.68: Dark OLED Glass core (#CC121018) with dusty-rose / amber ring instead of legacy Gemini gradient.
+                    // 29.69: Dark OLED Glass core (#CC121018) with dusty-rose / amber ring instead of legacy Gemini gradient.
                     corePaint.setShader(null);
                     corePaint.setColor(armed ? 0xE6221622 : 0xCC121018);
                 }
@@ -2158,7 +2159,7 @@ public final class ReikoAiFloatingOverlay {
     }
 
     // =========================================================================
-    // 29.68: Compact 48dp right-edge vertical floating OLED glass rail
+    // 29.69: Compact 48dp right-edge vertical floating OLED glass rail
     // =========================================================================
 
     public static void showExternalUndoInRail(final InputMethodService ime, final boolean canRedo, final long ttlMs) {
@@ -2193,6 +2194,7 @@ public final class ReikoAiFloatingOverlay {
 
     private static void removeVerticalRailOnly() {
         verticalRailState = RAIL_IDLE;
+        verticalRailExpanded = false;
         try {
             if (verticalRailPopup != null) {
                 verticalRailPopup.dismiss();
@@ -2219,9 +2221,9 @@ public final class ReikoAiFloatingOverlay {
         if (verticalRailBg == null) return;
         boolean locked = GboardVoiceSelectorSettings.isAiRailLocked(ctx);
         verticalRailBg.setCornerRadius(22f * d);
-        verticalRailBg.setColor(0xD8121018);
-        verticalRailBg.setStroke(Math.max(1, Math.round((locked ? 1.5f : 1f) * d)),
-                locked ? 0xDDFFBE5C : 0x33FFFFFF);
+        verticalRailBg.setColor(0x9E16141C);
+        verticalRailBg.setStroke(Math.max(1, Math.round((locked ? 1.25f : 0.75f) * d)),
+                locked ? 0x88D8C39E : 0x24FFFFFF);
         if (verticalRailLockIcon != null) {
             verticalRailLockIcon.setVisibility(locked ? View.VISIBLE : View.GONE);
         }
@@ -2288,48 +2290,144 @@ public final class ReikoAiFloatingOverlay {
         root.addView(grip, gripLp);
         updateVerticalRailChrome(ime, d);
 
+        final int cBlue = 0xFF8BB8E0;
+        final int cAmber = 0xFFD8C39E;
+        final int cRose = 0xFFC7A6B8;
+        final int cMint = 0xFF9BC4AE;
+        final int cCoral = 0xFFD19AA3;
+        final int cMuted = 0xFFB4B8C5;
+
+        boolean allSelected = false;
         if (state == RAIL_SELECTION) {
-            addRailBtn(root, ime, d, 1, 0xFF64B5F6, "Вырез.", true, v -> {
-                String cutSrc = currentSelectedText;
-                if (performContextAction(ime, android.R.id.cut)) {
-                    undoOriginalText = cutSrc;
-                    undoReplacedText = "";
-                    undoAvailable = true;
-                    redoAvailable = false;
-                    externalRailUndoActive = false;
-                    externalRailRedoAvailable = false;
-                    removeStatusPillOnly();
-                    MAIN.removeCallbacks(HIDE_UNDO_RUNNABLE);
-                    MAIN.postDelayed(HIDE_UNDO_RUNNABLE, UNDO_TTL_MS);
-                    ensureVerticalRailAttached(ime, RAIL_UNDO);
+            try {
+                InputConnection ic = ime.getCurrentInputConnection();
+                if (ic != null) {
+                    CharSequence b = ic.getTextBeforeCursor(4, 0);
+                    CharSequence a = ic.getTextAfterCursor(4, 0);
+                    allSelected = (b == null || b.length() == 0) && (a == null || a.length() == 0);
                 }
-            });
-            addRailBtn(root, ime, d, 2, 0xFF64B5F6, "Копир.", true, v -> {
+            } catch (Throwable ignored) {}
+        }
+
+        final float[] dragState = new float[]{0f, 0f, 0f, 0f, 0f}; // downX, downY, startX, startY, moved
+        final PopupWindow[] pwHolder = new PopupWindow[1];
+        final int[] boundsHolder = new int[]{0, 0, 0, 0, 0, 0}; // minX, maxX, minY, maxY, screenW, screenH
+
+        final View.OnTouchListener dragHelper = new View.OnTouchListener() {
+            @Override
+            public boolean onTouch(View v, MotionEvent ev) {
+                PopupWindow pw = pwHolder[0];
+                if (pw == null) return false;
+                int act = ev.getActionMasked();
+                if (act == MotionEvent.ACTION_DOWN) {
+                    dragState[0] = ev.getRawX();
+                    dragState[1] = ev.getRawY();
+                    dragState[4] = 0f;
+                    try {
+                        int[] loc = new int[2];
+                        root.getLocationOnScreen(loc);
+                        dragState[2] = loc[0];
+                        dragState[3] = loc[1];
+                    } catch (Throwable ignored) {}
+                    return true;
+                } else if (act == MotionEvent.ACTION_MOVE) {
+                    float dx = ev.getRawX() - dragState[0];
+                    float dy = ev.getRawY() - dragState[1];
+                    float slop = 6f * d;
+                    if (!GboardVoiceSelectorSettings.isAiRailLocked(ime)
+                            && (dragState[4] > 0.5f || Math.hypot(dx, dy) > slop)) {
+                        if (dragState[4] < 0.5f) {
+                            try { ReikoVoicePillOverlay.haptic(ime, ReikoVoicePillOverlay.HAPTIC_STOP); } catch (Throwable ignored) {}
+                        }
+                        dragState[4] = 1f;
+                        int nx = Math.max(boundsHolder[0], Math.min(boundsHolder[1], Math.round(dragState[2] + dx)));
+                        int ny = Math.max(boundsHolder[2], Math.min(boundsHolder[3], Math.round(dragState[3] + dy)));
+                        try { pw.update(nx, ny, -1, -1); } catch (Throwable ignored) {}
+                    }
+                    return true;
+                } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                    if (dragState[4] > 0.5f) {
+                        int nx = Math.max(boundsHolder[0], Math.min(boundsHolder[1], Math.round(dragState[2] + (ev.getRawX() - dragState[0]))));
+                        int ny = Math.max(boundsHolder[2], Math.min(boundsHolder[3], Math.round(dragState[3] + (ev.getRawY() - dragState[1]))));
+                        if (boundsHolder[4] > 0) GboardVoiceSelectorSettings.setAiRailPosXPct(ime, nx / (float) boundsHolder[4]);
+                        if (boundsHolder[5] > 0) GboardVoiceSelectorSettings.setAiRailPosYPct(ime, ny / (float) boundsHolder[5]);
+                    } else if (act == MotionEvent.ACTION_UP) {
+                        v.performClick();
+                    }
+                    return true;
+                }
+                return false;
+            }
+        };
+
+        root.setOnTouchListener(dragHelper);
+        grip.setOnTouchListener(dragHelper);
+        grip.setOnLongClickListener(v -> {
+            boolean newLock = !GboardVoiceSelectorSettings.isAiRailLocked(ime);
+            GboardVoiceSelectorSettings.setAiRailLocked(ime, newLock);
+            updateVerticalRailChrome(ime, d);
+            try { ReikoVoicePillOverlay.haptic(ime, ReikoVoicePillOverlay.HAPTIC_START); } catch (Throwable ignored) {}
+            Toast.makeText(ime, newLock ? "Капсула зафиксирована" : "Капсула подвижная", Toast.LENGTH_SHORT).show();
+            return true;
+        });
+
+        if (state == RAIL_SELECTION) {
+            addRailBtn(root, ime, d, 2, cBlue, "Копир.", true, dragHelper, v -> {
                 performContextAction(ime, android.R.id.copy);
-                ReikoVoicePillOverlay.haptic(ime, ReikoVoicePillOverlay.HAPTIC_DONE);
+                try { ReikoVoicePillOverlay.haptic(ime, ReikoVoicePillOverlay.HAPTIC_DONE); } catch (Throwable ignored) {}
             });
-            addRailBtn(root, ime, d, 3, 0xFF64B5F6, "Всё", true, v -> {
-                performContextAction(ime, android.R.id.selectAll);
-            });
-            addRailBtn(root, ime, d, 5, 0xFFFF7EB6, "Правка", true, v -> {
-                String src = currentSelectedText;
-                if (src != null && !src.trim().isEmpty()) {
-                    applyCorrectionToSelection(ime, ReikoTextCorrector.MODE_FIX);
-                }
+            if (!allSelected) {
+                addRailBtn(root, ime, d, 3, cBlue, "Всё", true, dragHelper, v -> {
+                    performContextAction(ime, android.R.id.selectAll);
+                });
+            }
+            if (verticalRailExpanded) {
+                addRailBtn(root, ime, d, 1, cBlue, "Вырез.", true, dragHelper, v -> {
+                    String cutSrc = currentSelectedText;
+                    if (performContextAction(ime, android.R.id.cut)) {
+                        undoOriginalText = cutSrc;
+                        undoReplacedText = "";
+                        undoAvailable = true;
+                        redoAvailable = false;
+                        externalRailUndoActive = false;
+                        externalRailRedoAvailable = false;
+                        verticalRailExpanded = false;
+                        removeStatusPillOnly();
+                        MAIN.removeCallbacks(HIDE_UNDO_RUNNABLE);
+                        MAIN.postDelayed(HIDE_UNDO_RUNNABLE, UNDO_TTL_MS);
+                        ensureVerticalRailAttached(ime, RAIL_UNDO);
+                    }
+                });
+                addRailBtn(root, ime, d, 5, cRose, "Правка", true, dragHelper, v -> {
+                    String src = currentSelectedText;
+                    if (src != null && !src.trim().isEmpty()) {
+                        applyCorrectionToSelection(ime, ReikoTextCorrector.MODE_FIX);
+                    }
+                });
+            }
+            addRailBtn(root, ime, d, verticalRailExpanded ? 11 : 4, cMuted, verticalRailExpanded ? "Свер." : "Ещё", true, dragHelper, v -> {
+                verticalRailExpanded = !verticalRailExpanded;
+                ensureVerticalRailAttached(ime, RAIL_SELECTION);
             });
         } else if (state == RAIL_UNDO) {
-            addRailBtn(root, ime, d, 6, 0xFFFFBE5C, "Вернуть", true, v -> {
+            addRailBtn(root, ime, d, 6, cAmber, "Вернуть", true, dragHelper, v -> {
                 performRailUndo(ime);
             });
-            addRailBtn(root, ime, d, 7, 0xFFFFBE5C, "Повтор", (externalRailUndoActive ? externalRailRedoAvailable : redoAvailable), v -> {
-                performRailRedo(ime);
-            });
-            addRailBtn(root, ime, d, 4, 0xFF64B5F6, "Встав.", true, v -> {
-                performContextAction(ime, android.R.id.paste);
-                removeVerticalRailOnly();
+            if (verticalRailExpanded) {
+                addRailBtn(root, ime, d, 7, cAmber, "Повтор", (externalRailUndoActive ? externalRailRedoAvailable : redoAvailable), dragHelper, v -> {
+                    performRailRedo(ime);
+                });
+                addRailBtn(root, ime, d, 4, cBlue, "Встав.", true, dragHelper, v -> {
+                    performContextAction(ime, android.R.id.paste);
+                    removeVerticalRailOnly();
+                });
+            }
+            addRailBtn(root, ime, d, verticalRailExpanded ? 11 : 4, cMuted, verticalRailExpanded ? "Свер." : "Ещё", true, dragHelper, v -> {
+                verticalRailExpanded = !verticalRailExpanded;
+                ensureVerticalRailAttached(ime, RAIL_UNDO);
             });
         } else if (state == RAIL_AI_REVIEW) {
-            addRailBtn(root, ime, d, 8, 0xFF5BE49B, "Принять", true, v -> {
+            addRailBtn(root, ime, d, 8, cMint, "Принять", true, dragHelper, v -> {
                 undoOriginalText = reviewOriginalText;
                 undoReplacedText = reviewProposedText;
                 reviewOriginalText = null;
@@ -2338,15 +2436,15 @@ public final class ReikoAiFloatingOverlay {
                 redoAvailable = false;
                 MAIN.removeCallbacks(HIDE_UNDO_RUNNABLE);
                 MAIN.postDelayed(HIDE_UNDO_RUNNABLE, UNDO_TTL_MS);
-                ReikoVoicePillOverlay.haptic(ime, ReikoVoicePillOverlay.HAPTIC_DONE);
+                try { ReikoVoicePillOverlay.haptic(ime, ReikoVoicePillOverlay.HAPTIC_DONE); } catch (Throwable ignored) {}
                 removeStatusPillOnly();
                 removeVerticalRailOnly();
             });
-            addRailBtn(root, ime, d, 9, 0xFFFF6B7A, "Отмена", true, v -> {
+            addRailBtn(root, ime, d, 9, cCoral, "Отмена", true, dragHelper, v -> {
                 llmRequestSeq++;
                 performRailRevert(ime, true);
             });
-            addRailBtn(root, ime, d, 10, 0xFFFF6B7A, "Откат", true, v -> {
+            addRailBtn(root, ime, d, 10, cCoral, "Откат", true, dragHelper, v -> {
                 performRailRevert(ime, false);
             });
         }
@@ -2355,72 +2453,43 @@ public final class ReikoAiFloatingOverlay {
                 View.MeasureSpec.makeMeasureSpec(railW, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
         final int railH = root.getMeasuredHeight();
-        final int fixedX = Math.max(Math.round(4f * d), screenW - railW - Math.round(6f * d));
-        int[] micScreen = resolveMicAnchorOnScreen(ime, decor, -1f, -1f);
+        final int minX = Math.round(6f * d);
+        final int maxX = Math.max(minX, screenW - railW - Math.round(18f * d));
         final int minTop = Math.round(56f * d);
+        int[] micScreen = resolveMicAnchorOnScreen(ime, decor, -1f, -1f);
         final int maxTop = Math.max(minTop, micScreen[2] - Math.round(6f * d) - railH);
+
+        float savedXPct = GboardVoiceSelectorSettings.getAiRailPosXPct(ime);
+        final int startPosX = savedXPct < 0f
+                ? maxX
+                : Math.max(minX, Math.min(maxX, Math.round(screenW * savedXPct)));
         int rawTop = Math.round(screenH * GboardVoiceSelectorSettings.getAiRailPosYPct(ime));
-        final int topY = Math.max(minTop, Math.min(maxTop, rawTop));
+        final int startPosY = Math.max(minTop, Math.min(maxTop, rawTop));
+
+        boundsHolder[0] = minX;
+        boundsHolder[1] = maxX;
+        boundsHolder[2] = minTop;
+        boundsHolder[3] = maxTop;
+        boundsHolder[4] = screenW;
+        boundsHolder[5] = screenH;
 
         final PopupWindow pw = new PopupWindow(root, railW, railH, false);
         configurePanelPopup(pw, true, false);
-        try { pw.setElevation(8f * d); } catch (Throwable ignored) {}
-
-        // Drag Y + tap/long-press lock on grip
-        grip.setOnTouchListener(new View.OnTouchListener() {
-            float downRawY = 0f;
-            int startY = topY;
-            boolean moved = false;
-            @Override
-            public boolean onTouch(View v, MotionEvent ev) {
-                int act = ev.getActionMasked();
-                if (act == MotionEvent.ACTION_DOWN) {
-                    downRawY = ev.getRawY();
-                    startY = topY;
-                    try {
-                        int[] loc = new int[2];
-                        root.getLocationOnScreen(loc);
-                        startY = loc[1];
-                    } catch (Throwable ignored) {}
-                    moved = false;
-                    return true;
-                } else if (act == MotionEvent.ACTION_MOVE) {
-                    float dy = ev.getRawY() - downRawY;
-                    if (!GboardVoiceSelectorSettings.isAiRailLocked(ime) && Math.abs(dy) > 5f * d) {
-                        if (!moved) ReikoVoicePillOverlay.haptic(ime, ReikoVoicePillOverlay.HAPTIC_STOP);
-                        moved = true;
-                        int ny = Math.max(minTop, Math.min(maxTop, Math.round(startY + dy)));
-                        try { pw.update(fixedX, ny, -1, -1); } catch (Throwable ignored) {}
-                    }
-                    return true;
-                } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
-                    if (moved) {
-                        int ny = Math.max(minTop, Math.min(maxTop, Math.round(startY + (ev.getRawY() - downRawY))));
-                        GboardVoiceSelectorSettings.setAiRailPosYPct(ime, ny / (float) Math.max(1, screenH));
-                    } else {
-                        boolean newLock = !GboardVoiceSelectorSettings.isAiRailLocked(ime);
-                        GboardVoiceSelectorSettings.setAiRailLocked(ime, newLock);
-                        updateVerticalRailChrome(ime, d);
-                        ReikoVoicePillOverlay.haptic(ime, ReikoVoicePillOverlay.HAPTIC_START);
-                        Toast.makeText(ime, newLock ? "Капсула зафиксирована" : "Капсула подвижная", Toast.LENGTH_SHORT).show();
-                    }
-                    return true;
-                }
-                return false;
-            }
-        });
+        try { pw.setElevation(6f * d); } catch (Throwable ignored) {}
+        pwHolder[0] = pw;
 
         try {
             if (verticalRailPopup != null) verticalRailPopup.dismiss();
         } catch (Throwable ignored) {}
         verticalRailPopup = pw;
         try {
-            pw.showAtLocation(decor, Gravity.TOP | Gravity.START, fixedX, topY);
+            pw.showAtLocation(decor, Gravity.TOP | Gravity.START, startPosX, startPosY);
         } catch (Throwable ignored) {}
     }
 
     private static void addRailBtn(LinearLayout root, Context ctx, float d,
-            int iconType, int ringColor, String label, boolean enabled, View.OnClickListener l) {
+            int iconType, int ringColor, String label, boolean enabled,
+            View.OnTouchListener dragHelper, View.OnClickListener l) {
         LinearLayout slot = new LinearLayout(ctx);
         slot.setOrientation(LinearLayout.VERTICAL);
         slot.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -2433,19 +2502,19 @@ public final class ReikoAiFloatingOverlay {
         FrameLayout circle = new FrameLayout(ctx);
         GradientDrawable cBg = new GradientDrawable();
         cBg.setShape(GradientDrawable.OVAL);
-        cBg.setColor((ringColor & 0x00FFFFFF) | 0x22000000);
-        cBg.setStroke(Math.max(1, Math.round(1.5f * d)), ringColor);
+        cBg.setColor((ringColor & 0x00FFFFFF) | 0x16000000);
+        cBg.setStroke(Math.max(1, Math.round(1.1f * d)), ringColor);
         circle.setBackground(cBg);
         int cSz = Math.round(32f * d);
         View icon = new RailVectorIconView(ctx, iconType, ringColor);
-        FrameLayout.LayoutParams icLp = new FrameLayout.LayoutParams(Math.round(18f * d), Math.round(18f * d), Gravity.CENTER);
+        FrameLayout.LayoutParams icLp = new FrameLayout.LayoutParams(Math.round(17f * d), Math.round(17f * d), Gravity.CENTER);
         circle.addView(icon, icLp);
         slot.addView(circle, new LinearLayout.LayoutParams(cSz, cSz));
 
         TextView tv = new TextView(ctx);
         tv.setText(label);
-        tv.setTextColor(0xFFE5E7EB);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.5f);
+        tv.setTextColor(0xFFDDE1E8);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.2f);
         tv.setSingleLine(true);
         tv.setIncludeFontPadding(false);
         tv.setGravity(Gravity.CENTER);
@@ -2454,10 +2523,11 @@ public final class ReikoAiFloatingOverlay {
         tlp.topMargin = Math.round(2f * d);
         slot.addView(tv, tlp);
 
+        if (dragHelper != null) slot.setOnTouchListener(dragHelper);
         if (enabled && l != null) {
             slot.setOnClickListener(v -> {
-                try { ReikoVoicePillOverlay.haptic(ctx, ReikoVoicePillOverlay.HAPTIC_STOP); } catch (Throwable ignored) {}
-                try { v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); } catch (Throwable ignored) {}
+                try { ReikoVoicePillOverlay.haptic(ctx, ReikoVoicePillOverlay.HAPTIC_START); } catch (Throwable ignored) {}
+                try { v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY, HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING); } catch (Throwable ignored) {}
                 l.onClick(v);
             });
         }
@@ -2557,7 +2627,7 @@ public final class ReikoAiFloatingOverlay {
     }
 
     // Canvas/Path vector icons (zero emoji dependency): 1=cut,2=copy,3=all,4=paste,5=ai,6=undo,7=redo,8=accept,9=cancel,10=revert,11=lock
-    private static final class RailVectorIconView extends View {
+    public static final class RailVectorIconView extends View {
         private final int type;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path path = new Path();

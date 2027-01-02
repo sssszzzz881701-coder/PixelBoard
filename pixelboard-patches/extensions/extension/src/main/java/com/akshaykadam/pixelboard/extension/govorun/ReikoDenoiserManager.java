@@ -207,7 +207,7 @@ public final class ReikoDenoiserManager {
                 conn.setInstanceFollowRedirects(true);
                 conn.setConnectTimeout(20000);
                 conn.setReadTimeout(45000);
-                conn.setRequestProperty("User-Agent", "ReiPixelBoard/29.68-gpu");
+                conn.setRequestProperty("User-Agent", "ReiPixelBoard/29.69-gpu");
                 code = conn.getResponseCode();
                 if (code >= 300 && code < 400) {
                     String loc = conn.getHeaderField("Location");
