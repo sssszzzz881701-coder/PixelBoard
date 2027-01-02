@@ -431,7 +431,7 @@ public final class GboardVoiceSelectorSettings {
         if (context == null) return false;
         SharedPreferences p = prefs(context);
         if (p == null) return false;
-        // 29.64: One-time migration to turn off legacy live preview cloud overlap (36664.mp4).
+        // 29.65: One-time migration to turn off legacy live preview cloud overlap (36664.mp4).
         if (!p.getBoolean(PREF_MIGRATED_2964_LIVE_CLOUD_OFF, false)) {
             p.edit()
                     .putBoolean(PREF_LIVE_PARTIAL_TEXT, false)

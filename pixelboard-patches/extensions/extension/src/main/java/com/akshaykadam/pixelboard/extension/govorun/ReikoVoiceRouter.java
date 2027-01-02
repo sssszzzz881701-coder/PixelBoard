@@ -595,6 +595,9 @@ public final class ReikoVoiceRouter {
             activeConnection = null;
             safeUnbind(appCtx, prevConn);
         }
+        // 29.65 P0 fix: Reset sticky CANCELLED/STOP_REQUESTED flags before normal external Govorun start.
+        CANCELLED.set(false);
+        STOP_REQUESTED.set(false);
         activeAppContext = appCtx;
         activeOneShotMode = false;
         activeInAppGigaAm = false;
@@ -2031,7 +2034,9 @@ public final class ReikoVoiceRouter {
                 ? GboardVoiceSelectorSettings.GOVORUN_PREVIEW_HYBRID
                 : GboardVoiceSelectorSettings.getGovorunPreviewMode(appCtx);
         final boolean isDirectGov = GboardVoiceSelectorSettings.GOVORUN_PREVIEW_DIRECT.equals(govMode);
+        // 29.65 P0 fix: Strictly respect PREF_LIVE_PARTIAL_TEXT so disabled live preview never runs TinyASR.
         final boolean wantTinyPreview = GboardVoiceSelectorSettings.GOVORUN_PREVIEW_HYBRID.equals(govMode)
+                && GboardVoiceSelectorSettings.isLivePartialTextEnabled(appCtx)
                 && ReikoTinyAsrEngine.isNativeAvailable()
                 && ReikoTinyAsrManager.isModelReady(appCtx);
 
@@ -2108,7 +2113,10 @@ public final class ReikoVoiceRouter {
                         ReikoVoiceLogger.logEvent(appCtx, "ERR", "aidl_onError", d);
                     } catch (Throwable ignored) {}
                     if (!activeOneShotMode) {
-                        stopGovorunDictation(ReikoGovorunApiContract.formatError(code, safeMessage), true);
+                        String errText = (code == ReikoGovorunApiContract.ERROR_PREEMPTED)
+                                ? "Прервано птичкой Говоруна (код 9). Выключи оверлей в Говоруне."
+                                : ReikoGovorunApiContract.formatError(code, safeMessage);
+                        stopGovorunDictation(errText, true);
                     }
                 }
                 @Override
@@ -2182,7 +2190,11 @@ public final class ReikoVoiceRouter {
                                         String lt = liveTail != null ? liveTail.trim() : "";
                                         String combined = (s.isEmpty() ? lt : (lt.isEmpty() ? s : (s + " " + lt))).trim();
                                         if (!combined.isEmpty()) {
-                                            ReikoVoicePillOverlay.updatePartialText("✦ " + combined);
+                                            // 29.65: Clean punctuation-free rolling preview words (no ? ! , . noise).
+                                            String clean = combined.replaceAll("[?!,.;:…—–\\-]", " ").replaceAll("\\s+", " ").trim();
+                                            if (!clean.isEmpty()) {
+                                                ReikoVoicePillOverlay.updatePartialText(clean);
+                                            }
                                         }
                                     }
                                 };

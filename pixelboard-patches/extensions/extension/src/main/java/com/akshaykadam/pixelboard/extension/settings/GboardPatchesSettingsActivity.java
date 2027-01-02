@@ -1725,12 +1725,10 @@ public final class GboardPatchesSettingsActivity extends Activity
 
         shell.addView(buildToolbar());
 
+        // 29.65: tabRibbonHost is mounted at BOTTOM | CENTER_HORIZONTAL of root FrameLayout below.
         tabRibbonHost = new FrameLayout(this);
-        tabRibbonHost.setBackgroundColor(palette.windowBackground);
+        tabRibbonHost.setBackgroundColor(0x00000000);
         tabRibbonHost.setVisibility(View.GONE);
-        shell.addView(tabRibbonHost, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT));
 
         tabRibbonDivider = new View(this);
         tabRibbonDivider.setBackgroundColor(palette.surfaceStroke);
@@ -1763,7 +1761,7 @@ public final class GboardPatchesSettingsActivity extends Activity
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1) {
             contentColumn.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
         }
-        contentColumn.setPadding(0, 0, 0, dp(16));
+        contentColumn.setPadding(0, 0, 0, dp(96));
         contentColumn.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
@@ -1783,7 +1781,7 @@ public final class GboardPatchesSettingsActivity extends Activity
                 ViewGroup.LayoutParams.WRAP_CONTENT));
 
         footerVersionView = new TextView(this);
-        footerVersionView.setText("Рэйко · 270102-0600-29.64-GPU");
+        footerVersionView.setText("Рэйко · 270102-0723-29.65-GPU");
         footerVersionView.setSingleLine(true);
         footerVersionView.setEllipsize(TextUtils.TruncateAt.END);
         footerVersionView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
@@ -1800,6 +1798,12 @@ public final class GboardPatchesSettingsActivity extends Activity
                 this::onManagedDialogDismissed,
                 palette.accent,
                 palette.windowBackground);
+        FrameLayout.LayoutParams tabLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        tabLp.bottomMargin = dp(18);
+        root.addView(tabRibbonHost, tabLp);
         keyboardPreviewController.attachTo(root);
         return root;
     }
@@ -1818,7 +1822,7 @@ public final class GboardPatchesSettingsActivity extends Activity
             }
         } catch (Throwable ignored) {
         }
-        return "270102-0600-29.64-GPU";
+        return "270102-0723-29.65-GPU";
     }
 
     private View buildToolbar() {
@@ -2900,7 +2904,7 @@ public final class GboardPatchesSettingsActivity extends Activity
         row.setGravity(android.view.Gravity.CENTER_VERTICAL);
 
         final String curTab = GboardVoiceSelectorSettings.getSettingsTab(this);
-        // 29.64: Dark OLED Glass floating morphing tab capsule (compact icon ↔ icon + label).
+        // 29.65: Dark OLED Glass floating morphing tab capsule (compact icon ↔ icon + label).
         final String[][] tabs = new String[][] {
                 { "general", "⚙️", "Общие" },
                 { "voice", "🎤", "Голос" },
@@ -6114,10 +6118,10 @@ public final class GboardPatchesSettingsActivity extends Activity
         List<GboardPatchesSettingsContract.Row> aboutRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
         aboutRows.add(new GboardPatchesSettingsContract.ActionRow(
-                "Версия сборки: (270102-0600-29.64-GPU) Рэйко",
+                "Версия сборки: (270102-0723-29.65-GPU) Рэйко",
                 "Открытые компоненты: PixelBoard (GPLv3), sherpa-onnx (Apache-2.0), GigaAM-v4 (MIT).",
                 true,
-                () -> Toast.makeText(context, "Рэйко 270102-0600-29.64-GPU • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
+                () -> Toast.makeText(context, "Рэйко 270102-0723-29.65-GPU • GPLv3 / Apache-2.0 / MIT", Toast.LENGTH_LONG).show()));
 
         // 0925-20: Clean thematic grouping + live 3-variant menu switcher (Табы / Хаб 2×2 / Аккордеон)
         String curLayout = GboardVoiceSelectorSettings.getSettingsLayout(context);

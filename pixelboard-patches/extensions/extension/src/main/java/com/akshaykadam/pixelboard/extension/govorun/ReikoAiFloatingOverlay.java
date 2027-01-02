@@ -808,7 +808,7 @@ public final class ReikoAiFloatingOverlay {
             final InputMethodService ime, final boolean showUndo) {
         final ViewGroup decor = getDecorView(ime);
         if (decor == null || !decor.isAttachedToWindow()) return;
-        // 29.64: Strict SENSITIVE_BLOCK & mutual exclusion with ACTION_UNDO
+        // 29.65: Strict SENSITIVE_BLOCK & mutual exclusion with ACTION_UNDO
         if (OverlaySlotCoordinator.isEnabled(ime)) {
             if (OverlaySlotCoordinator.isSensitiveField()) {
                 removeToolbarSelOnly();
@@ -830,7 +830,7 @@ public final class ReikoAiFloatingOverlay {
         int[] micAnchor = resolveMicAnchorInDecor(ime, decor, -1f, -1f);
         int decorW = Math.max(decor.getWidth(), ime.getResources().getDisplayMetrics().widthPixels);
         int chipW = Math.round(48f * d);
-        int chipH = Math.round(34f * d);
+        int chipH = Math.round(38f * d);
         int gapMic = Math.round(6f * d);
         int leftPx = micAnchor[0] - Math.round(21f * d) - gapMic - chipW;
         int minLeft = Math.round(6f * d);
@@ -839,16 +839,16 @@ public final class ReikoAiFloatingOverlay {
         if (leftPx > maxLeft) leftPx = maxLeft;
         int topPx = Math.max(0, micAnchor[1] - chipH / 2);
 
-        // 29.64: Dark OLED Glass Micro-Dock chip ("И✨", 48×34 dp, radius 17 dp, #CC120E1C, 1 dp #66B37EFF)
+        // 29.65: Dark OLED Glass Micro-Dock chip ("И✨", 48×34 dp, radius 17 dp, #CC120E1C, 1 dp #66B37EFF)
         FrameLayout bar = new FrameLayout(ime);
         bar.setTag(TAG_TOOLBAR_SEL_AI);
         bar.setClickable(true);
         bar.setFocusable(false);
 
         GradientDrawable capsuleBg = new GradientDrawable();
-        capsuleBg.setCornerRadius(17f * d);
-        capsuleBg.setColor(0xCC120E1C);
-        capsuleBg.setStroke(Math.max(1, Math.round(1f * d)), 0x66B37EFF);
+        capsuleBg.setCornerRadius(19f * d);
+        capsuleBg.setColor(0xCC121018);
+        capsuleBg.setStroke(Math.max(1, Math.round(1.5f * d)), 0x99FF7EB6);
         bar.setBackground(capsuleBg);
         bar.setElevation(4f * d);
 
@@ -892,7 +892,7 @@ public final class ReikoAiFloatingOverlay {
         } catch (Throwable ignored) {}
     }
 
-    /** 29.64: 204 dp Floating Style Sheet: 2×2 (Исправить, Связный, Короче, Деловой) + Выделить всё / Копировать / Вставить. */
+    /** 29.65: 204 dp Floating Style Sheet: 2×2 (Исправить, Связный, Короче, Деловой) + Выделить всё / Копировать / Вставить. */
     private static void showMicroDockStyleSheet(
             final InputMethodService ime,
             final ViewGroup decor,
