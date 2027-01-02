@@ -45,6 +45,9 @@ public final class GboardGovorunRuntime {
         }
         InputMethodService service = (InputMethodService) imeInstance;
         activeImeRef = new WeakReference<InputMethodService>(service);
+        // 29.63: Track per-field session sequence & SENSITIVE_BLOCK state on every input start
+        OverlaySlotCoordinator.onStartInput(service, service.getCurrentInputEditorInfo());
+        ReikoBackspace2dController.onEditorSessionChanged(service);
         GboardTrackpadRuntime.attachToService(service);
         if (GboardGovorunSettings.isEnabled(service)) {
             GboardGovorunAccessPointRuntime.syncAccessPoint(service, RECORDING.get());
@@ -53,6 +56,8 @@ public final class GboardGovorunRuntime {
 
     /** Called by bytecode hook on InputMethodService.onFinishInputView(boolean). */
     public static void onFinishInputView(Object imeInstance) {
+        OverlaySlotCoordinator.onFinishInputView();
+        ReikoBackspace2dController.onWindowHidden();
         if (RECORDING.get()) {
             stopDictation(imeInstance instanceof Context ? (Context) imeInstance : null, false);
         }
@@ -125,6 +130,10 @@ public final class GboardGovorunRuntime {
     }
 
     private static void startDictation(final Context context) {
+        if (OverlaySlotCoordinator.isEnabled(context) && OverlaySlotCoordinator.isSensitiveField()) {
+            toast(context, "Голосовой ввод заблокирован в поле пароля");
+            return;
+        }
         if (!GboardGovorunSettings.isGovorunInstalled(context)) {
             toast(context, "Установите приложение Говорун (com.govorun.lite)");
             return;

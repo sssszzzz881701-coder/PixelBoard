@@ -1,3 +1,11 @@
+## 29.63_GPU (270102-0408-29.63-GPU) — 2027-01-02
+- **OverlaySlotCoordinator (new):** lock-free priority coordinator (`VOICE_DICTATION > VOICE_GESTURE > TRACKPAD > BS2D_GESTURE > ACTION_UNDO > AI_SELECTION`), strict mutual exclusion between `↩` and `И✨`, synchronous `slotGen` reservation before `commitText("", 1)`, feature flag rollback `pref_reiko_slot_coordinator_enabled`.
+- **SENSITIVE_BLOCK default:** blocks `AI_SELECTION`, `ACTION_UNDO`, `BS2D_GESTURE`, and voice dictation in `PASSWORD` / `PIN` / `OTP` fields (`TRACKPAD` remains allowed).
+- **Dark OLED Glass Micro-Dock:** compact `#CC120E1C` chips (`34 dp` height, `17 dp` radius, `1 dp #66B37EFF`, `gap_mic = 6 dp`) replacing wide `toolbarSelBar` and wide `↩ Вернуть (N)` bar. Selection opens `204 dp` Style Sheet (2×2 + `Всё`/`Копир.`/`Вставить`).
+- **Zero-leak per-field Undo/Redo:** `ArrayDeque<UndoEntry>` (`MAX_DEPTH = 20`) keyed by `FieldKey(pkg, fieldId, inputType, sessionSeq)` + 24-char context fingerprint; `BreakIterator` grapheme counting (`👨‍👩‍👧‍👦 = 1`); `try/finally` `endBatchEdit()`; clears stale Undo on session change / send (`36647.mp4`); Redo chip `↪` clears on typing outside.
+- **Trackpad fix (`GboardTrackpadRuntime`):** calls `onTrackpadGestureStart()`/`End()` to suspend/resume Undo safely, and restores skipped `selectionCheckRunnable(140 ms)` inside `scalingActive`.
+- **Video fixes (`36647.mp4` / `36648.mp4`):** clean waveform-only cloud by default (`PREF_LIVE_PARTIAL_TEXT = false`), `Winners = Windows` rule in `ReikoTextCorrector`.
+
 ## 29.62_GPU (270101-1955-29.62-GPU) — 2027-01-01
 - **Запись WAV для Говоруна 2:** `ReikoAudioDebugStore.saveSample(...)` подключён к `AudioRecord`-потоку Говоруна 2 в `ReikoVoiceRouter.java` (лимит 180 с / 16 кГц PCM16).
 - **Умное копирование в буфер обмена (3 режима):** `failed_only` (по умолчанию — проверяет реальную вставку и не засоряет системный буфер при успехе), `always_on_hide`, `drafts_only`.

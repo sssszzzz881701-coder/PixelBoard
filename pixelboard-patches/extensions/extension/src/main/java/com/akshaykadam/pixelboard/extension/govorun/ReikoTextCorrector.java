@@ -131,6 +131,7 @@ public final class ReikoTextCorrector {
             + "макбук = MacBook\n"
             + "виндовс = Windows\n"
             + "линукс = Linux\n"
+            + "Winners = Windows\n"
             + "докер = Docker\n"
             + "питон = Python\n"
             + "пайтон = Python\n"

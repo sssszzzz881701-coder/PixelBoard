@@ -808,133 +808,236 @@ public final class ReikoAiFloatingOverlay {
             final InputMethodService ime, final boolean showUndo) {
         final ViewGroup decor = getDecorView(ime);
         if (decor == null || !decor.isAttachedToWindow()) return;
+        // 29.63: Strict SENSITIVE_BLOCK & mutual exclusion with ACTION_UNDO
+        if (OverlaySlotCoordinator.isEnabled(ime)) {
+            if (OverlaySlotCoordinator.isSensitiveField()) {
+                removeToolbarSelOnly();
+                return;
+            }
+            if (OverlaySlotCoordinator.getActiveSlot() >= OverlaySlotCoordinator.SLOT_ACTION_UNDO) {
+                removeToolbarSelOnly();
+                return;
+            }
+            OverlaySlotCoordinator.acquireSlot(OverlaySlotCoordinator.SLOT_AI_SELECTION);
+        }
         final float d = ime.getResources().getDisplayMetrics().density;
 
         if (toolbarSelBar != null && toolbarSelBar.getParent() == decor) {
-            if (toolbarSelUndoBtn != null) {
-                toolbarSelUndoBtn.setVisibility(showUndo ? View.VISIBLE : View.GONE);
-            }
             return;
         }
         removeToolbarSelOnly();
 
         int[] micAnchor = resolveMicAnchorInDecor(ime, decor, -1f, -1f);
         int decorW = Math.max(decor.getWidth(), ime.getResources().getDisplayMetrics().widthPixels);
-        int leftPx = Math.round(decorW * 0.168f);
-        int rightMargin = Math.round(8f * d);
-        int barW = Math.max(Math.round(180f * d), decorW - leftPx - rightMargin);
-        int barH = Math.round(44f * d);
-        int topPx = Math.max(0, micAnchor[1] - barH / 2);
+        int chipW = Math.round(48f * d);
+        int chipH = Math.round(34f * d);
+        int gapMic = Math.round(6f * d);
+        int leftPx = micAnchor[0] - Math.round(21f * d) - gapMic - chipW;
+        int minLeft = Math.round(6f * d);
+        int maxLeft = Math.max(minLeft, decorW - chipW - Math.round(52f * d));
+        if (leftPx < minLeft) leftPx = minLeft;
+        if (leftPx > maxLeft) leftPx = maxLeft;
+        int topPx = Math.max(0, micAnchor[1] - chipH / 2);
 
-        int toolbarBgColor = resolveToolbarBackgroundColor(ime, decor);
-        boolean lightToolbar = isLightColor(toolbarBgColor);
-
+        // 29.63: Dark OLED Glass Micro-Dock chip ("И✨", 48×34 dp, radius 17 dp, #CC120E1C, 1 dp #66B37EFF)
         FrameLayout bar = new FrameLayout(ime);
         bar.setTag(TAG_TOOLBAR_SEL_AI);
         bar.setClickable(true);
         bar.setFocusable(false);
 
         GradientDrawable capsuleBg = new GradientDrawable();
-        capsuleBg.setCornerRadius(barH * 0.5f);
-        int fill = lightToolbar
-                ? Color.argb(248, 242, 240, 250)
-                : Color.argb(248, Color.red(toolbarBgColor), Color.green(toolbarBgColor), Color.blue(toolbarBgColor));
-        capsuleBg.setColor(fill);
-        capsuleBg.setStroke(Math.max(2, Math.round(1.4f * d)),
-                lightToolbar ? Color.parseColor("#8B5CF6") : Color.parseColor("#A855F7"));
+        capsuleBg.setCornerRadius(17f * d);
+        capsuleBg.setColor(0xCC120E1C);
+        capsuleBg.setStroke(Math.max(1, Math.round(1f * d)), 0x66B37EFF);
         bar.setBackground(capsuleBg);
         bar.setElevation(4f * d);
 
-        LinearLayout row = new LinearLayout(ime);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(Math.round(4f * d), Math.round(3f * d), Math.round(6f * d), Math.round(3f * d));
-
-        // Left И✦ pill (1-tap default AI improve)
         TextView iBadge = new TextView(ime);
-        int badgeW = Math.round(52f * d);
-        int badgeH = Math.round(34f * d);
-        LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(badgeW, badgeH);
-        iLp.rightMargin = Math.round(4f * d);
-        iBadge.setLayoutParams(iLp);
         iBadge.setGravity(Gravity.CENTER);
-        iBadge.setText("И✦");
-        iBadge.setTextColor(Color.WHITE);
-        iBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        iBadge.setText("И✨");
+        iBadge.setTextColor(0xFFF3E8FF);
+        iBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         iBadge.setTypeface(Typeface.DEFAULT_BOLD);
-        GradientDrawable iBg = new GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                new int[] { Color.parseColor("#8B5CF6"), Color.parseColor("#6366F1"), Color.parseColor("#3B82F6") });
-        iBg.setCornerRadius(badgeH * 0.5f);
-        iBadge.setBackground(iBg);
-        iBadge.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                int defMode = resolveDefaultStyleMode(ime);
-                applyCorrectionToSelection(ime, defMode);
-            }
-        });
-        row.addView(iBadge);
-
-        int iconColor = lightToolbar ? Color.parseColor("#1F2937") : Color.parseColor("#F1F5F9");
-        // Pictograms: Light polish (✎), Coherent (✦), Shorter (↘), inline Undo (↺), Close (×)
-        row.addView(makeToolbarPictoButton(ime, "✎", iconColor, d, new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                applyCorrectionToSelection(ime, ReikoTextCorrector.MODE_LIGHT);
-            }
-        }));
-        row.addView(makeToolbarPictoButton(ime, "✦", iconColor, d, new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                applyCorrectionToSelection(ime, ReikoTextCorrector.MODE_SMOOTH);
-            }
-        }));
-        row.addView(makeToolbarPictoButton(ime, "↘", iconColor, d, new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                applyCorrectionToSelection(ime, ReikoTextCorrector.MODE_SHORTER);
-            }
-        }));
-
-        TextView undoPicto = makeToolbarPictoButton(ime, "↺", Color.parseColor("#C4B5FD"), d, new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                performUndo(ime);
-            }
-        });
-        undoPicto.setVisibility(showUndo ? View.VISIBLE : View.GONE);
-        toolbarSelUndoBtn = undoPicto;
-        row.addView(undoPicto);
-
-        row.addView(makeToolbarPictoButton(ime, "×", lightToolbar ? Color.parseColor("#6B7280") : Color.parseColor("#94A3B8"), d, new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                currentSelectedText = null;
-                removeToolbarSelOnly();
-            }
-        }));
-
-        bar.addView(row, new FrameLayout.LayoutParams(
+        bar.addView(iBadge, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
+        toolbarSelUndoBtn = null;
+        final int sheetAnchorLeft = leftPx;
+        final int sheetAnchorTop = topPx;
+        bar.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showMicroDockStyleSheet(ime, decor, sheetAnchorLeft, sheetAnchorTop, d);
+            }
+        });
+
         FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(
-                barW, barH, Gravity.TOP | Gravity.START);
+                chipW, chipH, Gravity.TOP | Gravity.START);
         flp.leftMargin = leftPx;
         flp.topMargin = topPx;
         try {
             decor.addView(bar, flp);
             bar.setAlpha(0f);
-            bar.setTranslationX(16f * d);
+            bar.setScaleX(0.92f);
+            bar.setScaleY(0.92f);
             bar.animate()
                     .alpha(1f)
-                    .translationX(0f)
-                    .setDuration(160L)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(130L)
                     .setInterpolator(new DecelerateInterpolator())
                     .start();
             currentHost = decor;
             toolbarSelBar = bar;
         } catch (Throwable ignored) {}
+    }
+
+    /** 29.63: 204 dp Floating Style Sheet: 2×2 (Исправить, Связный, Короче, Деловой) + Выделить всё / Копировать / Вставить. */
+    private static void showMicroDockStyleSheet(
+            final InputMethodService ime,
+            final ViewGroup decor,
+            int anchorLeftPx,
+            int anchorTopPx,
+            float d) {
+        if (ime == null || decor == null || !decor.isAttachedToWindow()) return;
+        int sheetW = Math.round(204f * d);
+        int pad = Math.round(8f * d);
+        int gap = Math.round(6f * d);
+
+        LinearLayout sheet = new LinearLayout(ime);
+        sheet.setOrientation(LinearLayout.VERTICAL);
+        sheet.setPadding(pad, pad, pad, pad);
+        GradientDrawable sBg = new GradientDrawable();
+        sBg.setColor(0xE8120E1C);
+        sBg.setCornerRadius(16f * d);
+        sBg.setStroke(Math.max(1, Math.round(1f * d)), 0x66B37EFF);
+        sheet.setBackground(sBg);
+
+        final PopupWindow[] holder = new PopupWindow[1];
+        Runnable dismissSheet = new Runnable() {
+            @Override
+            public void run() {
+                if (holder[0] != null) {
+                    try { holder[0].dismiss(); } catch (Throwable ignored) {}
+                    holder[0] = null;
+                }
+            }
+        };
+
+        LinearLayout row1 = new LinearLayout(ime);
+        row1.setOrientation(LinearLayout.HORIZONTAL);
+        row1.addView(makeSheetBtn(ime, "Исправить", d, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                dismissSheet.run();
+                applyCorrectionToSelection(ime, ReikoTextCorrector.MODE_FIX);
+            }
+        }), new LinearLayout.LayoutParams(0, Math.round(34f * d), 1f));
+        View sp1 = new View(ime);
+        row1.addView(sp1, new LinearLayout.LayoutParams(gap, 1));
+        row1.addView(makeSheetBtn(ime, "Связный", d, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                dismissSheet.run();
+                applyCorrectionToSelection(ime, ReikoTextCorrector.MODE_SMOOTH);
+            }
+        }), new LinearLayout.LayoutParams(0, Math.round(34f * d), 1f));
+        sheet.addView(row1);
+
+        LinearLayout row2 = new LinearLayout(ime);
+        row2.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams r2Lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        r2Lp.topMargin = gap;
+        row2.addView(makeSheetBtn(ime, "Короче", d, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                dismissSheet.run();
+                applyCorrectionToSelection(ime, ReikoTextCorrector.MODE_SHORTER);
+            }
+        }), new LinearLayout.LayoutParams(0, Math.round(34f * d), 1f));
+        View sp2 = new View(ime);
+        row2.addView(sp2, new LinearLayout.LayoutParams(gap, 1));
+        row2.addView(makeSheetBtn(ime, "Стиль", d, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                dismissSheet.run();
+                applyCorrectionToSelection(ime, ReikoTextCorrector.MODE_STYLE);
+            }
+        }), new LinearLayout.LayoutParams(0, Math.round(34f * d), 1f));
+        sheet.addView(row2, r2Lp);
+
+        LinearLayout row3 = new LinearLayout(ime);
+        row3.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams r3Lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        r3Lp.topMargin = gap;
+        row3.addView(makeSheetActionBtn(ime, "Всё", d, android.R.id.selectAll, dismissSheet),
+                new LinearLayout.LayoutParams(0, Math.round(30f * d), 1f));
+        View sp3 = new View(ime);
+        row3.addView(sp3, new LinearLayout.LayoutParams(gap, 1));
+        row3.addView(makeSheetActionBtn(ime, "Копир.", d, android.R.id.copy, dismissSheet),
+                new LinearLayout.LayoutParams(0, Math.round(30f * d), 1f));
+        View sp4 = new View(ime);
+        row3.addView(sp4, new LinearLayout.LayoutParams(gap, 1));
+        row3.addView(makeSheetActionBtn(ime, "Вставить", d, android.R.id.paste, dismissSheet),
+                new LinearLayout.LayoutParams(0, Math.round(30f * d), 1f));
+        sheet.addView(row3, r3Lp);
+
+        sheet.measure(
+                View.MeasureSpec.makeMeasureSpec(sheetW, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        int sheetH = sheet.getMeasuredHeight();
+        int screenW = ime.getResources().getDisplayMetrics().widthPixels;
+        int leftPx = Math.max(Math.round(8f * d), Math.min(anchorLeftPx + Math.round(48f * d) - sheetW, screenW - sheetW - Math.round(8f * d)));
+        int topPx = Math.max(Math.round(24f * d), anchorTopPx - sheetH - Math.round(8f * d));
+
+        PopupWindow pw = new PopupWindow(sheet, sheetW, sheetH, false);
+        pw.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        pw.setOutsideTouchable(true);
+        pw.setTouchable(true);
+        pw.setClippingEnabled(false);
+        try { pw.setElevation(8f * d); } catch (Throwable ignored) {}
+        holder[0] = pw;
+        try {
+            pw.showAtLocation(decor, Gravity.TOP | Gravity.START, leftPx, topPx);
+            sheet.setAlpha(0f);
+            sheet.setScaleY(0.92f);
+            sheet.animate().alpha(1f).scaleY(1f).setDuration(140L).setInterpolator(new DecelerateInterpolator()).start();
+        } catch (Throwable ignored) {}
+    }
+
+    private static TextView makeSheetBtn(Context ctx, String label, float d, View.OnClickListener l) {
+        TextView tv = new TextView(ctx);
+        tv.setText(label);
+        tv.setTextColor(0xFFF3E8FF);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        tv.setGravity(Gravity.CENTER);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0x33B37EFF);
+        bg.setCornerRadius(10f * d);
+        tv.setBackground(bg);
+        tv.setOnClickListener(l);
+        return tv;
+    }
+
+    private static TextView makeSheetActionBtn(
+            final InputMethodService ime, String label, float d, final int ctxActionId, final Runnable dismiss) {
+        TextView tv = new TextView(ime);
+        tv.setText(label);
+        tv.setTextColor(0xFFC4B5FD);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        tv.setGravity(Gravity.CENTER);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0x22FFFFFF);
+        bg.setCornerRadius(8f * d);
+        tv.setBackground(bg);
+        tv.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                dismiss.run();
+                try {
+                    android.view.inputmethod.InputConnection ic = GboardTrackpadRuntime.getCurrentInputConnection();
+                    if (ic != null) ic.performContextMenuAction(ctxActionId);
+                } catch (Throwable ignored) {}
+            }
+        });
+        return tv;
     }
 
     private static TextView makeToolbarPictoButton(
@@ -1554,6 +1657,7 @@ public final class ReikoAiFloatingOverlay {
         } catch (Throwable ignored) {}
         if (currentHost != null) removeByTag(currentHost, TAG_TOOLBAR_SEL_AI);
         toolbarSelBar = null;
+        OverlaySlotCoordinator.releaseSlot(OverlaySlotCoordinator.SLOT_AI_SELECTION);
         toolbarSelUndoBtn = null;
     }
 

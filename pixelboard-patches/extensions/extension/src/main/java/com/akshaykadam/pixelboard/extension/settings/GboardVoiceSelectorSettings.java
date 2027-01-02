@@ -429,7 +429,8 @@ public final class GboardVoiceSelectorSettings {
     public static boolean isLivePartialTextEnabled(Context context) {
         if (context == null) return true;
         SharedPreferences p = prefs(context);
-        return p == null || p.getBoolean(PREF_LIVE_PARTIAL_TEXT, true);
+        // 29.63: Default cloud to clean waveform + timer without interim preview text (36647.mp4).
+        return p != null && p.getBoolean(PREF_LIVE_PARTIAL_TEXT, false);
     }
 
     public static void setLivePartialTextEnabled(Context context, boolean enabled) {

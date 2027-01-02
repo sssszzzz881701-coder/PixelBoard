@@ -905,6 +905,7 @@ public final class GboardTrackpadRuntime {
                     trackingSpace = true;
                     scalingActive = false;
                     trackpadGestureActive = true;
+                    ReikoBackspace2dController.onTrackpadGestureStart();
                     activePointerId = event.getPointerId(0);
                     anchorX = event.getX();
                     anchorY = event.getY();
@@ -970,6 +971,11 @@ public final class GboardTrackpadRuntime {
                                 scalingActive = false;
                                 trackpadGestureActive = false;
                                 activePointerId = MotionEvent.INVALID_POINTER_ID;
+                                ReikoBackspace2dController.onTrackpadGestureEnd();
+                                if (action == MotionEvent.ACTION_UP && !ReikoVoiceRouter.isGovorunListening()) {
+                                    micHandler.removeCallbacks(selectionCheckRunnable);
+                                    micHandler.postDelayed(selectionCheckRunnable, 140L);
+                                }
                             }
                         }
                     }

@@ -19,6 +19,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
+import android.view.animation.DecelerateInterpolator;
 import android.view.inputmethod.ExtractedText;
 import android.view.inputmethod.ExtractedTextRequest;
 import android.view.inputmethod.InputConnection;
@@ -28,6 +29,9 @@ import android.widget.TextView;
 import com.akshaykadam.pixelboard.extension.settings.GboardPatchesSettings;
 
 import org.json.JSONObject;
+
+import java.util.ArrayDeque;
+import java.util.Deque;
 
 /**
  * 29.56: Universal 2D Backspace swipe-delete controller (left by words + up by lines).
@@ -47,8 +51,39 @@ public final class ReikoBackspace2dController {
 
     private static final float ACTIVATE_DP = 10f;
     private static final float ABORT_OTHER_DIR_DP = 18f;
-    private static final long UNDO_PILL_TTL_MS = 6500L;
+    private static final long UNDO_SHORT_TTL_MS = 4500L;
+    private static final long UNDO_LARGE_TTL_MS = 7500L;
+    private static final long REDO_TTL_MS = 4500L;
+    private static final int MAX_UNDO_DEPTH = 20;
     private static final int CHARS_PER_VISUAL_LINE = 38;
+
+    private static final class UndoEntry {
+        final String text;
+        final int graphemes;
+        final int words;
+        final OverlaySlotCoordinator.FieldKey fieldKey;
+        final String ctxBefore;
+        final String ctxAfter;
+        final boolean exactOffsets;
+
+        UndoEntry(String text, OverlaySlotCoordinator.FieldKey fieldKey,
+                  String ctxBefore, String ctxAfter, boolean exactOffsets) {
+            this.text = text;
+            this.graphemes = OverlaySlotCoordinator.countGraphemes(text);
+            this.words = OverlaySlotCoordinator.countWords(text);
+            this.fieldKey = fieldKey;
+            this.ctxBefore = ctxBefore != null ? ctxBefore : "";
+            this.ctxAfter = ctxAfter != null ? ctxAfter : "";
+            this.exactOffsets = exactOffsets;
+        }
+    }
+
+    private static final Deque<UndoEntry> UNDO_STACK = new ArrayDeque<UndoEntry>();
+    private static final Deque<UndoEntry> REDO_STACK = new ArrayDeque<UndoEntry>();
+    private static volatile long activeUndoDeadlineMs = 0L;
+    private static volatile boolean showRedoAfterUndo = false;
+    private static volatile InputMethodService lastImeRef = null;
+    private static volatile View lastDecorRef = null;
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
@@ -117,7 +152,55 @@ public final class ReikoBackspace2dController {
 
     public static void onWindowHidden() {
         resetGestureState();
+        clearStacks();
         hideUndoPopup();
+    }
+
+    /** 29.63: Called on every onStartInputView / field switch / send reset. */
+    public static void onEditorSessionChanged(InputMethodService ime) {
+        lastImeRef = ime;
+        clearStacks();
+        hideUndoPopup();
+        OverlaySlotCoordinator.setUndoSubState(OverlaySlotCoordinator.UndoSubState.IDLE);
+        OverlaySlotCoordinator.releaseSlot(OverlaySlotCoordinator.SLOT_ACTION_UNDO);
+    }
+
+    /** 29.63: Suspend (not evict) Undo chip during spacebar trackpad drag; drop Redo. */
+    public static void onTrackpadGestureStart() {
+        OverlaySlotCoordinator.suspendForTrackpad();
+        REDO_STACK.clear();
+        showRedoAfterUndo = false;
+        MAIN.post(new Runnable() {
+            @Override
+            public void run() {
+                dismissPopupWindowOnly();
+            }
+        });
+    }
+
+    /** 29.63: Resume surviving Undo chip after trackpad drag if TTL remains. */
+    public static void onTrackpadGestureEnd() {
+        OverlaySlotCoordinator.resumeFromTrackpad();
+        final InputMethodService ime = lastImeRef;
+        final View decor = lastDecorRef;
+        if (ime == null || decor == null || UNDO_STACK.isEmpty()) return;
+        final long remainMs = activeUndoDeadlineMs - SystemClock.uptimeMillis();
+        final UndoEntry top = UNDO_STACK.peek();
+        if (top != null && top.exactOffsets && remainMs > 400L) {
+            OverlaySlotCoordinator.setUndoSubState(OverlaySlotCoordinator.UndoSubState.UNDO_ONLY);
+            showUndoDock(ime, decor, top, remainMs);
+        } else {
+            clearStacks();
+            hideUndoPopup();
+        }
+    }
+
+    private static void clearStacks() {
+        UNDO_STACK.clear();
+        REDO_STACK.clear();
+        showRedoAfterUndo = false;
+        activeUndoDeadlineMs = 0L;
+        pendingUndoText = null;
     }
 
     public static boolean onTouchEvent(
@@ -126,7 +209,8 @@ public final class ReikoBackspace2dController {
             Window.Callback delegate,
             MotionEvent event) {
         if (ime == null || decor == null || delegate == null || event == null) return false;
-        if (!isEnabled(ime) || ReikoVoiceRouter.isGovorunListening()) {
+        if (!isEnabled(ime) || ReikoVoiceRouter.isGovorunListening()
+                || (OverlaySlotCoordinator.isEnabled(ime) && OverlaySlotCoordinator.isSensitiveField())) {
             if (gestureActive) resetGestureState();
             return false;
         }
@@ -135,8 +219,15 @@ public final class ReikoBackspace2dController {
         final float density = Math.max(1f, ime.getResources().getDisplayMetrics().density);
 
         if (action == MotionEvent.ACTION_DOWN) {
-            if (undoPopup != null && undoPopup.isShowing()) {
-                hideUndoPopup();
+            lastImeRef = ime;
+            lastDecorRef = decor;
+            // 29.63: Any new touch outside the chip drops Redo; do not unconditionally kill Undo.
+            if (showRedoAfterUndo) {
+                REDO_STACK.clear();
+                showRedoAfterUndo = false;
+                if (!UNDO_STACK.isEmpty()) {
+                    OverlaySlotCoordinator.setUndoSubState(OverlaySlotCoordinator.UndoSubState.UNDO_ONLY);
+                }
             }
             resetGestureState();
             if (event.getPointerCount() == 1 && isTouchOnBackspace(decor, event.getX(), event.getY())) {
@@ -255,16 +346,35 @@ public final class ReikoBackspace2dController {
                         deleted = snapshotText.substring(safeStart, safeEnd);
                     }
                     if (!deleted.isEmpty()) {
+                        // 29.63: Capture 24-char context fingerprint and reserve slotGen BEFORE commitText("", 1)
+                        String ctxB = "";
+                        String ctxA = "";
+                        try {
+                            ctxB = OverlaySlotCoordinator.fingerprint(ic.getTextBeforeCursor(24, 0));
+                            ctxA = OverlaySlotCoordinator.fingerprint(ic.getTextAfterCursor(24, 0));
+                        } catch (Throwable ignored) {}
+                        OverlaySlotCoordinator.acquireSlot(OverlaySlotCoordinator.SLOT_ACTION_UNDO);
+                        ReikoAiFloatingOverlay.onSelectionCleared();
+                        boolean batchStarted = false;
                         try {
                             ic.beginBatchEdit();
+                            batchStarted = true;
                             ic.setSelection(lastSelStart, anchorPos);
                             ic.commitText("", 1);
-                            ic.endBatchEdit();
-                            ReikoVoicePillOverlay.haptic(ime, ReikoVoicePillOverlay.HAPTIC_STOP);
-                            showUndoPill(ime, decor, deleted);
+                        } catch (Throwable ignored) {
+                        } finally {
+                            if (batchStarted) {
+                                try { ic.endBatchEdit(); } catch (Throwable ignored) {}
+                            }
+                        }
+                        UndoEntry entry = new UndoEntry(deleted, OverlaySlotCoordinator.getCurrentFieldKey(), ctxB, ctxA, true);
+                        pushUndoEntry(entry);
+                        ReikoVoicePillOverlay.haptic(ime, ReikoVoicePillOverlay.HAPTIC_STOP);
+                        showUndoPill(ime, decor, deleted);
+                        try {
                             ReikoVoiceLogger.logEvent(ime, "BS2D", "bs2d_delete",
                                     new JSONObject()
-                                            .put("len", deleted.length())
+                                            .put("len", entry.graphemes)
                                             .put("words", currentWordSteps)
                                             .put("lines", currentLineSteps)
                                             .put("mode", "ic_sel"));
@@ -278,7 +388,11 @@ public final class ReikoBackspace2dController {
                     if (sel != null && sel.length() > 0) {
                         final String deleted = sel.toString();
                         try {
+                            OverlaySlotCoordinator.acquireSlot(OverlaySlotCoordinator.SLOT_ACTION_UNDO);
+                            ReikoAiFloatingOverlay.onSelectionCleared();
                             ic.commitText("", 1);
+                            UndoEntry fbEntry = new UndoEntry(deleted, OverlaySlotCoordinator.getCurrentFieldKey(), "", "", false);
+                            pushUndoEntry(fbEntry);
                             ReikoVoicePillOverlay.haptic(ime, ReikoVoicePillOverlay.HAPTIC_STOP);
                             showUndoPill(ime, decor, deleted);
                             ReikoVoiceLogger.logEvent(ime, "BS2D", "bs2d_delete",
@@ -425,14 +539,18 @@ public final class ReikoBackspace2dController {
 
     private static int stepBackOneWord(String text, int pos) {
         int cur = pos;
-        // Skip trailing spaces / punctuation
-        while (cur > 0 && !Character.isLetterOrDigit(text.charAt(cur - 1))) {
-            if (text.charAt(cur - 1) == '\n' && cur < pos) break;
-            cur--;
+        // Skip trailing spaces / punctuation (code-point safe)
+        while (cur > 0) {
+            int cp = Character.codePointBefore(text, cur);
+            if (Character.isLetterOrDigit(cp)) break;
+            if (cp == '\n' && cur < pos) break;
+            cur -= Character.charCount(cp);
         }
-        // Skip word letters/digits
-        while (cur > 0 && Character.isLetterOrDigit(text.charAt(cur - 1))) {
-            cur--;
+        // Skip word letters/digits (code-point safe)
+        while (cur > 0) {
+            int cp = Character.codePointBefore(text, cur);
+            if (!Character.isLetterOrDigit(cp)) break;
+            cur -= Character.charCount(cp);
         }
         return cur;
     }
@@ -612,143 +730,170 @@ public final class ReikoBackspace2dController {
         return false;
     }
 
+    private static void pushUndoEntry(UndoEntry entry) {
+        if (entry == null) return;
+        REDO_STACK.clear();
+        showRedoAfterUndo = false;
+        while (UNDO_STACK.size() >= MAX_UNDO_DEPTH) {
+            UNDO_STACK.removeLast();
+        }
+        UNDO_STACK.push(entry);
+        pendingUndoText = entry.text;
+        OverlaySlotCoordinator.setUndoSubState(OverlaySlotCoordinator.UndoSubState.UNDO_ONLY);
+    }
+
     private static void showUndoPill(final InputMethodService ime, final View decor, final String deleted) {
+        UndoEntry top = UNDO_STACK.peek();
+        if (top == null) {
+            top = new UndoEntry(deleted, OverlaySlotCoordinator.getCurrentFieldKey(), "", "", true);
+            pushUndoEntry(top);
+        }
+        boolean isLarge = top.graphemes > 25 || top.words >= 3;
+        long ttl = isLarge ? UNDO_LARGE_TTL_MS : UNDO_SHORT_TTL_MS;
+        activeUndoDeadlineMs = SystemClock.uptimeMillis() + ttl;
+        showUndoDock(ime, decor, top, ttl);
+    }
+
+    private static void showUndoDock(
+            final InputMethodService ime,
+            final View decor,
+            final UndoEntry entry,
+            final long ttlMs) {
         MAIN.post(new Runnable() {
             @Override
             public void run() {
-                hideUndoPopup();
+                dismissPopupWindowOnly();
                 if (ime == null || decor == null || !decor.isAttachedToWindow() || decor.getWindowToken() == null) {
                     return;
                 }
-                pendingUndoText = deleted;
-                float d = Math.max(1f, ime.getResources().getDisplayMetrics().density);
-                String undoPos = com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings.getUndoPosition(ime);
-                String undoStyle = com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings.getUndoStyle(ime);
-                boolean isCloudStyle = com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings.UNDO_STYLE_CLOUD.equals(undoStyle);
-                boolean isStrip = com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings.UNDO_POS_TB_STRIP.equals(undoPos);
-                boolean isTopFloat = com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings.UNDO_POS_TOP_FLOAT.equals(undoPos);
-
-                android.widget.FrameLayout host = new android.widget.FrameLayout(ime);
-                host.setClipChildren(false);
-                host.setClipToPadding(false);
-
-                TextView tv = new TextView(ime);
-                tv.setText("↩ Вернуть (" + deleted.length() + ")");
-                tv.setTextColor(0xFFF9F3FF);
-                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
-                tv.setGravity(Gravity.CENTER);
-
-                if (isCloudStyle) {
-                    // 29.60: Dense dark OLED scrim under cloud glow so suggestion words never bleed through
-                    GradientDrawable scrim = new GradientDrawable();
-                    scrim.setColor(0xEB130F1D);
-                    scrim.setCornerRadius(22f * d);
-                    scrim.setStroke(Math.max(1, Math.round(1f * d)), 0x66D48CE8);
-                    host.setBackground(scrim);
-                    int softness = com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings.getCloudSoftness(ime);
-                    ReikoVoicePillOverlay.CloudGlowBgView cloudBg = new ReikoVoicePillOverlay.CloudGlowBgView(ime, softness);
-                    host.addView(cloudBg, new android.widget.FrameLayout.LayoutParams(
-                            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                            android.view.ViewGroup.LayoutParams.MATCH_PARENT));
-                    int padH = Math.round(22f * d);
-                    int padV = Math.round(10f * d);
-                    tv.setPadding(padH, padV, padH, padV);
-                    tv.setShadowLayer(4f * d, 0f, 1.5f * d, android.graphics.Color.argb(235, 6, 4, 16));
-                    host.addView(tv, new android.widget.FrameLayout.LayoutParams(
-                            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                            android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
-                            Gravity.CENTER));
-                } else {
-                    int padH = Math.round(16f * d);
-                    int padV = Math.round(8f * d);
-                    tv.setPadding(padH, padV, padH, padV);
-                    GradientDrawable bg = new GradientDrawable();
-                    bg.setColor(0xF0151122);
-                    bg.setCornerRadius(20f * d);
-                    bg.setStroke(Math.max(1, Math.round(1.6f * d)), 0xE6C68EFF);
-                    tv.setBackground(bg);
-                    host.addView(tv, new android.widget.FrameLayout.LayoutParams(
-                            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                            android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
-                            Gravity.CENTER));
+                if (OverlaySlotCoordinator.isEnabled(ime) && OverlaySlotCoordinator.isSensitiveField()) {
+                    return;
                 }
+                if (OverlaySlotCoordinator.isSuspendedByTrackpad()) {
+                    return;
+                }
+                lastImeRef = ime;
+                lastDecorRef = decor;
+                pendingUndoText = entry.text;
 
-                host.setOnClickListener(new View.OnClickListener() {
+                final float d = Math.max(1f, ime.getResources().getDisplayMetrics().density);
+                final int chipH = Math.round(34f * d);
+                final int gapPx = Math.round(6f * d);
+                final boolean isLarge = entry.graphemes > 25 || entry.words >= 3;
+                final boolean withRedo = showRedoAfterUndo && !REDO_STACK.isEmpty();
+
+                android.widget.LinearLayout host = new android.widget.LinearLayout(ime);
+                host.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+                host.setGravity(Gravity.CENTER_VERTICAL);
+
+                // Undo chip: ↩ (34dp) or ↩ N (58–74dp, tabular #C4B5FD, no brackets/"Вернуть")
+                TextView undoTv = new TextView(ime);
+                String label = (!withRedo && isLarge) ? ("↩ " + entry.graphemes) : "↩";
+                undoTv.setText(label);
+                undoTv.setTextColor(0xFFC4B5FD);
+                undoTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+                undoTv.setGravity(Gravity.CENTER);
+                try { undoTv.setFontFeatureSettings("tnum"); } catch (Throwable ignored) {}
+                int undoW = (!withRedo && isLarge)
+                        ? Math.round((entry.graphemes >= 100 ? 74f : (entry.graphemes >= 10 ? 64f : 58f)) * d)
+                        : chipH;
+                GradientDrawable bg = new GradientDrawable();
+                bg.setColor(0xCC120E1C);
+                bg.setCornerRadius(17f * d);
+                bg.setStroke(Math.max(1, Math.round(1f * d)), 0x66B37EFF);
+                undoTv.setBackground(bg);
+                undoTv.setOnClickListener(new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
-                        String restore = pendingUndoText;
-                        hideUndoPopup();
-                        if (restore != null && !restore.isEmpty()) {
-                            InputConnection ic = GboardTrackpadRuntime.getCurrentInputConnection();
-                            if (ic != null) {
-                                try {
-                                    ic.commitText(restore, 1);
-                                    ReikoVoicePillOverlay.haptic(ime, ReikoVoicePillOverlay.HAPTIC_START);
-                                    ReikoVoiceLogger.logEvent(ime, "BS2D", "bs2d_undo",
-                                            new JSONObject().put("len", restore.length()));
-                                } catch (Throwable ignored) {}
-                            }
-                        }
+                        performUndoTap(ime, decor);
                     }
                 });
+                host.addView(undoTv, new android.widget.LinearLayout.LayoutParams(undoW, chipH));
 
-                int screenW = ime.getResources().getDisplayMetrics().widthPixels;
-                int screenH = ime.getResources().getDisplayMetrics().heightPixels;
-                host.measure(
-                        View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
-                        View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-                int w = isStrip ? Math.max(Math.round(160f * d), screenW - Math.round(74f * d)) : host.getMeasuredWidth();
-                int h = Math.max(host.getMeasuredHeight(), Math.round((isCloudStyle ? 40f : 36f) * d));
+                int totalW = undoW;
+                if (withRedo) {
+                    TextView redoTv = new TextView(ime);
+                    redoTv.setText("↪");
+                    redoTv.setTextColor(0xFFC4B5FD);
+                    redoTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+                    redoTv.setGravity(Gravity.CENTER);
+                    GradientDrawable rBg = new GradientDrawable();
+                    rBg.setColor(0xCC120E1C);
+                    rBg.setCornerRadius(17f * d);
+                    rBg.setStroke(Math.max(1, Math.round(1f * d)), 0x66B37EFF);
+                    redoTv.setBackground(rBg);
+                    redoTv.setOnClickListener(new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            performRedoTap(ime, decor);
+                        }
+                    });
+                    android.widget.LinearLayout.LayoutParams rLp =
+                            new android.widget.LinearLayout.LayoutParams(chipH, chipH);
+                    rLp.leftMargin = gapPx;
+                    host.addView(redoTv, rLp);
+                    totalW += gapPx + chipH;
+                }
 
-                PopupWindow popup = new PopupWindow(host, w, h, false);
+                PopupWindow popup = new PopupWindow(host, totalW, chipH, false);
                 popup.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
-                try { popup.setElevation((isTopFloat ? 8f : 4f) * d); } catch (Throwable ignored) {}
+                try { popup.setElevation(4f * d); } catch (Throwable ignored) {}
                 popup.setTouchable(true);
                 popup.setOutsideTouchable(false);
                 popup.setClippingEnabled(false);
-                if (Build.VERSION.SDK_INT >= 29) {
+
+                boolean inMultiWin = false;
+                if (Build.VERSION.SDK_INT >= 24) {
                     try {
-                        popup.setIsLaidOutInScreen(true);
+                        inMultiWin = ime.getResources().getConfiguration().screenWidthDp < 340;
                     } catch (Throwable ignored) {}
+                }
+                if (Build.VERSION.SDK_INT >= 29 && !inMultiWin) {
+                    try { popup.setIsLaidOutInScreen(true); } catch (Throwable ignored) {}
                 }
                 try {
                     popup.setWindowLayoutType(WindowManager.LayoutParams.TYPE_APPLICATION_PANEL);
                 } catch (Throwable ignored) {}
 
+                int screenW = ime.getResources().getDisplayMetrics().widthPixels;
+                int screenH = ime.getResources().getDisplayMetrics().heightPixels;
                 int[] anchorLoc = new int[2];
                 int topPx;
                 int leftPx;
-                if (isTopFloat) {
-                    int offsetDp = com.akshaykadam.pixelboard.extension.settings.GboardVoiceSelectorSettings.getUndoFloatOffsetDp(ime);
-                    int statusH = 0;
-                    try {
-                        int resId = ime.getResources().getIdentifier("status_bar_height", "dimen", "android");
-                        if (resId > 0) statusH = ime.getResources().getDimensionPixelSize(resId);
-                    } catch (Throwable ignored) {}
-                    if (statusH <= 0) statusH = Math.round(32f * d);
-                    topPx = statusH + Math.round(offsetDp * d);
-                    leftPx = Math.max(Math.round(12f * d), (screenW - w) / 2);
+                View micRef = GboardTrackpadRuntime.getLiveMicView();
+                if (micRef != null && micRef.isAttachedToWindow() && micRef.isShown() && micRef.getHeight() > 0) {
+                    micRef.getLocationOnScreen(anchorLoc);
+                    topPx = anchorLoc[1] + (micRef.getHeight() - chipH) / 2;
+                    leftPx = anchorLoc[0] - gapPx - totalW;
                 } else {
-                    View toolbarRef = GboardTrackpadRuntime.getLiveMicView();
-                    if (toolbarRef != null && toolbarRef.isAttachedToWindow() && toolbarRef.isShown() && toolbarRef.getHeight() > 0) {
-                        toolbarRef.getLocationOnScreen(anchorLoc);
-                        topPx = anchorLoc[1] + (toolbarRef.getHeight() - h) / 2;
+                    View headerView = findKeyboardHeaderView(decor);
+                    if (headerView != null && headerView.isShown() && headerView.getHeight() > 0) {
+                        headerView.getLocationOnScreen(anchorLoc);
+                        topPx = anchorLoc[1] + (headerView.getHeight() - chipH) / 2;
+                        leftPx = screenW - Math.round(54f * d) - totalW;
                     } else {
-                        View headerView = findKeyboardHeaderView(decor);
-                        if (headerView != null && headerView.isShown() && headerView.getHeight() > 0) {
-                            headerView.getLocationOnScreen(anchorLoc);
-                            topPx = anchorLoc[1] + (headerView.getHeight() - h) / 2;
-                        } else {
-                            topPx = screenH - Math.round(310f * d);
-                        }
+                        topPx = screenH - Math.round(310f * d);
+                        leftPx = screenW - Math.round(54f * d) - totalW;
                     }
-                    leftPx = isStrip ? Math.round(10f * d) : Math.max(Math.round(12f * d), (screenW - w) / 2);
                 }
+                int minLeft = Math.round(6f * d);
+                int maxLeft = Math.max(minLeft, screenW - totalW - Math.round(6f * d));
+                if (leftPx < minLeft) leftPx = minLeft;
+                if (leftPx > maxLeft) leftPx = maxLeft;
+
                 try {
                     popup.showAtLocation(decor, Gravity.TOP | Gravity.START, leftPx, topPx);
                     undoPopup = popup;
+                    host.setAlpha(0f);
+                    host.setScaleX(0.92f);
+                    host.setScaleY(0.92f);
+                    host.animate()
+                            .alpha(1f).scaleX(1f).scaleY(1f)
+                            .setDuration(130L)
+                            .setInterpolator(new DecelerateInterpolator())
+                            .start();
                     MAIN.removeCallbacks(HIDE_UNDO_RUNNABLE);
-                    MAIN.postDelayed(HIDE_UNDO_RUNNABLE, UNDO_PILL_TTL_MS);
+                    MAIN.postDelayed(HIDE_UNDO_RUNNABLE, Math.max(500L, ttlMs));
                 } catch (Throwable ignored) {
                     pendingUndoText = null;
                 }
@@ -756,40 +901,84 @@ public final class ReikoBackspace2dController {
         });
     }
 
-    private static View findKeyboardHeaderView(View root) {
-        if (root == null || !root.isShown() || root.getHeight() <= 0) return null;
-        int id = root.getId();
-        if (id != View.NO_ID) {
-            try {
-                String name = root.getResources().getResourceEntryName(id);
-                if (name != null) {
-                    String low = name.toLowerCase();
-                    if (low.equals("keyboard_header") || low.equals("header_area")
-                            || low.equals("key_pos_header_voice_input")
-                            || low.equals("key_pos_header_power_key")) {
-                        return root;
-                    }
-                }
-            } catch (Throwable ignored) {}
+    private static void performUndoTap(InputMethodService ime, View decor) {
+        UndoEntry entry = UNDO_STACK.poll();
+        if (entry == null) {
+            hideUndoPopup();
+            return;
         }
-        if (root instanceof ViewGroup) {
-            ViewGroup vg = (ViewGroup) root;
-            for (int i = 0; i < vg.getChildCount(); i++) {
-                View found = findKeyboardHeaderView(vg.getChildAt(i));
-                if (found != null) return found;
+        if (!entry.fieldKey.matches(OverlaySlotCoordinator.getCurrentFieldKey())) {
+            clearStacks();
+            hideUndoPopup();
+            return;
+        }
+        InputConnection ic = GboardTrackpadRuntime.getCurrentInputConnection();
+        if (ic == null) {
+            hideUndoPopup();
+            return;
+        }
+        try {
+            ic.commitText(entry.text, 1);
+            REDO_STACK.push(entry);
+            showRedoAfterUndo = true;
+            ReikoVoicePillOverlay.haptic(ime, ReikoVoicePillOverlay.HAPTIC_START);
+            ReikoVoiceLogger.logEvent(ime, "BS2D", "bs2d_undo",
+                    new JSONObject().put("len", entry.graphemes));
+            if (!UNDO_STACK.isEmpty()) {
+                OverlaySlotCoordinator.setUndoSubState(OverlaySlotCoordinator.UndoSubState.UNDO_REDO);
+                activeUndoDeadlineMs = SystemClock.uptimeMillis() + REDO_TTL_MS;
+                showUndoDock(ime, decor, UNDO_STACK.peek(), REDO_TTL_MS);
+            } else {
+                OverlaySlotCoordinator.setUndoSubState(OverlaySlotCoordinator.UndoSubState.REDO_ONLY);
+                activeUndoDeadlineMs = SystemClock.uptimeMillis() + REDO_TTL_MS;
+                showUndoDock(ime, decor, entry, REDO_TTL_MS);
             }
+        } catch (Throwable ignored) {
+            hideUndoPopup();
         }
-        return null;
     }
 
-    private static void hideUndoPopup() {
-        MAIN.removeCallbacks(HIDE_UNDO_RUNNABLE);
-        pendingUndoText = null;
+    private static void performRedoTap(InputMethodService ime, View decor) {
+        UndoEntry entry = REDO_STACK.poll();
+        if (entry == null) {
+            showRedoAfterUndo = false;
+            hideUndoPopup();
+            return;
+        }
+        InputConnection ic = GboardTrackpadRuntime.getCurrentInputConnection();
+        if (ic == null) {
+            hideUndoPopup();
+            return;
+        }
+        try {
+            ic.deleteSurroundingText(entry.text.length(), 0);
+            UNDO_STACK.push(entry);
+            showRedoAfterUndo = false;
+            OverlaySlotCoordinator.setUndoSubState(OverlaySlotCoordinator.UndoSubState.UNDO_ONLY);
+            ReikoVoicePillOverlay.haptic(ime, ReikoVoicePillOverlay.HAPTIC_STOP);
+            long ttl = (entry.graphemes > 25 || entry.words >= 3) ? UNDO_LARGE_TTL_MS : UNDO_SHORT_TTL_MS;
+            activeUndoDeadlineMs = SystemClock.uptimeMillis() + ttl;
+            showUndoDock(ime, decor, entry, ttl);
+        } catch (Throwable ignored) {
+            hideUndoPopup();
+        }
+    }
+
+    private static void dismissPopupWindowOnly() {
         if (undoPopup != null) {
             try {
                 if (undoPopup.isShowing()) undoPopup.dismiss();
             } catch (Throwable ignored) {}
             undoPopup = null;
         }
+    }
+
+    private static void hideUndoPopup() {
+        MAIN.removeCallbacks(HIDE_UNDO_RUNNABLE);
+        pendingUndoText = null;
+        showRedoAfterUndo = false;
+        dismissPopupWindowOnly();
+        OverlaySlotCoordinator.setUndoSubState(OverlaySlotCoordinator.UndoSubState.IDLE);
+        OverlaySlotCoordinator.releaseSlot(OverlaySlotCoordinator.SLOT_ACTION_UNDO);
     }
 }
